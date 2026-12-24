@@ -249,7 +249,8 @@ fn set(t: *Theme, section: Section, key: []const u8, value: []const u8, source: 
             const v: T = switch (T) {
                 *const Symbol => try t.findBox(value, source, p),
                 Color => try findColor(value, p),
-                Font, LabelType => std.meta.stringToEnum(T, value) orelse return fail(p, "there is no {s} {s}", .{ if (T == Font) "font" else "label type", value }),
+                Font => try app.fonts.get(value) orelse return fail(p, "there is no font {s}", .{value}),
+                LabelType => std.meta.stringToEnum(T, value) orelse return fail(p, "there is no label type {s}", .{value}),
                 f32 => if (comptime std.mem.eql(u8, name, "leading")) try number(value, -20, 100, p) else try number(value, 1, 200, p),
                 else => comptime unreachable,
             };

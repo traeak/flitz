@@ -70,7 +70,7 @@ const Look = struct {
     is_spaced: bool,
 
     fn init(font: Font, size: f32) Error!Look {
-        var l: Look = .{ .font = font, .size = size, .ascii = undefined, .widest = 0, .is_spaced = @TypeOf(app.fonts).isSpaced(font) };
+        var l: Look = .{ .font = font, .size = size, .ascii = undefined, .widest = 0, .is_spaced = app.fonts.isSpaced(font) };
         for (&l.ascii, 0..) |*w, c| {
             w.* = try app.fonts.advance(font, size, @intCast(c));
             l.widest = @max(l.widest, w.*);

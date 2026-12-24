@@ -1,0 +1,168 @@
+// Part of the Zig port of FLTK 2. Derived from FLTK 2.0,
+// Copyright 1998-2011 by Bill Spitzak and others.
+// Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
+// see COPYING at the top of the repository.
+
+//! The names of all installed fonts, from the files themselves.
+
+const std = @import("std");
+const TrueType = @import("TrueType.zig");
+
+/// In a file, which may have several.
+pub const Place = struct { path: []const u8, index: u32 };
+
+pub const Family = struct {
+    name: []const u8,
+    /// If all characters are equally wide.
+    is_fixed: bool,
+    /// Regular, bold, italic, and both. Null for those that are not installed, but there is at least one.
+    styles: [4]?Place = @splat(null),
+
+    /// Which one stands for this style.
+    pub fn nearest(f: *const Family, style: u2) u2 {
+        const order: [4]u2 = switch (style) {
+            0 => .{ 0, 1, 2, 3 },
+            1 => .{ 1, 0, 3, 2 },
+            2 => .{ 2, 0, 3, 1 },
+            3 => .{ 3, 1, 2, 0 },
+        };
+        for (order) |s| if (f.styles[s] != null) return s;
+        unreachable;
+    }
+
+    pub fn hasBold(f: *const Family) bool {
+        return f.styles[1] != null or f.styles[3] != null;
+    }
+    pub fn hasItalic(f: *const Family) bool {
+        return f.styles[2] != null or f.styles[3] != null;
+    }
+};
+
+const Found = struct { name: []const u8, style: u2, is_fixed: bool };
+
+/// Sorted by name. Files that cannot be read are left out. Everything is in the arena, but the paths are not copied.
+pub fn read(arena: std.mem.Allocator, io: std.Io, paths: []const []const u8) error{OutOfMemory}![]Family {
+    var list: std.ArrayList(Family) = .empty;
+    var by_name: std.StringHashMapUnmanaged(usize) = .empty;
+    for (paths) |path| {
+        const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch continue;
+        defer file.close(io);
+        var head: [12 + 4 * 64]u8 = undefined;
+        const start = head[0 .. file.readPositionalAll(io, &head, 0) catch continue];
+        const count = if (std.mem.startsWith(u8, start, "ttcf")) @min(64, TrueType.int(u32, start, 8) catch continue) else 1;
+        for (0..count) |index| {
+            const at = TrueType.startOf(start, @intCast(index)) catch break;
+            const one = readOne(arena, io, file, at) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => continue,
+            };
+            const entry = try by_name.getOrPut(arena, one.name);
+            if (!entry.found_existing) {
+                entry.value_ptr.* = list.items.len;
+                try list.append(arena, .{ .name = one.name, .is_fixed = one.is_fixed });
+            }
+            const place = &list.items[entry.value_ptr.*].styles[one.style];
+            // The directories have no order, but it should be the same one each time.
+            if (place.*) |old| if (!std.mem.lessThan(u8, path, old.path)) continue;
+            place.* = .{ .path = path, .index = @intCast(index) };
+        }
+    }
+    std.mem.sort(Family, list.items, {}, struct {
+        fn less(_: void, a: Family, b: Family) bool {
+            return switch (std.ascii.orderIgnoreCase(a.name, b.name)) {
+                .lt => true,
+                .gt => false,
+                .eq => std.mem.lessThan(u8, a.name, b.name),
+            };
+        }
+    }.less);
+    return list.items;
+}
+
+/// Reads no more than needed, as there may be hundreds of files.
+fn readOne(arena: std.mem.Allocator, io: std.Io, file: std.Io.File, start: u32) !Found {
+    var directory: [12 + 16 * 64]u8 = undefined;
+    const list = directory[0..try file.readPositionalAll(io, &directory, start)];
+    var has_outlines = false;
+    var names: ?[2]u32 = null;
+    var style: u2 = 0;
+    var is_fixed = false;
+    for (0..@min(64, try TrueType.int(u16, list, 4))) |i| {
+        const record = try TrueType.slice(list, 12 + 16 * i, 16);
+        const at = try TrueType.int(u32, record, 8);
+        var buffer: [64]u8 = undefined;
+        switch (std.mem.readInt(u32, record[0..4], .big)) {
+            tag("glyf"), tag("CFF ") => has_outlines = true,
+            tag("name") => names = .{ at, try TrueType.int(u32, record, 12) },
+            tag("head") => {
+                const bits = try TrueType.int(u16, buffer[0..try file.readPositionalAll(io, &buffer, at)], 44);
+                style |= @truncate(bits);
+            },
+            tag("OS/2") => {
+                const bits = try TrueType.int(u16, buffer[0..try file.readPositionalAll(io, &buffer, at)], 62);
+                // Also what is called oblique.
+                if (bits & 1 << 5 != 0) style |= 1;
+                if (bits & (1 | 1 << 9) != 0) style |= 2;
+            },
+            tag("post") => is_fixed = try TrueType.int(u32, buffer[0..try file.readPositionalAll(io, &buffer, at)], 12) != 0,
+            else => {},
+        }
+    }
+    const at, const len = names orelse return error.InvalidFont;
+    if (!has_outlines or 1 << 20 < len) return error.InvalidFont;
+    const bytes = try arena.alloc(u8, len);
+    defer arena.free(bytes);
+    if (try file.readPositionalAll(io, bytes, at) != len) return error.InvalidFont;
+    return .{ .name = try familyName(arena, bytes), .style = style, .is_fixed = is_fixed };
+}
+
+fn tag(comptime name: *const [4]u8) u32 {
+    return std.mem.readInt(u32, name, .big);
+}
+
+/// The one with at most four styles, so "Some Light" is not in "Some". In English if there is that.
+fn familyName(arena: std.mem.Allocator, table: []const u8) ![]const u8 {
+    const texts = try TrueType.int(u16, table, 4);
+    var best: u8 = 0;
+    var found: []const u8 = "";
+    var is_wide = false;
+    for (0..try TrueType.int(u16, table, 2)) |i| {
+        const record = try TrueType.slice(table, 6 + 12 * i, 12);
+        if (try TrueType.int(u16, record, 6) != 1) continue;
+        const platform = try TrueType.int(u16, record, 0);
+        const language = try TrueType.int(u16, record, 4);
+        const rank: u8 = switch (platform) {
+            3 => if (language == 0x409) 5 else if (language & 0x3ff == 9) 4 else 1,
+            0 => 3,
+            1 => if (language == 0) 2 else 0,
+            else => 0,
+        };
+        if (rank <= best) continue;
+        found = TrueType.slice(table, @as(usize, texts) + try TrueType.int(u16, record, 10), try TrueType.int(u16, record, 8)) catch continue;
+        best = rank;
+        is_wide = platform != 1;
+    }
+    var name: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < found.len) {
+        var c: u21 = found[i];
+        i += 1;
+        if (is_wide) {
+            if (i == found.len) return error.InvalidFont;
+            c = c << 8 | found[i];
+            i += 1;
+            if (std.unicode.utf16IsHighSurrogate(@intCast(c))) {
+                const low = try TrueType.int(u16, found, i);
+                i += 2;
+                c = std.unicode.utf16DecodeSurrogatePair(&.{ @intCast(c), low }) catch return error.InvalidFont;
+            }
+        } else if (127 < c) return error.InvalidFont;
+        if (c < ' ') return error.InvalidFont;
+        var utf8: [4]u8 = undefined;
+        try name.appendSlice(arena, utf8[0 .. std.unicode.utf8Encode(c, &utf8) catch return error.InvalidFont]);
+    }
+    const trimmed = std.mem.trim(u8, name.items, " ");
+    // Those of macOS that begin with a dot are not for programs.
+    if (trimmed.len == 0 or trimmed[0] == '.') return error.InvalidFont;
+    return trimmed;
+}

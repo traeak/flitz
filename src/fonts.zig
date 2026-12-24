@@ -10,11 +10,13 @@ const builtin = @import("builtin");
 const complex = @import("complex.zig");
 const Fallback = @import("Fallback.zig");
 const files = @import("files.zig");
+const FontList = @import("FontList.zig");
 const shape = @import("shape.zig");
 const TrueType = @import("TrueType.zig");
 const Raster = @import("Raster.zig");
 
-pub const Font = enum(u4) {
+/// One of these, or any that is installed, see Fonts.get().
+pub const Font = enum(u12) {
     helvetica,
     helvetica_bold,
     helvetica_italic,
@@ -27,7 +29,10 @@ pub const Font = enum(u4) {
     times_bold,
     times_italic,
     times_bold_italic,
+    /// Four in a row for each family, so that the functions below work for them, too.
+    _,
 
+    /// If the family has none, the regular one is drawn.
     pub fn bold(f: Font) Font {
         return @fromBackingInt(@intCast(@backingInt(f) | 1));
     }
@@ -37,6 +42,11 @@ pub const Font = enum(u4) {
 };
 
 const font_count = @typeInfo(Font).@"enum".field_names.len;
+/// Fonts that are not in the enum begin here.
+const first_other = 16;
+const most_families = ((1 << 12) - first_other) / 4;
+/// In the numbers of faces.
+const is_other = 1 << 15;
 /// Has many symbols; the first choice for characters that a font lacks.
 const fallback_slot = font_count;
 
@@ -88,9 +98,10 @@ const Key = packed struct(u64) {
     size: u20,
     /// Horizontal position within the pixel, in quarters.
     phase: u2,
-    font: Font,
-    face: u16 = 0,
+    /// The font, or the number of the face if it is a glyph.
+    source: u16,
     is_glyph: bool = false,
+    unused: u4 = 0,
 };
 
 /// Letters that change with their neighbors, as they are drawn.
@@ -149,7 +160,7 @@ const PairKey = packed struct(u64) {
     font: Font,
     is_glyphs: bool = false,
     script: u8 = 0,
-    unused: u9 = 0,
+    unused: u1 = 0,
 };
 
 const first_ascii = '!';
@@ -157,6 +168,15 @@ const ascii_count = '~' - '!' + 1;
 const AsciiPairs = [ascii_count * ascii_count]Pair;
 
 const Face = struct { bytes: []u8, font: TrueType };
+
+/// A family that the program uses.
+const Used = struct {
+    family: FontList.Family,
+    /// None of its files can be used.
+    is_broken: bool = false,
+    faces: [4]?Face = @splat(null),
+    ascii_pairs: [4]?*AsciiPairs = @splat(null),
+};
 
 pub const Fonts = struct {
     gpa: std.mem.Allocator,
@@ -174,6 +194,11 @@ pub const Fonts = struct {
     raster: Raster = .{},
     /// All other fonts, for what the ones above do not have.
     fallback: Fallback,
+    /// Null until families() is called.
+    list: ?[]FontList.Family = null,
+    list_arena: std.heap.ArenaAllocator.State = .{},
+    /// Those that get() was called for.
+    used: std.ArrayList(*Used) = .empty,
 
     /// `extra_dirs` are absolute, and searched along with the system's.
     pub fn init(gpa: std.mem.Allocator, io: std.Io, extra_dirs: []const []const u8) error{ OutOfMemory, NoFontFound }!Fonts {
@@ -207,9 +232,92 @@ pub const Fonts = struct {
         for (f.ascii_pairs) |table| if (table) |t| f.gpa.destroy(t);
         f.raster.deinit(f.gpa);
         f.fallback.deinit();
+        for (f.used.items) |u| {
+            for (u.faces) |loaded| if (loaded) |v| f.gpa.free(v.bytes);
+            for (u.ascii_pairs) |table| if (table) |t| f.gpa.destroy(t);
+            f.gpa.destroy(u);
+        }
+        f.used.deinit(f.gpa);
+        f.list_arena.promote(f.gpa).deinit();
         for (f.paths) |path| if (path) |p| f.gpa.free(p);
         for (f.faces) |loaded| if (loaded) |v| f.gpa.free(v.bytes);
         f.* = undefined;
+    }
+
+    // Fonts by name
+
+    pub const Family = FontList.Family;
+
+    /// All that are installed, sorted by name. The first call looks into every font file.
+    pub fn families(f: *Fonts) error{OutOfMemory}![]const Family {
+        if (f.list) |l| return l;
+        var arena = f.list_arena.promote(f.gpa);
+        defer f.list_arena = arena.state;
+        const sources = f.fallback.sources.items;
+        const paths = try arena.allocator().alloc([]const u8, sources.len);
+        for (paths, sources) |*path, s| path.* = s.path;
+        f.list = try FontList.read(arena.allocator(), f.io, paths);
+        return f.list.?;
+    }
+
+    /// The names in Font, or that of a family, which may have "bold" and "italic" after it. Null if it is not installed.
+    /// It can be used until flitz.deinit(), and is the same one each time.
+    pub fn get(f: *Fonts, name: []const u8) error{OutOfMemory}!?Font {
+        inline for (@typeInfo(Font).@"enum".field_names) |own| if (std.mem.eql(u8, own, name)) return @field(Font, own);
+        var rest = std.mem.trim(u8, name, " ");
+        var style: u12 = 0;
+        while (true) {
+            for (try f.families()) |*family| if (std.ascii.eqlIgnoreCase(family.name, rest)) {
+                const regular = try f.use(family) orelse return null;
+                return @fromBackingInt(@intCast(@backingInt(regular) | style));
+            };
+            // Only then, as some families are called that.
+            const space = std.mem.lastIndexOfScalar(u8, rest, ' ') orelse return null;
+            const word = rest[space + 1 ..];
+            if (std.ascii.eqlIgnoreCase(word, "bold")) style |= 1 else if (std.ascii.eqlIgnoreCase(word, "italic")) style |= 2 else return null;
+            rest = std.mem.trimEnd(u8, rest[0..space], " ");
+        }
+    }
+
+    /// The regular one of a family. Null if there are more than a thousand in use.
+    pub fn use(f: *Fonts, family: *const Family) error{OutOfMemory}!?Font {
+        const i = for (f.used.items, 0..) |u, i| {
+            if (std.mem.eql(u8, u.family.name, family.name)) break i;
+        } else new: {
+            if (f.used.items.len == most_families) return null;
+            try f.used.ensureUnusedCapacity(f.gpa, 1);
+            const u = try f.gpa.create(Used);
+            u.* = .{ .family = family.* };
+            f.used.appendAssumeCapacity(u);
+            break :new f.used.items.len - 1;
+        };
+        return @fromBackingInt(@intCast(first_other + 4 * i));
+    }
+
+    /// Null if it is one in Font whose file is not in the list.
+    pub fn familyOf(f: *Fonts, font: Font) error{OutOfMemory}!?*const Family {
+        if (f.usedOf(font)) |u| {
+            for (try f.families()) |*family| if (std.mem.eql(u8, family.name, u.family.name)) return family;
+            return null;
+        }
+        const slot: usize = @backingInt(font);
+        const path = f.paths[if (try f.load(slot)) slot else f.default_slot] orelse return null;
+        for (try f.families()) |*family| for (family.styles) |place| if (place) |p| if (std.mem.eql(u8, p.path, path)) return family;
+        return null;
+    }
+
+    /// What get() finds it by, for keeping it in a file. The caller owns it.
+    pub fn nameOf(f: *const Fonts, gpa: std.mem.Allocator, font: Font) error{OutOfMemory}![]u8 {
+        const u = f.usedOf(font) orelse return gpa.dupe(u8, std.enums.tagName(Font, font) orelse "helvetica");
+        const styles: [4][]const u8 = .{ "", " Bold", " Italic", " Bold Italic" };
+        return std.mem.concat(gpa, u8, &.{ u.family.name, styles[@backingInt(font) & 3] });
+    }
+
+    /// Null for those in the enum, and those from before the last flitz.init().
+    fn usedOf(f: *const Fonts, font: Font) ?*Used {
+        const n: usize = @backingInt(font);
+        if (n < first_other or f.used.items.len <= (n - first_other) / 4) return null;
+        return f.used.items[(n - first_other) / 4];
     }
 
     /// Directories that cannot be read are skipped.
@@ -269,9 +377,43 @@ pub const Fonts = struct {
     }
 
     fn face(f: *Fonts, font: Font) error{OutOfMemory}!*const TrueType {
-        const slot: usize = @backingInt(font);
-        const use = if (try f.load(slot)) slot else f.default_slot;
-        return &f.faces[use].?.font;
+        return f.numbered(try f.faceNumber(font));
+    }
+
+    /// Loads it. See numbered().
+    fn faceNumber(f: *Fonts, font: Font) error{OutOfMemory}!u16 {
+        const n = @backingInt(font);
+        if (f.usedOf(font)) |u| while (!u.is_broken) {
+            const style = u.family.nearest(@truncate(n));
+            if (u.faces[style] != null or try f.loadOther(u, style)) return is_other | @as(u16, n & ~@as(u12, 3)) | style;
+            // The file is broken, so another style has to do.
+            u.family.styles[style] = null;
+            u.is_broken = for (u.family.styles) |place| {
+                if (place != null) break false;
+            } else true;
+        };
+        const slot: usize = if (n < font_count) n else 0;
+        return @intCast(if (try f.load(slot)) slot else f.default_slot);
+    }
+
+    fn loadOther(f: *Fonts, u: *Used, style: u2) error{OutOfMemory}!bool {
+        const place = u.family.styles[style].?;
+        const bytes = std.Io.Dir.cwd().readFileAlloc(f.io, place.path, f.gpa, .limited(256 << 20)) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return false,
+        };
+        const font = TrueType.init(bytes, place.index) catch {
+            f.gpa.free(bytes);
+            return false;
+        };
+        u.faces[style] = .{ .bytes = bytes, .font = font };
+        return true;
+    }
+
+    fn asciiPairs(f: *const Fonts, font: Font) *?*AsciiPairs {
+        const n: usize = @backingInt(font);
+        if (f.usedOf(font)) |u| return &u.ascii_pairs[n & 3];
+        return @constCast(&f.ascii_pairs[if (n < font_count) n else 0]);
     }
 
     const Found = Fallback.Found;
@@ -333,15 +475,16 @@ pub const Fonts = struct {
     // Kerning and ligatures
 
     /// The fixed ones have columns that have to stay below each other.
-    pub fn isSpaced(font: Font) bool {
+    pub fn isSpaced(f: *const Fonts, font: Font) bool {
+        if (f.usedOf(font)) |u| return !u.family.is_fixed;
         return @backingInt(font) & 12 != @backingInt(Font.courier);
     }
 
     /// For most text, as this is done a lot. Null if it is not that simple, or not known yet.
     fn quickKerning(f: *const Fonts, font: Font, text: []const u8, at: usize) ?i16 {
         if (128 <= text[at]) return null;
-        if (!isSpaced(font)) return 0;
-        const table = f.ascii_pairs[@backingInt(font)] orelse return null;
+        if (!f.isSpaced(font)) return 0;
+        const table = f.asciiPairs(font).* orelse return null;
         const near: [4]u8 = .{
             if (0 < at) text[at - 1] else ' ',
             text[at],
@@ -360,9 +503,9 @@ pub const Fonts = struct {
     }
 
     fn pair(f: *Fonts, font: Font, a: u21, b: u21) error{OutOfMemory}!Pair {
-        if (!isSpaced(font) or !complex.isSpaced(a) or !complex.isSpaced(b)) return .{};
+        if (!f.isSpaced(font) or !complex.isSpaced(a) or !complex.isSpaced(b)) return .{};
         if (a <= '~' and b <= '~') {
-            const slot = &f.ascii_pairs[@backingInt(font)];
+            const slot = f.asciiPairs(font);
             if (slot.* == null) {
                 slot.* = try f.gpa.create(AsciiPairs);
                 @memset(slot.*.?, .{ .is_known = false });
@@ -401,7 +544,7 @@ pub const Fonts = struct {
     /// Between what ends at this byte and what comes next in the text. It belongs to the first of
     /// them.
     pub fn spaceAfter(f: *Fonts, font: Font, size: f32, text: []const u8, end: usize) error{OutOfMemory}!f32 {
-        if (end == 0 or text.len <= end or text[end] <= ' ' or text[end - 1] <= ' ' or !isSpaced(font)) return 0;
+        if (end == 0 or text.len <= end or text[end] <= ' ' or text[end - 1] <= ' ' or !f.isSpaced(font)) return 0;
         const at = complex.previous(text, end);
         const a = complex.codeAt(text, at);
         const b = complex.codeAt(text, end);
@@ -442,7 +585,7 @@ pub const Fonts = struct {
     /// there are none, or too many.
     fn letters(f: *Fonts, font: Font, text: []const u8, at: usize) error{OutOfMemory}!?complex.Piece {
         const c = complex.codeAt(text, at);
-        if (!isSpaced(font) or !complex.isSpaced(c)) return null;
+        if (!f.isSpaced(font) or !complex.isSpaced(c)) return null;
         var count: usize = 1;
         var start = at;
         var first = c;
@@ -497,10 +640,10 @@ pub const Fonts = struct {
     fn lookOf(f: *Fonts, font: Font, text: []const u8, p: complex.Piece, starts_word: bool) error{OutOfMemory}!?Look {
         const bytes = text[p.start..p.end];
         var key: [512]u8 = undefined;
-        if (key.len <= bytes.len) return null;
-        key[0] = @as(u8, @backingInt(font)) | @as(u8, @intFromBool(starts_word)) << 4;
-        @memcpy(key[1..][0..bytes.len], bytes);
-        const name = key[0 .. bytes.len + 1];
+        if (key.len < bytes.len + 2) return null;
+        std.mem.writeInt(u16, key[0..2], @as(u16, @backingInt(font)) | @as(u16, @intFromBool(starts_word)) << 12, .little);
+        @memcpy(key[2..][0..bytes.len], bytes);
+        const name = key[0 .. bytes.len + 2];
         if (f.looks.get(name)) |known| return known;
         {
             if (most_looks <= f.looks.count()) f.forgetLooks();
@@ -522,8 +665,12 @@ pub const Fonts = struct {
         f.looks.clearRetainingCapacity();
     }
 
-    /// Our own come first, then all others.
+    /// Those in Font come first, then the ones that others lack. The families that the program uses have a bit of their own.
     fn numbered(f: *Fonts, number: u16) *const TrueType {
+        if (number & is_other != 0) {
+            const n = number - is_other;
+            return &f.used.items[(n - first_other) / 4].faces[n & 3].?.font;
+        }
         return if (number < f.faces.len) &f.faces[number].?.font else &f.fallback.sources.items[number - f.faces.len].font.?;
     }
 
@@ -543,22 +690,20 @@ pub const Fonts = struct {
         if (script.isPlain()) {
             const main_face = try f.face(font);
             const glyphs = try complex.shape(f.gpa, main_face, bytes, script, false) orelse return null;
-            const slot: usize = @backingInt(font);
-            return .{ .face = @intCast(if (f.faces[slot] != null) slot else f.default_slot), .glyphs = glyphs };
+            return .{ .face = try f.faceNumber(font), .glyphs = glyphs };
         }
         // A letter alone is itself in these.
         if (all == 1 and (script == .hebrew or script == .thai or script == .lao)) return null;
-        const main: usize = @backingInt(font);
-        for ([_]usize{ if (try f.load(main)) main else f.default_slot, fallback_slot }) |slot| {
-            if (!try f.load(slot)) continue;
-            const own = &f.faces[slot].?.font;
+        for ([_]?u16{ try f.faceNumber(font), if (try f.load(fallback_slot)) fallback_slot else null }) |wanted| {
+            const slot = wanted orelse continue;
+            const own = f.numbered(slot);
             for (codes[0..count]) |c| {
                 if (own.glyphIndex(c) == 0) break;
-            } else if (try complex.shape(f.gpa, own, bytes, script, starts_word)) |glyphs| return .{ .face = @intCast(slot), .glyphs = glyphs };
+            } else if (try complex.shape(f.gpa, own, bytes, script, starts_word)) |glyphs| return .{ .face = slot, .glyphs = glyphs };
         }
         var from: usize = 0;
         while (try f.fallback.findAll(codes[0..count], from)) |i| {
-            const number = std.math.cast(u16, i + f.faces.len) orelse return null;
+            const number = std.math.cast(u15, i + f.faces.len) orelse return null;
             if (try complex.shape(f.gpa, f.numbered(number), bytes, script, starts_word)) |glyphs| return .{ .face = number, .glyphs = glyphs };
             from = i + 1;
         }
@@ -577,7 +722,7 @@ pub const Fonts = struct {
             .codepoint = codepoint,
             .size = @intFromFloat(std.math.clamp(size, 0, 4096) * 64),
             .phase = phase,
-            .font = font,
+            .source = @backingInt(font),
         };
         if (f.glyphs.get(key)) |g| return g;
         return f.remember(key, if (isInvisible(codepoint)) null else try f.find(font, codepoint));
@@ -589,8 +734,7 @@ pub const Fonts = struct {
             .codepoint = glyph,
             .size = @intFromFloat(std.math.clamp(size, 0, 4096) * 64),
             .phase = phase,
-            .font = .helvetica,
-            .face = face_number,
+            .source = face_number,
             .is_glyph = true,
         };
         if (f.glyphs.get(key)) |g| return g;

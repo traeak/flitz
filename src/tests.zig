@@ -1380,6 +1380,7 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     help.rows = 4;
     const colors: *flitz.ColorMap = try .create(g, .{}, "");
     const calendar: *flitz.Calendar = try .create(g, .{}, "");
+    const font_list: *flitz.FontChooser = try .create(g, .{}, "");
     const date: *flitz.DateInput = try .create(g, .{}, "Date:");
     const time: *flitz.TimeInput = try .create(g, .{}, "Time:");
     const table: *flitz.Table = try .create(g, .{}, "");
@@ -1394,6 +1395,7 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     const cells = [_]flitz.layout.Cell{
         fixed(colors),
         fixed(calendar),
+        fixed(font_list),
         fixed(date),
         fixed(time),
         fixed(table),
@@ -1455,6 +1457,9 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         window.widget().resize(.sized(least.w, least.h));
         try app.check();
     }
+    // It shows the chosen one, but where depends on how high the rows were before.
+    font_list.list.area.scrollTo(0, 0);
+    try app.check();
     var y: i32 = 5;
     for (cells) |cell| {
         const w = cell.layout.widget;
@@ -7098,16 +7103,18 @@ test "every group passes on what is dragged" {
     const combo: *flitz.ComboBox = try .create(g, .{}, "");
     const date: *flitz.DateInput = try .create(g, .{}, "");
     const time: *flitz.TimeInput = try .create(g, .{}, "");
+    const font_list: *flitz.FontChooser = try .create(g, .{}, "");
     const section: *flitz.SectionGroup = try .create(g, .{}, "Section");
     const in_section: *flitz.Input = try .create(section.inside, .init(0, 0, 100, 24), "");
     try g.setLayout(flitz.layout.column(&.{
-        flitz.layout.fixed(tiled), flitz.layout.fixed(bar),   flitz.layout.fixed(wizard),
-        flitz.layout.fixed(pack),  flitz.layout.fixed(value), flitz.layout.fixed(combo),
-        flitz.layout.fixed(date),  flitz.layout.fixed(time),  flitz.layout.fixed(section),
+        flitz.layout.fixed(tiled),     flitz.layout.fixed(bar),   flitz.layout.fixed(wizard),
+        flitz.layout.fixed(pack),      flitz.layout.fixed(value), flitz.layout.fixed(combo),
+        flitz.layout.fixed(date),      flitz.layout.fixed(time),  flitz.layout.fixed(section),
+        flitz.layout.fixed(font_list),
     }), .{});
     try window.show();
     try app.check();
-    for ([_]*flitz.Input{ in_tile, in_bar, in_page, in_pack, value.input, combo.input, date.input, time.input, in_section }, 0..) |input, n| {
+    for ([_]*flitz.Input{ in_tile, in_bar, in_page, in_pack, value.input, combo.input, date.input, time.input, in_section, font_list.search }, 0..) |input, n| {
         errdefer std.debug.print("group {d}\n", .{n});
         var x: i32 = 5;
         var y: i32 = 5;
@@ -8784,6 +8791,287 @@ fn useTestFont() !void {
     const face: @import("TrueType.zig") = try .init(bytes, 0);
     if (f.faces[0]) |old| f.gpa.free(old.bytes);
     f.faces[0] = .{ .bytes = bytes, .font = face };
+}
+
+/// Fonts of our own, with other names, styles and widths.
+const FontDir = struct {
+    tmp: testing.TmpDir,
+    path: [:0]u8,
+
+    fn init() !FontDir {
+        var tmp = testing.tmpDir(.{});
+        errdefer tmp.cleanup();
+        return .{ .tmp = tmp, .path = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator) };
+    }
+    fn deinit(d: *FontDir) void {
+        testing.allocator.free(d.path);
+        d.tmp.cleanup();
+    }
+
+    /// The name has as many letters as "Outline Test".
+    fn put(d: *FontDir, sub_path: []const u8, name: *const [12]u8, style: u2, is_fixed: bool, width: u16) !void {
+        const data = try testing.allocator.dupe(u8, @embedFile("testdata/outline.otf"));
+        defer testing.allocator.free(data);
+        for (0..std.mem.readInt(u16, data[4..6], .big)) |i| {
+            const record = data[12 + 16 * i ..][0..16];
+            const table = data[std.mem.readInt(u32, record[8..12], .big)..][0..std.mem.readInt(u32, record[12..16], .big)];
+            if (std.mem.eql(u8, record[0..4], "head")) std.mem.writeInt(u16, table[44..46], style, .big);
+            if (std.mem.eql(u8, record[0..4], "OS/2")) std.mem.writeInt(u16, table[62..64], 0, .big);
+            if (std.mem.eql(u8, record[0..4], "post")) std.mem.writeInt(u32, table[12..16], @intFromBool(is_fixed), .big);
+            if (std.mem.eql(u8, record[0..4], "hmtx")) for (0..table.len / 4) |n| std.mem.writeInt(u16, table[4 * n ..][0..2], width, .big);
+            if (std.mem.eql(u8, record[0..4], "name")) {
+                var from: [24]u8 = undefined;
+                var to: [24]u8 = undefined;
+                for ("Outline Test", name, 0..) |a, b, n| {
+                    from[2 * n ..][0..2].* = .{ 0, a };
+                    to[2 * n ..][0..2].* = .{ 0, b };
+                }
+                try expect(0 < std.mem.replace(u8, table, &from, &to, table));
+                _ = std.mem.replace(u8, table, "Outline Test", name, table);
+            }
+        }
+        try d.tmp.dir.writeFile(testing.io, .{ .sub_path = sub_path, .data = data });
+    }
+
+    fn file(d: *const FontDir, sub_path: []const u8) ![]u8 {
+        return std.fs.path.join(testing.allocator, &.{ d.path, sub_path });
+    }
+
+    fn start(d: *const FontDir, headless: *flitz.Headless) !void {
+        headless.* = .init(testing.allocator, testing.io);
+        flitz.init(testing.allocator, testing.io, .{ .backend = headless.backend(), .font_dirs = &.{d.path} }) catch |err| switch (err) {
+            error.NoFontFound => return error.SkipZigTest,
+            else => return err,
+        };
+        app.forced_scale = null;
+    }
+};
+
+test "the names of fonts" {
+    const FontList = @import("FontList.zig");
+    var d: FontDir = try .init();
+    defer d.deinit();
+    try d.put("b.otf", "Outline Beta", 0, false, 700);
+    try d.put("c.otf", "Outline Beta", 3, false, 700);
+    try d.put("a.otf", "Outline Beta", 0, false, 700);
+    try d.put("h.otf", "Outline Beta", 0, false, 700);
+    try d.put("d.otf", "outline Alfa", 2, true, 700);
+    try d.put("e.otf", ".utline Test", 0, false, 700);
+    try d.tmp.dir.writeFile(testing.io, .{ .sub_path = "f.ttc", .data = @embedFile("testdata/outline.ttc") });
+    try d.tmp.dir.writeFile(testing.io, .{ .sub_path = "g.ttc", .data = "ttcf and nothing" });
+    const good = @embedFile("testdata/outline.otf");
+    var paths: [40][]const u8 = undefined;
+    var n: usize = 0;
+    defer for (paths[0..n]) |p| testing.allocator.free(p);
+    for ([_][]const u8{ "b.otf", "c.otf", "a.otf", "d.otf", "e.otf", "f.ttc", "g.ttc", "h.otf", "gone.otf" }) |name| {
+        paths[n] = try d.file(name);
+        n += 1;
+    }
+    // Cut off anywhere it may be left out, but nothing worse.
+    for (0..20) |i| {
+        var name: [20]u8 = undefined;
+        const sub_path = try std.fmt.bufPrint(&name, "x{d}.otf", .{i});
+        try d.tmp.dir.writeFile(testing.io, .{ .sub_path = sub_path, .data = good[0 .. good.len * i / 20] });
+        paths[n] = try d.file(sub_path);
+        n += 1;
+    }
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const list = try FontList.read(arena.allocator(), testing.io, paths[0..n]);
+    try expectEqual(3, list.len);
+    for (list, [_][]const u8{ "outline Alfa", "Outline Beta", "Outline Test" }) |family, name| try expectText(name, family.name);
+    try expect(list[0].is_fixed and !list[1].is_fixed);
+    try expect(list[0].hasItalic() and !list[0].hasBold() and list[1].hasBold());
+    // Of two with the same name always the same one.
+    try expect(std.mem.endsWith(u8, list[1].styles[0].?.path, "a.otf"));
+    try expectEqual(null, list[1].styles[1]);
+    for ([_]u2{ 0, 1, 2, 3 }, [_]u2{ 0, 0, 0, 3 }) |style, wanted| try expectEqual(wanted, list[1].nearest(style));
+    for (0..4) |style| try expectEqual(2, list[0].nearest(@intCast(style)));
+}
+
+test "installed fonts by name" {
+    var d: FontDir = try .init();
+    defer d.deinit();
+    try d.put("a.otf", "Outline Beta", 0, false, 300);
+    try d.put("b.otf", "Outline Beta", 1, false, 400);
+    try d.put("c.otf", "Outline Mono", 0, true, 500);
+    // Is called that, and is no style.
+    try d.put("d.otf", "Outline Bold", 0, false, 600);
+    try d.tmp.dir.writeFile(testing.io, .{ .sub_path = "e.ttf", .data = @embedFile("testdata/shaping.ttf") });
+    var headless: flitz.Headless = undefined;
+    try d.start(&headless);
+    defer flitz.deinit();
+    const f = &app.fonts;
+    const width = struct {
+        fn of(font: flitz.Font) !f32 {
+            return app.fonts.width(font, 1000, "A");
+        }
+    }.of;
+    const beta = (try f.get("outline beta")).?;
+    try expectEqual(300, try width(beta));
+    try expectEqual(400, try width(beta.bold()));
+    // There is no italic one.
+    try expectEqual(300, try width(beta.italic()));
+    try expectEqual(400, try width(beta.bold().italic()));
+    try expectEqual(beta, (try f.get("Outline Beta")).?);
+    try expectEqual(beta.bold().italic(), (try f.get("Outline Beta Bold Italic")).?);
+    try expectEqual(600, try width((try f.get("Outline Bold")).?));
+    try expectEqual(flitz.Font.times_bold, (try f.get("times_bold")).?);
+    for ([_][]const u8{ "", "Outline", "Outline Gone", "bold", "Outline Beta Thin" }) |name| try expectEqual(null, try f.get(name));
+
+    for ([_]flitz.Font{ beta, beta.bold(), beta.bold().italic(), .courier_italic }) |font| {
+        const name = try f.nameOf(testing.allocator, font);
+        defer testing.allocator.free(name);
+        try expectEqual(font, (try f.get(name)).?);
+    }
+    try expectText("Outline Beta", (try f.familyOf(beta.bold())).?.name);
+
+    // Characters it does not have come from others, and bitmaps are not mixed up.
+    try expect(0 < try f.width(beta, 1000, "Z"));
+    const thin = try f.glyphBitmap(beta, 50, 'A', 0);
+    try expectEqual(thin.width, (try f.glyphBitmap(beta, 50, 'A', 0)).width);
+    try expect(thin.width != (try f.glyphBitmap(.helvetica, 50, 'A', 0)).width);
+    // Ligatures and kerning, but not where columns have to stay below each other.
+    const shaping = (try f.get("Shaping")).?;
+    var at: usize = 0;
+    try testing.expectApproxEqAbs(495, try f.widthAt(shaping, 1000, "fi", &at), 0.01);
+    const piece = (try f.pieceAt(shaping, "fi", 0)).?;
+    try expect(0 < (try f.pieceBitmap(piece.face, 50, piece.glyphs[0].glyph, 0)).width);
+    // Letters that join are remembered for each font.
+    for (std.enums.values(flitz.Font)) |font| _ = try f.pieceAt(font, "\u{633}\u{628}", 0);
+    const joined = (try f.pieceAt(shaping, "\u{633}\u{628}", 0)).?;
+    try expectEqual(piece.face, joined.face);
+    const mono = (try f.get("Outline Mono")).?;
+    try expect(!f.isSpaced(mono) and f.isSpaced(beta));
+
+    // It also works in themes.
+    var problem: flitz.Theme.Problem = .{};
+    const theme: *flitz.Theme = try .parse("[Input]\ntext_font = Outline Beta Bold", &.{}, &problem);
+    defer theme.deinit();
+    theme.apply();
+    try expectEqual(beta.bold(), flitz.Input.default_style.text_font.?);
+}
+
+test "a font whose file is gone" {
+    var d: FontDir = try .init();
+    defer d.deinit();
+    try d.put("a.otf", "Outline Beta", 0, false, 300);
+    try d.put("b.otf", "Outline Beta", 1, false, 400);
+    var headless: flitz.Headless = undefined;
+    try d.start(&headless);
+    defer flitz.deinit();
+    const f = &app.fonts;
+    const beta = (try f.get("Outline Beta")).?;
+    try d.tmp.dir.deleteFile(testing.io, "a.otf");
+    try expectEqual(400, try f.width(beta, 1000, "A"));
+    const other = (try f.get("Outline Test")) == null;
+    try expect(other);
+    try d.put("c.otf", "Outline Test", 0, false, 300);
+    // Nothing is left of it.
+    try d.tmp.dir.deleteFile(testing.io, "b.otf");
+    f.used.items[0].family.styles = .{ .{ .path = "gone", .index = 0 }, null, null, null };
+    f.gpa.free(f.used.items[0].faces[1].?.bytes);
+    f.used.items[0].faces[1] = null;
+    f.glyphs.clearRetainingCapacity();
+    try expectEqual(try f.width(.helvetica, 1000, "A"), try f.width(beta, 1000, "A"));
+    try expect(f.used.items[0].is_broken);
+    // One from before flitz.init() was called again.
+    const old: flitz.Font = @fromBackingInt(4000);
+    try expectEqual(try f.width(.helvetica, 1000, "A"), try f.width(old, 1000, "A"));
+}
+
+test "choosing a font" {
+    var d: FontDir = try .init();
+    defer d.deinit();
+    try d.put("a.otf", "Outline Beta", 0, false, 300);
+    try d.put("b.otf", "Outline Beta", 1, false, 400);
+    try d.put("c.otf", "Outline Mono", 0, true, 500);
+    var s: Setup = undefined;
+    try d.start(&s.headless);
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const k: *flitz.FontChooser = try .create(&window.group, .{}, "");
+    k.group.widget.setCallback(countCall, null);
+    try window.group.setLayout(layout.column(&.{grow(k)}), .{});
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    calls = 0;
+    const all = k.shown.items.len;
+    try expectEqual((try app.fonts.families()).len, all);
+    try expectEqual(flitz.Font.helvetica, k.value().font);
+
+    // Only those with this text.
+    _ = k.search.widget.takeFocus();
+    try typeText(&s, window, "outline");
+    try expectEqual(2, k.shown.items.len);
+    try expectEqual(null, k.list.current);
+    try expectEqual(0, calls);
+    const beta = (try app.fonts.get("Outline Beta")).?;
+    _ = k.list.group.widget.takeFocus();
+    try press(&s, window, .down, "");
+    try expectEqual(beta, k.value().font);
+    try expectEqual(1, calls);
+    try expectEqual(beta, k.sample.widget.style.get(.text_font));
+    try expect(k.bold.widget.reallyActive() and !k.italic.widget.reallyActive());
+    k.bold.click();
+    try expectEqual(beta.bold(), k.value().font);
+    try expectEqual(2, calls);
+    // The next one is not bold, but the one after it is again.
+    try press(&s, window, .down, "");
+    try expectEqual((try app.fonts.get("Outline Mono")).?, k.value().font);
+    try expect(!k.bold.widget.reallyActive());
+    try press(&s, window, .up, "");
+    try expectEqual(beta.bold(), k.value().font);
+    try expectEqual(4, calls);
+    // It stays the chosen one while it is not in the list.
+    k.only_fixed.click();
+    try expectEqual(1, k.shown.items.len);
+    try expectEqual(null, k.list.current);
+    try expectEqual(beta.bold(), k.value().font);
+    k.only_fixed.click();
+    try expectEqual(0, k.list.current.?.path()[0]);
+    try expectEqual(4, calls);
+
+    _ = k.size.input.widget.takeFocus();
+    try press(&s, window, .up, "");
+    try expectEqual(13, k.value().size);
+    try expectEqual(13, k.sample.widget.style.get(.text_size));
+    try expectEqual(5, calls);
+
+    // The program sets one of ours. Its style can be changed, too.
+    try k.setValue(.{ .font = .times_italic, .size = 20 });
+    try expectEqual(5, calls);
+    try expectEqual(all, k.shown.items.len);
+    try expect(k.italic.value() and !k.bold.value());
+    try expectEqual(20, k.size.value());
+    if (k.italic.widget.reallyActive()) {
+        k.italic.click();
+        try expectEqual(flitz.Font.times, k.value().font);
+    }
+    const calls_before = calls;
+
+    // Clicking on the row of the current one does not change it to another name for the same.
+    try k.setValue(.{ .font = .helvetica });
+    k.list.group.widget.doCallback();
+    try expectEqual(flitz.Font.helvetica, k.value().font);
+    try expectEqual(calls_before, calls);
+    // It scrolls to the chosen one.
+    const mono = (try app.fonts.get("Outline Mono")).?;
+    try k.setValue(.{ .font = mono });
+    try app.check();
+    const area = &k.list.area;
+    const h = @divTrunc(area.content.h, @as(i32, @intCast(all)));
+    const y = h * @as(i32, @intCast(k.list.current.?.path()[0]));
+    try expect(area.y <= y and y + h <= area.y + area.view.h);
+
+    var p: flitz.FontChooser.Picker = undefined;
+    try p.init("Font", .{ .font = beta });
+    defer p.deinit();
+    try p.window.show();
+    try app.check();
+    try expectEqual(beta, p.chooser.value().font);
 }
 
 test "drawing a part of letters that join" {
@@ -10769,7 +11057,7 @@ test "mistakes in themes" {
         .{ "[default]\nparent = red", "theme.txt:2: there is no parent here" },
         .{ "[default]\ntext_size = big", "theme.txt:2: not a number: big" },
         .{ "[default]\ntext_size = nan", "theme.txt:2: nan is not from 1 to 200" },
-        .{ "[default]\ntext_font = arial", "theme.txt:2: there is no font arial" },
+        .{ "[default]\ntext_font = nothing", "theme.txt:2: there is no font nothing" },
         .{ "[default]\nbox = upp", "theme.txt:2: neither a box nor a .png file: upp" },
         .{ "[default]\nbox = missing.png", "theme.txt:2: there is no file missing.png" },
         .{ "[default]\nbox = junk.png", "theme.txt:2: junk.png is not a PNG file that can be read" },

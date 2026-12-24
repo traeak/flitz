@@ -3,8 +3,8 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! Windows that ask for something: messages, a color and files.
-//!   choosers files DIRECTORY, choosers color and choosers message open one of
+//! Windows that ask for something: messages, a color, a font and files.
+//!   choosers files DIRECTORY, choosers color, choosers font and choosers message open one of
 //!   them at once.
 
 const std = @import("std");
@@ -18,6 +18,8 @@ const grow = flitz.layout.grow;
 var status: *flitz.Input = undefined;
 var sample: *flitz.Widget = undefined;
 var color: flitz.ColorChooser.Choice = .{ .color = .rgb(80, 140, 220), .alpha = 1 };
+
+var font: flitz.FontChooser.Choice = .{ .font = .helvetica };
 
 const pictures: []const flitz.FileChooser.Filter = &.{
     .{ .label = "Pictures", .pattern = "*.{png,jpg,gif}" },
@@ -67,6 +69,13 @@ fn pickColor() !void {
     try sample.setStyle(.color, color.color orelse .gray75);
     if (color.color) |c| try say("#{x:0>6}, alpha {d:.2}", .{ c.pixel(), color.alpha }) else try say("no color", .{});
 }
+fn pickFont() !void {
+    font = try flitz.FontChooser.ask("Font", font) orelse return say("canceled", .{});
+    try status.widget.setStyle(.text_font, font.font);
+    const name = try flitz.app.fonts.nameOf(flitz.app.gpa, font.font);
+    defer flitz.app.gpa.free(name);
+    try say("{s}, {d}", .{ name, font.size });
+}
 fn message() !void {
     if (try flitz.dialog.ask("Do you want to see an alert?", .{})) try flitz.dialog.alert("This is one. It may have several lines, and those that are too long are wrapped.", .{});
 }
@@ -90,6 +99,7 @@ pub fn main(process: std.process.Init) !void {
     if (prefs) |*p| flitz.FileChooser.favorites = p;
 
     var picker: flitz.ColorChooser.Picker = undefined;
+    var font_picker: flitz.FontChooser.Picker = undefined;
     var box: flitz.dialog.Dialog = undefined;
     const first = if (1 < args.len) args[1] else "";
     if (std.mem.eql(u8, first, "files")) {
@@ -103,6 +113,11 @@ pub fn main(process: std.process.Init) !void {
         defer picker.deinit();
         return common.run(picker.window);
     }
+    if (std.mem.eql(u8, first, "font")) {
+        try font_picker.init("font", font);
+        defer font_picker.deinit();
+        return common.run(font_picker.window);
+    }
     if (std.mem.eql(u8, first, "message")) {
         flitz.dialog.title = "message";
         try box.init("The name of the file is longer than what the other program can read. Which name should it have there?", .{ .buttons = &.{ "&Shorten", "&Keep it", "&Cancel" }, .text = "a_long_name.txt" });
@@ -110,8 +125,8 @@ pub fn main(process: std.process.Init) !void {
         return common.run(box.window);
     }
 
-    const labels = [_][]const u8{ "&Open a file...", "Open &many...", "&Save as...", "&Directory...", "&Color...", "&Question...", "&Text..." };
-    const callbacks = [_]*const fn (*flitz.Widget, ?*anyopaque) void{ call(open), call(openMany), call(save), call(directory), call(pickColor), call(message), call(input) };
+    const labels = [_][]const u8{ "&Open a file...", "Open &many...", "&Save as...", "&Directory...", "&Color...", "&Font...", "&Question...", "&Text..." };
+    const callbacks = [_]*const fn (*flitz.Widget, ?*anyopaque) void{ call(open), call(openMany), call(save), call(directory), call(pickColor), call(pickFont), call(message), call(input) };
     var cells: [labels.len]flitz.layout.Cell = undefined;
     for (labels, callbacks, &cells) |label, callback, *cell| {
         const b: *flitz.Button = try .create(g, .{}, label);

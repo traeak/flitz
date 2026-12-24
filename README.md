@@ -86,10 +86,11 @@ defer result.deinit();
 for (result.paths) |path| try open(path);
 
 const choice = try flitz.ColorChooser.ask("Color", .{ .color = old }, .{ .alpha = true }) orelse return;
+const font = try flitz.FontChooser.ask("Font", .{ .font = .helvetica, .size = 12 }) orelse return;
 ```
 
 `dialog` has `message`, `alert`, `ask`, `choice`, `input` and `password`. All of
-these wait for the user. `FileChooser` and `ColorChooser` are also widgets that can
+these wait for the user. `FileChooser`, `ColorChooser` and `FontChooser` are also widgets that can
 be placed in any window.
 
 The file chooser looks like the rest but works differently from the one in FLTK 2.
@@ -605,6 +606,20 @@ Fonts are read without other libraries: TrueType and PostScript outlines (.ttf, 
 them (.ttc), as they are, without hinting. A variable font has its default look; those with
 PostScript outlines (CFF2) are not read.
 
+Styles use the twelve fonts in `flitz.Font`, or any other that is installed:
+
+```zig
+const fonts = &flitz.app.fonts;
+const font = try fonts.get("DejaVu Serif") orelse .times; // Also "DejaVu Serif Bold".
+try input.widget.setStyle(.text_font, font.italic());
+for (try fonts.families()) |family| std.debug.print("{s}\n", .{family.name});
+```
+
+This is `font()` and `list_fonts()` of FLTK 2. `fonts.nameOf` gives the name for keeping it in a file, and themes can have
+such names, too. A family has up to four styles, so there is "Some Light" besides "Some". If a style is not installed, the
+nearest one is drawn; it is not made up. The names are read from the files the first time that they are needed. A font can be
+used until `flitz.deinit`. `FontChooser` lets the user pick one. Type 1 fonts and those of pixels are not in the list.
+
 If a font lacks a character, it comes from another one: first DejaVu Sans, and then any other font
 that is installed for the system or the user. Well known ones such as Noto and those of Windows
 and macOS go first (src/Fallback.zig has the list). Chinese, Japanese and Korean share characters that look
@@ -865,7 +880,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   ValueSlider, Slider, Scrollbar, Dial, ThumbWheel, Clock, Picture, GpuView, ProgressBar, ComboBox,
   PackedGroup, BarGroup, SectionGroup, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, Calendar, DateInput, TimeInput, Label, and the choosers above.
+  HelpView, FileInput, AnsiWidget, ColorMap, FontChooser, Calendar, DateInput, TimeInput, Label, and the choosers above.
 - Images other than PNG, GIF and JPEG, such as BMP and XPM.
 - The choosers of the system, such as the one of Windows.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

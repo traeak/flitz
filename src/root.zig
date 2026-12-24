@@ -26,6 +26,7 @@ pub const TabGroup = @import("TabGroup.zig");
 pub const TiledGroup = @import("TiledGroup.zig");
 pub const ColorChooser = @import("ColorChooser.zig");
 pub const ColorMap = @import("ColorMap.zig");
+pub const FontChooser = @import("FontChooser.zig");
 pub const Label = @import("Label.zig");
 pub const ComboBox = @import("ComboBox.zig");
 pub const PackedGroup = @import("PackedGroup.zig");
