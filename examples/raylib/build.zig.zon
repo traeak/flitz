@@ -1,0 +1,14 @@
+.{
+    .name = .flitz_raylib,
+    .version = "0.1.0",
+    .fingerprint = 0x2c055de2e586d0f7,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .flitz = .{ .path = "../.." },
+        .raylib_zig = .{
+            .url = "git+https://github.com/raylib-zig/raylib-zig#28bbe30112f605da918db00eff53a75ce1aa9180",
+            .hash = "raylib_zig-6.2.0-KE8RELGmBQDX1v1DqBN57pNxJ-b-MIa1S-M7NXT9Eplr",
+        },
+    },
+    .paths = .{""},
+}

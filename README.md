@@ -352,6 +352,20 @@ examples/cube/sdl.zig draws it with SDL's GPU functions, and examples/cube/vulka
 SDL 3 or Vulkan, so it is not built with the others. Its shaders are for Vulkan and Metal; there are none for Direct3D, and
 those for Metal have not been tried yet.
 
+### Raylib
+
+[raylib-zig](https://github.com/raylib-zig/raylib-zig) can draw in a widget, too. examples/raylib is a package of its own for that, so
+flitz does not need raylib:
+
+    cd examples/raylib
+    zig build run                 # -Dbackend=sdl3 as usual
+    zig build run --fork=PATH     # with a raylib-zig that is already there
+
+Its RaylibView.zig can be copied into a program. Raylib draws in memory there, without a window or the graphics card, so
+it works with all backends, but it is slower than a `GpuView` and only has what raylib's software renderer can do. Raylib has one
+state for the whole program, so there can only be one such view at a time. The mouse and the keys come from flitz, not from
+raylib's own functions, and `BeginDrawing` and `EndDrawing` must not be called.
+
 ## Lists and trees
 
 A `Browser` shows rows of text, also with columns and a header (`setColumns`), or
