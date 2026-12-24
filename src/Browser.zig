@@ -129,6 +129,8 @@ dragging: ?Dragging = null,
 /// Alt with the arrow keys moves them, too: left out of their parent, and right into the one before them.
 moving: ?Moving = null,
 /// If set the user can drag rows of other lists here, if those have `moving`. They need not be in the same parent.
+/// With the keyboard ctrl+X in the other list and ctrl+V here does the same, behind the current row or into it if it is
+/// open. Ctrl+shift+V is in front of it.
 receiving: ?Receiving = null,
 /// Lines between the rows of a tree.
 shows_lines: bool = true,
@@ -219,7 +221,8 @@ pub const Receiving = struct {
     /// Takes the selected rows out of the other list, and puts them where the mark is, as with Moving. Then they should be
     /// the selected ones here. takeSelected() does all that. Must not destroy one of the lists.
     receive: *const fn (?*anyopaque, *Browser, RowList, Mark) app.Error!void,
-    /// If the rows may go there. Null is for everywhere, and from everywhere.
+    /// If the rows may go there. Null is for everywhere, and from everywhere. Also asked while drawing, so it must not
+    /// change anything.
     accepts: ?*const fn (?*anyopaque, *Browser, RowList, Mark) bool = null,
 
     /// For the rows in "items", from another browser that has its rows there.
@@ -1294,6 +1297,43 @@ pub fn landFrom(b: *Browser, other: RowList) Error!void {
     b.setLanding(if (l != null and b.acceptsFrom(other, l.?.to)) l else null);
 }
 
+/// Where the keyboard would put them: after the current row, or into it if it is open. If they cannot go there, or with
+/// `in_front`, before it.
+fn placeAtCurrent(b: *Browser, other: RowList, in_front: bool) Error!?Landing {
+    const rows = b.rowsOf();
+    const current = if (b.current) |c| if (b.exists(&c)) try walk.locate(rows, c) else null else null;
+    const m = current orelse {
+        const l: Landing = .{ .to = .init(&.{@intCast(rows.children(&.{}) orelse 0)}), .y = b.extent.h };
+        return if (b.acceptsFrom(other, l.to)) l else null;
+    };
+    const row = try rows.row(m.path());
+    var l: Landing = .{ .to = m, .y = m.y + row.height };
+    const inside = if (row.open and m.level + 1 < walk.max_depth) rows.children(m.path()) else null;
+    if (inside) |n| {
+        l.to.level += 1;
+        l.to.indexes[l.to.level] = 0;
+        // There is no other row in there to show it.
+        if (n == 0) {
+            l.y = m.y;
+            l.h = row.height;
+        }
+    } else l.to.indexes[l.to.level] += 1;
+    if (!in_front and b.acceptsFrom(other, l.to)) return l;
+    l = .{ .to = m, .y = m.y };
+    return if (b.acceptsFrom(other, l.to)) l else null;
+}
+
+/// False if they cannot go there.
+pub fn landAtCurrent(b: *Browser, other: RowList, in_front: bool) Error!bool {
+    try b.layoutNow();
+    b.setLanding(try b.placeAtCurrent(other, in_front));
+    return b.landing != null;
+}
+
+pub fn hasSelected(b: *Browser) Error!bool {
+    return try b.countMoved() != null;
+}
+
 fn acceptsFrom(b: *Browser, other: RowList, to: Mark) bool {
     const r = b.receiving orelse return false;
     const accepts = r.accepts orelse return true;
@@ -1494,6 +1534,14 @@ fn last(b: *const Browser) Error!?Mark {
     return walk.seek(b.rowsOf(), b.first_visible, b.extent.h - 1);
 }
 
+/// If so do nothing after it, as this may call back.
+fn isKeyForRows(b: *Browser) bool {
+    return row_lists.handleKey(.{ .browser = b }) catch |err| {
+        app.fail(err);
+        return true;
+    };
+}
+
 fn handleKey(b: *Browser) Error!bool {
     const w = &b.group.widget;
     const m = app.current.modifiers;
@@ -1505,6 +1553,7 @@ fn handleKey(b: *Browser) Error!bool {
     if (key.character()) |c| {
         // It got the key already, or gets the focus now.
         if (b.focusIsInside()) return false;
+        if (b.isKeyForRows()) return true;
         if (c == ' ') if (try b.currentLive()) |v| if (v.takeFocus()) {
             return if (app.focus()) |f| f.send(.key) else true;
         };
@@ -1525,6 +1574,7 @@ fn handleKey(b: *Browser) Error!bool {
         b.tellAndFinish(.selected);
         return true;
     }
+    if (key == .escape and b.isKeyForRows()) return true;
     if (key == .enter or key == .keypad_enter) {
         if (!w.when.enter_key or b.current == null) return false;
         b.tell(.activated);
@@ -1609,6 +1659,7 @@ fn drawRows(b: *Browser, c: *Canvas) Error!void {
     const width = @max(view.w, b.area.content.w);
     c.color = w.style.get(.color);
     c.fillRect(view);
+    const is_taken = row_lists.isTaken(.{ .browser = b });
     var it = b.first_visible;
     while (it) |m| {
         const y = view.y + m.y - b.area.y;
@@ -1619,6 +1670,7 @@ fn drawRows(b: *Browser, c: *Canvas) Error!void {
         const open = v.flags.state;
         const r: Rectangle = .init(view.x - b.area.x + b.leftOf(left), y, width - left, h);
         const is_current = if (b.current) |current| current.eql(&m) else false;
+        const selected = if (b.multiple) v.flags.selected else is_current;
         {
             // Columns begin at the same place on all levels.
             if (0 < b.heads.widths.len) b.heads.widths[0] -= left;
@@ -1628,7 +1680,6 @@ fn drawRows(b: *Browser, c: *Canvas) Error!void {
             const outer = label_text.column_widths;
             defer label_text.column_widths = outer;
             label_text.column_widths = b.heads.widths;
-            const selected = if (b.multiple) v.flags.selected else is_current;
             if (try b.liveWidget(&m)) |live| {
                 if (selected) {
                     // Light, as the widgets have their own colors for text.
@@ -1645,20 +1696,24 @@ fn drawRows(b: *Browser, c: *Canvas) Error!void {
                 .inactive = !w.reallyActive(),
             });
         }
-        if (is_current and w.isFocused()) c.focusRect(.init(@max(r.x, view.x), y, @min(r.right(), view.right()) - @max(r.x, view.x), h));
+        if (is_current and w.isFocused() or selected and is_taken) c.focusRect(.init(@max(r.x, view.x), y, @min(r.right(), view.right()) - @max(r.x, view.x), h));
         b.drawLines(c, &m, .init(view.x - b.area.x + if (app.right_to_left) width - left else 0, y, left, h), open);
         it = try b.next(m);
     }
-    if (b.landing) |l| {
+    const landing = b.landing orelse if (row_lists.waitingFor(.{ .browser = b })) |other| try b.placeAtCurrent(other, false) else null;
+    if (landing) |l| {
         c.color = w.style.get(.selection_color);
         const y = view.y + l.y - b.area.y;
         if (0 < l.h) {
             const frame: Rectangle = .init(view.x, y, view.w, l.h);
             c.strokeRect(frame);
             c.strokeRect(frame.inset(1));
+            // The row may be selected, and have the same color.
+            c.color = w.style.get(.color);
+            c.strokeRect(frame.inset(2));
         } else {
             const left = b.indent(&l.to);
-            c.fillRect(Widget.placedIn(.init(view.x + left, std.math.clamp(y - 1, view.y, @max(view.y, view.bottom() - 2)), view.w - left, 2), view));
+            row_lists.drawLine(w, c, Widget.placedIn(.init(view.x + left, std.math.clamp(y - 1, view.y, @max(view.y, view.bottom() - 2)), view.w - left, 2), view));
         }
     }
 }

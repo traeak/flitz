@@ -179,7 +179,8 @@ pub const Receiving = struct {
     /// Then they should be the selected ones here. takeSelected() does all that for lists of the same kind of
     /// items. Must not destroy one of the lists.
     receive: *const fn (*anyopaque, *Table, RowList, usize) app.Error!void,
-    /// If the rows may go there. Null is for everywhere, and from everywhere.
+    /// If the rows may go there. Null is for everywhere, and from everywhere. Also asked while drawing, so it must not
+    /// change anything.
     accepts: ?*const fn (*anyopaque, *Table, RowList, usize) bool = null,
 };
 
@@ -200,6 +201,7 @@ dragging: ?Dragging = null,
 /// is `dragging`, too, that begins when the mouse leaves the table. Alt with the up and down keys moves them, too. Rows cannot be moved while "sorted" is set.
 moving: ?Moving = null,
 /// If set the user can drag rows of other lists here, if those have `moving`. Not while "sorted" is set here.
+/// With the keyboard ctrl+X in the other list and ctrl+V here does the same, behind the current row. Ctrl+shift+V is in front of it.
 receiving: ?Receiving = null,
 /// Behind every second row.
 stripe_color: ?Color = null,
@@ -1708,6 +1710,28 @@ pub fn landFrom(t: *Table, other: RowList) app.Error!void {
     t.setLanding(if (l != null and t.acceptsFrom(other, l.?.to)) l else null);
 }
 
+/// Where the keyboard would put them: after the current row, or before it if they cannot go there or with `in_front`.
+fn placeAtCurrent(t: *Table, other: RowList, in_front: bool) @FieldType(Table, "landing") {
+    if (t.sorted != null) return null;
+    if (if (t.current) |row| t.find(row) else null) |m| {
+        const i: usize = m.indexes[0];
+        if (!in_front and t.acceptsFrom(other, i + 1)) return .{ .to = i + 1, .y = m.y + t.heightOf(t.rowOf(m)) };
+        return if (t.acceptsFrom(other, i)) .{ .to = i, .y = m.y } else null;
+    }
+    return if (t.acceptsFrom(other, t.count)) .{ .to = t.count, .y = t.full_height } else null;
+}
+
+/// False if they cannot go there.
+pub fn landAtCurrent(t: *Table, other: RowList, in_front: bool) app.Error!bool {
+    try t.layoutNow();
+    t.setLanding(t.placeAtCurrent(other, in_front));
+    return t.landing != null;
+}
+
+pub fn hasSelected(t: *const Table) app.Error!bool {
+    return t.nextSelected(0) != null;
+}
+
 fn acceptsFrom(t: *Table, other: RowList, to: usize) bool {
     const r = t.receiving orelse return false;
     const accepts = r.accepts orelse return true;
@@ -1816,6 +1840,7 @@ fn handleKey(t: *Table) app.Error!bool {
     if (key.character()) |c| {
         // It got the key already, or gets the focus now.
         if (focused != null) return false;
+        if (try row_lists.handleKey(.{ .table = t })) return true;
         if (c == ' ' and !m.ctrl and !m.alt and !m.meta) if (t.current) |row| if (try t.focusRow(row)) {
             return if (app.focus()) |f| f.send(.key) else true;
         };
@@ -1835,6 +1860,7 @@ fn handleKey(t: *Table) app.Error!bool {
         t.tellAndFinish();
         return true;
     }
+    if (key == .escape and focused == null and try row_lists.handleKey(.{ .table = t })) return true;
     if (key == .enter or key == .keypad_enter) {
         if (!w.when.enter_key or t.current == null) return false;
         t.tell(.activated);
@@ -1963,6 +1989,7 @@ fn drawRows(t: *Table, c: *Canvas) Error!void {
     c.color = w.style.get(.color);
     c.fillRect(view);
     const size = c.size;
+    const is_taken = row_lists.isTaken(.{ .table = t });
     var it = t.first_visible;
     while (it) |m| : (it = try walk.next(t.walked(), m)) {
         const y = view.y + m.y - t.area.y;
@@ -2016,10 +2043,10 @@ fn drawRows(t: *Table, c: *Canvas) Error!void {
                 try drawCell(c, cell.text, .init(r.x + margin, r.y, r.w - 2 * margin, r.h), look.alignment);
             }
         }
-        if (t.current == row and w.isFocused()) c.focusRect(line);
+        if (t.current == row and w.isFocused() or selected and is_taken) c.focusRect(line);
     }
-    if (t.landing) |l| {
-        c.color = w.style.get(.selection_color);
-        c.fillRect(.init(view.x, std.math.clamp(view.y + l.y - t.area.y - 1, view.y, @max(view.y, view.bottom() - 2)), view.w, 2));
+    const landing = t.landing orelse if (row_lists.waitingFor(.{ .table = t })) |other| t.placeAtCurrent(other, false) else null;
+    if (landing) |l| {
+        row_lists.drawLine(w, c, .init(view.x, std.math.clamp(view.y + l.y - t.area.y - 1, view.y, @max(view.y, view.bottom() - 2)), view.w, 2));
     }
 }

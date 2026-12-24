@@ -813,7 +813,13 @@ fn receive(_: *anyopaque, table: *flitz.Table, other: flitz.RowList, to: usize) 
 - `accepts` can refuse lists or places. A program that has several kinds of rows needs it.
 - Both lists call back with the reason `selected`, first the one that has lost the rows. There is no call to `move`.
 - Rows can be dragged out of a sorted table, in the order in which it shows them, but not into one.
-- The lists must be in the same window. For others there are `dragging` and dropping. This also has no keys yet.
+- With the keyboard, ctrl+X takes the selected rows, which then have frames, and ctrl+V in the other list moves them there.
+  While that list has the focus the line shows where: behind the current row, in front of what is in it if that is open,
+  or in front of the row if `accepts` refuses that. Ctrl+shift+V puts them in front of the current row, such as to the top.
+  The escape key ends it, as does hiding or deactivating the list with the rows. The rows that move are those that are
+  selected at ctrl+V. Nothing goes to the clipboard.
+- `accepts` is also called while drawing, so it must not change anything.
+- The lists must be in the same window. For others there are `dragging` and dropping.
 
 See examples/two_lists.zig.
 

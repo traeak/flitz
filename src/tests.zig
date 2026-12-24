@@ -563,6 +563,8 @@ const Typist = struct {
     }
 };
 const ctrl: flitz.event.Modifiers = .{ .ctrl = true };
+const key_x: flitz.event.Key = .char('x');
+const key_v: flitz.event.Key = .char('v');
 const shift: flitz.event.Modifiers = .{ .shift = true };
 
 test "typing, undo, copy and paste" {
@@ -9976,6 +9978,245 @@ test "moving rows from one browser to another" {
     try expectText("e", try currentLabel(b));
 }
 
+test "moving rows to another list with the keyboard" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(420, 300, "test");
+    defer window.destroy();
+    const a: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 200), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(210, 0, 200, 200), "");
+    const Own = struct {
+        var refused: enum { nothing, inside, all } = .nothing;
+        fn accepts(_: ?*anyopaque, _: *flitz.Browser, _: flitz.RowList, to: flitz.Browser.Mark) bool {
+            return switch (refused) {
+                .nothing => true,
+                .inside => to.level == 0,
+                .all => false,
+            };
+        }
+        fn receive(_: ?*anyopaque, browser: *flitz.Browser, other: flitz.RowList, to: flitz.Browser.Mark) !void {
+            try browser.takeSelected(other.browser, to);
+        }
+    };
+    const put: flitz.Browser.Receiving = .{ .receive = Own.receive, .accepts = Own.accepts };
+    for ([_]*flitz.Browser{ a, b }) |list| {
+        list.row_height = 20;
+        list.multiple = true;
+        list.moving = .own_rows;
+        list.group.widget.when = .{ .release = true };
+        list.group.widget.setCallback(countCall, null);
+    }
+    for ([_][]const u8{ "1", "2", "3", "4", "5" }) |path| _ = try a.add(path);
+    for ([_][]const u8{ "p/x", "q" }) |path| _ = try b.add(path);
+    const empty = try b.add("e/z");
+    empty.destroy();
+    b.rowsChanged();
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    var buffer: [200]u8 = undefined;
+    const top = b.area.view.y;
+    const x = key_x;
+    const lineAt = struct {
+        fn f(w: *flitz.Window, y: i32) bool {
+            return w.surface.at(390, @intCast(y)) == flitz.Browser.default_style.get(.selection_color).pixel();
+        }
+    }.f;
+
+    // Nothing receives them, or nothing is selected.
+    _ = try a.selectOnly(.init(&.{0}));
+    _ = try a.setSelected(.init(&.{2}), true);
+    try expect(a.group.widget.takeFocus());
+    try hold(&s, window, x, ctrl);
+    try expect(b.group.widget.takeFocus());
+    try hold(&s, window, key_v, ctrl);
+    b.receiving = put;
+    try hold(&s, window, key_v, ctrl);
+    try expectText("0p 0q 0e ", try labelsOf(b, &buffer));
+    _ = try b.selectOnly(null);
+    try hold(&s, window, x, ctrl);
+    try hold(&s, window, key_v, ctrl);
+    try expectText("01 02 03 04 05 ", try labelsOf(a, &buffer));
+
+    // The line shows only while the other one has the focus. The rows have frames.
+    calls = 0;
+    b.setCurrent(.init(&.{0}));
+    try expect(a.group.widget.takeFocus());
+    try app.check();
+    var before: [200]u32 = undefined;
+    for (&before, 0..) |*p, i| p.* = window.surface.at(@intCast(i), @intCast(a.area.view.y + 40));
+    try hold(&s, window, x, ctrl);
+    var differs = false;
+    for (before, 0..) |p, i| differs = differs or p != window.surface.at(@intCast(i), @intCast(a.area.view.y + 40));
+    try expect(differs);
+    try expect(!lineAt(window, top + 20));
+    try expect(b.group.widget.takeFocus());
+    try app.check();
+    try expect(lineAt(window, top + 20) and !lineAt(window, top + 40));
+    try press(&s, window, .down, "");
+    try expect(lineAt(window, top + 40));
+    // Its light edge, as the row above it is selected.
+    try expect(lineAt(window, top + 37) and !lineAt(window, top + 38) and lineAt(window, top + 39) and !lineAt(window, top + 41));
+    try expect(a.group.widget.takeFocus());
+    try app.check();
+    try expect(b.landing == null and !lineAt(window, top + 40));
+    try expect(b.group.widget.takeFocus());
+
+    // The escape key, once for this and then for others.
+    try s.headless.post(window, .{ .key = .{ .key = .escape, .down = true, .text = "" } });
+    try app.check();
+    try expect(!lineAt(window, top + 40));
+    try hold(&s, window, key_v, ctrl);
+    try expectText("0p 0q 0e ", try labelsOf(b, &buffer));
+
+    // Behind the current one, which is "q" now. In a list that has them they stay.
+    calls = 0;
+    try expect(a.group.widget.takeFocus());
+    try hold(&s, window, x, ctrl);
+    try hold(&s, window, key_v, ctrl);
+    try expectText("01 02 03 04 05 ", try labelsOf(a, &buffer));
+    try expect(b.group.widget.takeFocus());
+    Own.refused = .all;
+    try hold(&s, window, key_v, ctrl);
+    try expectText("0p 0q 0e ", try labelsOf(b, &buffer));
+    Own.refused = .nothing;
+    try expectEqual(0, calls);
+    try hold(&s, window, key_v, ctrl);
+    try expectText("02 04 05 ", try labelsOf(a, &buffer));
+    try expectText("0p 0q 01 03 0e ", try labelsOf(b, &buffer));
+    try expectText("1", try currentLabel(b));
+    try expect(b.landing == null);
+    try expectEqual(2, calls);
+    // Nothing is selected any more, so nobody is told anything.
+    _ = try a.selectOnly(.init(&.{0}));
+    try expect(a.group.widget.takeFocus());
+    try hold(&s, window, x, ctrl);
+    _ = try a.selectOnly(null);
+    try expect(b.group.widget.takeFocus());
+    try hold(&s, window, key_v, ctrl);
+    try expectEqual(2, calls);
+
+    // Not in another window.
+    const second: *flitz.Window = try .create(200, 200, "second");
+    defer second.destroy();
+    const c: *flitz.Browser = try .create(&second.group, .init(0, 0, 200, 200), "");
+    c.receiving = .own_rows;
+    try second.show();
+    _ = try a.selectOnly(.init(&.{0}));
+    try expect(a.group.widget.takeFocus());
+    try hold(&s, window, x, ctrl);
+    try s.headless.post(second, .focus_in);
+    try app.check();
+    try expect(c.group.widget.takeFocus());
+    try hold(&s, second, key_v, ctrl);
+    try expectText("", try labelsOf(c, &buffer));
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    try expect(a.group.widget.takeFocus());
+    try press(&s, window, .escape, "");
+    try expect(b.group.widget.takeFocus());
+
+    // They are there only once.
+    try hold(&s, window, key_v, ctrl);
+    try expectText("0p 0q 01 03 0e ", try labelsOf(b, &buffer));
+
+    // Into an open one, in front of what is there, or beside it if that is refused.
+    _ = try b.setOpen(.init(&.{0}), true);
+    _ = try b.selectOnly(.init(&.{0}));
+    for ([_][]const u8{ "0p 12 1x 0q 01 03 0e ", "04 0p 12 1x 0q 01 03 0e " }) |wanted| {
+        _ = try a.selectOnly(.init(&.{0}));
+        try expect(a.group.widget.takeFocus());
+        try hold(&s, window, x, ctrl);
+        try expect(b.group.widget.takeFocus());
+        b.setCurrent(b.find(b.items.children.items[0]));
+        try hold(&s, window, key_v, ctrl);
+        try expectText(wanted, try labelsOf(b, &buffer));
+        Own.refused = .inside;
+    }
+    Own.refused = .nothing;
+
+    // An open one with nothing in it has a frame.
+    const e: flitz.Browser.Mark = .init(&.{5});
+    try expectText("e", (try b.item(e)).label);
+    _ = try b.setOpen(e, true);
+    _ = try a.selectOnly(.init(&.{0}));
+    try expect(a.group.widget.takeFocus());
+    try hold(&s, window, x, ctrl);
+    try expect(b.group.widget.takeFocus());
+    _ = try b.selectOnly(null);
+    b.setCurrent(e);
+    try app.check();
+    try expect(lineAt(window, top + 7 * 20) and lineAt(window, top + 8 * 20 - 1) and !lineAt(window, top + 7 * 20 + 10));
+    try hold(&s, window, key_v, ctrl);
+    try expectText("04 0p 12 1x 0q 01 03 0e 15 ", try labelsOf(b, &buffer));
+    try expectEqual(0, a.items.children.items.len);
+
+    // Back to one that is empty. Dragging others ends it.
+    a.receiving = .own_rows;
+    _ = try b.selectOnly(.init(&.{0}));
+    try hold(&s, window, x, ctrl);
+    try holdTo(&s, window, .{ 310, top + 10 }, .{ 310, top + 50 });
+    try press(&s, window, .escape, "");
+    try mouse(&s, window, 310, top + 50, false);
+    try expect(a.group.widget.takeFocus());
+    try hold(&s, window, key_v, ctrl);
+    try expectText("", try labelsOf(a, &buffer));
+    try expect(b.group.widget.takeFocus());
+    try hold(&s, window, x, ctrl);
+    try expect(a.group.widget.takeFocus());
+    try hold(&s, window, key_v, ctrl);
+    try expectText("04 ", try labelsOf(a, &buffer));
+
+    // In front of the first one.
+    const shifted: flitz.event.Modifiers = .{ .ctrl = true, .shift = true };
+    _ = try b.selectOnly(.init(&.{1}));
+    try expect(b.group.widget.takeFocus());
+    try hold(&s, window, x, shifted);
+    try expect(a.group.widget.takeFocus());
+    try hold(&s, window, key_v, shifted);
+    try expectText("04 ", try labelsOf(a, &buffer));
+    try expect(b.group.widget.takeFocus());
+    try hold(&s, window, x, ctrl);
+    try expect(a.group.widget.takeFocus());
+    a.setCurrent(.init(&.{0}));
+    try hold(&s, window, key_v, shifted);
+    try expectText("0q 04 ", try labelsOf(a, &buffer));
+
+    // Hidden, or not to be used, in between.
+    for ([_]bool{ false, true }) |hides| {
+        _ = try a.selectOnly(.init(&.{0}));
+        try expect(a.group.widget.takeFocus());
+        try hold(&s, window, x, ctrl);
+        try expect(b.group.widget.takeFocus());
+        _ = try b.selectOnly(null);
+        for ([_]bool{ true, false }) |has_line| {
+            try app.check();
+            var found = false;
+            for (0..180) |i| found = found or lineAt(window, top + @as(i32, @intCast(i)));
+            try expectEqual(has_line, found);
+            if (!has_line) break;
+            if (hides) a.group.widget.hide() else a.group.widget.deactivate();
+        }
+        try hold(&s, window, key_v, ctrl);
+        if (hides) a.group.widget.show() else a.group.widget.activate();
+        try hold(&s, window, key_v, ctrl);
+        try expectText("0q 04 ", try labelsOf(a, &buffer));
+    }
+    _ = try a.selectOnly(.init(&.{0}));
+    try expect(a.group.widget.takeFocus());
+    const now = try testing.allocator.dupe(u8, try labelsOf(b, &buffer));
+    defer testing.allocator.free(now);
+
+    // The list with the rows goes away.
+    try hold(&s, window, x, ctrl);
+    a.group.widget.destroy();
+    try expect(b.group.widget.takeFocus());
+    try app.check();
+    try hold(&s, window, key_v, ctrl);
+    try expectText(now, try labelsOf(b, &buffer));
+}
+
 test "rows between three lists that all receive them" {
     var s: Setup = undefined;
     try s.start();
@@ -10239,6 +10480,9 @@ test "moving rows from one table to another" {
             const list = Orders.from(other.table.source.?.context);
             try table.takeSelected(Orders.Order, testing.allocator, &Orders.from(context).list, other.table, &list.list, to);
         }
+        fn onlyFirst(_: *anyopaque, _: *flitz.Table, _: flitz.RowList, to: usize) bool {
+            return to == 0;
+        }
         fn notFirst(_: *anyopaque, _: *flitz.Table, _: flitz.RowList, to: usize) bool {
             return 0 < to;
         }
@@ -10326,7 +10570,43 @@ test "moving rows from one table to another" {
     try expect(b.landing == null);
     try mouse(&s, window, bx, y + 5, false);
     try Own.expectOrder(&one, &.{ 5, 3 });
+    // The same with the keys.
+    try expect(a.group.widget.takeFocus());
+    try hold(&s, window, key_x, ctrl);
+    try expect(b.group.widget.takeFocus());
+    try hold(&s, window, key_v, ctrl);
+    try Own.expectOrder(&one, &.{ 5, 3 });
     b.setSorted(null);
+    b.setCurrent(1);
+    try hold(&s, window, key_v, ctrl);
+    try Own.expectOrder(&one, &.{3});
+    try Own.expectOrder(&two, &.{ 100, 101, 5, 1 });
+    try expectEqual(2, b.current.?);
+    try expect(b.isSelected(2));
+    // In front of the current one, or of the first one, as others are refused.
+    try expect(a.group.widget.takeFocus());
+    _ = a.selectOnly(0);
+    try hold(&s, window, key_x, ctrl);
+    try expect(b.group.widget.takeFocus());
+    b.setCurrent(1);
+    try hold(&s, window, key_v, .{ .ctrl = true, .shift = true });
+    try Own.expectOrder(&two, &.{ 100, 3, 101, 5 });
+    try expect(b.group.widget.takeFocus());
+    try hold(&s, window, key_x, ctrl);
+    try expect(a.group.widget.takeFocus());
+    try hold(&s, window, key_v, ctrl);
+    try Own.expectOrder(&one, &.{3});
+    try expect(b.group.widget.takeFocus());
+    _ = b.selectOnly(2);
+    try hold(&s, window, key_x, ctrl);
+    a.receiving.?.accepts = Own.onlyFirst;
+    a.setCurrent(0);
+    try expect(a.group.widget.takeFocus());
+    try hold(&s, window, key_v, ctrl);
+    try Own.expectOrder(&one, &.{ 5, 3 });
+    a.receiving.?.accepts = null;
+    try app.check();
+    _ = a.selectOnly(0);
     b.receiving.?.accepts = Own.notFirst;
     try app.check();
     try holdTo(&s, window, .{ x, y }, .{ bx, y - 5 });

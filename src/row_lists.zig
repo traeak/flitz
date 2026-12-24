@@ -4,10 +4,13 @@
 // see COPYING at the top of the repository.
 
 //! Rows that the user drags from one Browser or Table to another one in the same window. The list that they come from gets
-//! all events of the mouse, and asks here what is below it.
+//! all events of the mouse, and asks here what is below it. With the keyboard ctrl+X takes them, and ctrl+V puts them into the
+//! list that has the focus then.
 
 const app = @import("app.zig");
 const Browser = @import("Browser.zig");
+const Canvas = @import("Canvas.zig");
+const Rectangle = @import("geometry.zig").Rectangle;
 const Table = @import("Table.zig");
 const Widget = @import("Widget.zig");
 
@@ -36,6 +39,22 @@ pub const RowList = union(enum) {
         };
     }
 
+    fn moves(l: RowList) bool {
+        return switch (l) {
+            inline else => |v| v.moving != null,
+        };
+    }
+
+    fn hasSelected(l: RowList) Error!bool {
+        return switch (l) {
+            inline else => |v| v.hasSelected(),
+        };
+    }
+
+    fn is(a: RowList, b: RowList) bool {
+        return a.widget() == b.widget();
+    }
+
     fn forgetLanding(l: RowList) void {
         switch (l) {
             inline else => |v| v.setLanding(null),
@@ -46,9 +65,81 @@ pub const RowList = union(enum) {
 /// While the mouse is over another list than that of the rows. These are cleared if one of them goes away.
 var source: ?RowList = null;
 var target: ?RowList = null;
+/// Its selected rows wait for ctrl+V.
+var taken: ?RowList = null;
+
+/// If the list has the focus. If this is true it may be gone, as both lists may have called back.
+pub fn handleKey(l: RowList) Error!bool {
+    const m = app.current.modifiers;
+    if (m.alt or m.meta or !l.widget().isFocused()) return false;
+    if (app.current.key == .escape and !m.ctrl and !m.shift and takenNear(l) != null) {
+        putBack();
+        return true;
+    }
+    const c = app.current.key.character() orelse return false;
+    if (!m.ctrl) return false;
+    if (c == 'x' and !m.shift) {
+        if (!l.moves() or !hasOther(l.widget()) or !try l.hasSelected()) return false;
+        putBack();
+        taken = l;
+        l.widget().redraw();
+        return true;
+    }
+    if (c != 'v') return false;
+    const from = takenNear(l) orelse return false;
+    if (from.is(l)) return true;
+    if (!l.receives()) return false;
+    // The program may have changed something since then.
+    if (!from.moves() or !try from.hasSelected()) {
+        putBack();
+        return true;
+    }
+    const fits = switch (l) {
+        inline else => |v| try v.landAtCurrent(from, m.shift),
+    };
+    // They can still go elsewhere.
+    if (!fits) return true;
+    putBack();
+    source = from;
+    target = l;
+    return give(from);
+}
+
+fn putBack() void {
+    const l = taken orelse return;
+    taken = null;
+    l.widget().redraw();
+    // The line in there goes away.
+    if (app.focus()) |w| w.redraw();
+}
+
+/// Where rows would go. Has light edges, as the rows beside it may be selected and have the same color.
+pub fn drawLine(w: *const Widget, c: *Canvas, r: Rectangle) void {
+    c.color = w.style.get(.color);
+    c.fillRect(.init(r.x, r.y - 1, r.w, r.h + 2));
+    c.color = w.style.get(.selection_color);
+    c.fillRect(r);
+}
+
+/// The lists must be in the same window.
+fn takenNear(l: RowList) ?RowList {
+    const from = taken orelse return null;
+    return if (from.widget().topWindow() == l.widget().topWindow()) from else null;
+}
+
+pub fn isTaken(l: RowList) bool {
+    return if (taken) |t| t.is(l) else false;
+}
+
+/// The list whose rows ctrl+V would put into this one.
+pub fn waitingFor(l: RowList) ?RowList {
+    const from = takenNear(l) orelse return null;
+    return if (!from.is(l) and l.receives() and l.widget().isFocused()) from else null;
+}
 
 /// True if there is another list below the mouse that has "receiving". It then shows where the rows would go.
 pub fn offer(from: RowList) Error!bool {
+    putBack();
     const found = below(from.widget());
     if (target) |old| if (found == null or found.?.widget() != old.widget()) old.forgetLanding();
     source = from;
@@ -191,8 +282,13 @@ pub fn give(from: RowList) bool {
     return true;
 }
 
-/// The widget goes away, or into another group.
+/// The widget goes away or into another group, or it is hidden or deactivated.
 pub fn forget(w: *Widget) void {
+    if (taken) |l| if (w.contains(l.widget())) {
+        taken = null;
+        // The line in there goes away.
+        if (app.focus()) |f| if (!w.contains(f)) f.redraw();
+    };
     if (target) |to| if (w.contains(to.widget())) {
         switch (to) {
             inline else => |v| v.landing = null,
