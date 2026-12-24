@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -587,6 +587,29 @@ read each other's. Different from there:
 - If two programs have the same file open, the last one to save wins.
 
 See examples/settings.zig.
+
+## Lines and curves
+
+In the `draw` of a widget, a path is made of points and then filled or stroked, or both:
+
+```zig
+const saved = c.line;
+defer c.line = saved; // Other widgets are drawn with the same canvas.
+c.line = .{ .width = 5, .cap = .round, .join = .round, .dashes = .dash_dot };
+try c.addVertex(10, 10);
+try c.addCurve(.{ .{ 50, 10 }, .{ 90, 10 }, .{ 90, 50 }, .{ 90, 90 } });
+try c.strokePath();
+```
+
+- `line` stands for `line_style` of FLTK 2. `dashes` can also be `.{ .lengths = &.{ 20, 5, 5, 5 } }`: how long to draw and not to
+  draw, by turns.
+- `addArc`, `addPie`, `addChord` and `addCurve` add to the path. The last one is a Bézier curve, and like `addArc` it goes on
+  from the point before. `closePath` joins the end to the start, and `endPart` begins another line without that.
+- The width and the dashes are in units, whatever `scale` has been called, and get larger on high resolution screens. With the
+  width 0 lines are one unit wide and stay sharp, but have no corners or ends of their own.
+- `drawLine` and `strokeRect` are for simple lines, which are always solid and one unit wide.
+
+See examples/lines.zig.
 
 ## The event loop
 

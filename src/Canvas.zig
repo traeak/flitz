@@ -15,6 +15,7 @@ const bidi = @import("bidi.zig");
 const shape = @import("shape.zig");
 const Surface = @import("Surface.zig");
 const Raster = @import("Raster.zig");
+const Stroke = @import("Stroke.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const Color = @import("color.zig").Color;
 const Flags = @import("flags.zig").Flags;
@@ -24,6 +25,7 @@ const Canvas = @This();
 
 pub const Error = error{OutOfMemory};
 pub const Point = Raster.Point;
+pub const Line = Stroke.Line;
 
 gpa: std.mem.Allocator,
 surface: *Surface,
@@ -43,8 +45,8 @@ background: Color = .white,
 flags: Flags = .{},
 font: text_fonts.Font = .helvetica,
 size: f32 = 12,
-/// Zero gives lines that are one unit wide, and not antialiased at a scale of 1.
-line_width: f32 = 0,
+/// For strokePath() and fillStrokePath(). Set it back when done, as other widgets are drawn with the same canvas.
+line: Line = .{},
 /// Leaves out the line below the shortcut letter in labels.
 hide_shortcuts: bool = false,
 
@@ -56,6 +58,7 @@ points: std.ArrayList(Point) = .empty,
 /// Where in `points` each finished part of the path ends.
 ends: std.ArrayList(usize) = .empty,
 raster: Raster = .{},
+stroke: Stroke = .{},
 coverage: std.ArrayList(u8) = .empty,
 
 /// A part of a window, in units, and when it has to be drawn again.
@@ -104,6 +107,7 @@ pub fn deinit(c: *Canvas) void {
     c.points.deinit(c.gpa);
     c.ends.deinit(c.gpa);
     c.raster.deinit(c.gpa);
+    c.stroke.deinit(c.gpa);
     c.coverage.deinit(c.gpa);
     c.* = undefined;
 }
@@ -219,7 +223,7 @@ fn touch(c: *Canvas, r: Rectangle) void {
     c.surface.dirty = c.surface.dirty.merge(r);
 }
 
-/// The outermost units of the rectangle.
+/// The outermost units of the rectangle, always one unit wide and without dashes.
 pub fn strokeRect(c: *Canvas, r: Rectangle) void {
     if (r.isEmpty()) return;
     const x = r.right() - 1;
@@ -230,7 +234,7 @@ pub fn strokeRect(c: *Canvas, r: Rectangle) void {
     c.drawLine(x, r.y, x, y);
 }
 
-/// One unit wide, both ends included.
+/// One unit wide, both ends included, and without dashes. For other lines there is strokePath().
 pub fn drawLine(c: *Canvas, x0: i32, y0: i32, x1: i32, y1: i32) void {
     const p = c.matrix.apply(@floatFromInt(x0), @floatFromInt(y0));
     const q = c.matrix.apply(@floatFromInt(x1), @floatFromInt(y1));
@@ -318,7 +322,7 @@ pub fn closePath(c: *Canvas) Error!void {
 pub fn addArc(c: *Canvas, x: f32, y: f32, w: f32, h: f32, start: f32, end: f32) Error!void {
     const m = c.matrix;
     const radius = 0.5 * @sqrt(@abs(m.a * m.d - m.b * m.c) * @abs(w * h));
-    const step = std.math.acos(@max(0.5, 1 - 0.125 / @max(radius, 0.125)));
+    const step = Stroke.stepFor(radius);
     const from = std.math.degreesToRadians(start);
     const sweep = std.math.degreesToRadians(end) - from;
     const n: usize = @intFromFloat(@max(1, @ceil(@abs(sweep) / step)));
@@ -326,6 +330,48 @@ pub fn addArc(c: *Canvas, x: f32, y: f32, w: f32, h: f32, start: f32, end: f32) 
         const angle = from + sweep * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
         try c.addVertex(x + w / 2 * (1 + @cos(angle)), y + h / 2 * (1 - @sin(angle)));
     }
+}
+
+/// A part of its own: the piece of a pie, with its point in the middle of the box.
+pub fn addPie(c: *Canvas, x: f32, y: f32, w: f32, h: f32, start: f32, end: f32) Error!void {
+    try c.endPart();
+    try c.addVertex(x + w / 2, y + h / 2);
+    try c.addArc(x, y, w, h, start, end);
+    try c.closePath();
+}
+
+/// A part of its own: an arc whose ends are joined by a straight line.
+pub fn addChord(c: *Canvas, x: f32, y: f32, w: f32, h: f32, start: f32, end: f32) Error!void {
+    try c.endPart();
+    try c.addArc(x, y, w, h, start, end);
+    try c.closePath();
+}
+
+/// A Bézier curve from the first point to the last one. It leaves and arrives in the direction of the two between them.
+pub fn addCurve(c: *Canvas, points: [4][2]f32) Error!void {
+    var p: [4]Point = undefined;
+    for (&p, points) |*to, from| to.* = c.matrix.apply(from[0], from[1]);
+    // How far it can be from straight lines depends on how much it bends.
+    const bend = @max(
+        std.math.hypot(p[0].x - 2 * p[1].x + p[2].x, p[0].y - 2 * p[1].y + p[2].y),
+        std.math.hypot(p[1].x - 2 * p[2].x + p[3].x, p[1].y - 2 * p[2].y + p[3].y),
+    );
+    const n: usize = @intFromFloat(std.math.clamp(@ceil(@sqrt(0.75 * bend / 0.125)), 1, 1000));
+    try c.points.ensureUnusedCapacity(c.gpa, n + 1);
+    for (0..n) |i| {
+        const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
+        const s = 1 - t;
+        const k = [4]f32{ s * s * s, 3 * s * s * t, 3 * s * t * t, t * t * t };
+        var at: Point = .{ .x = 0, .y = 0 };
+        for (p, k) |v, factor| at = .{ .x = at.x + v.x * factor, .y = at.y + v.y * factor };
+        c.points.appendAssumeCapacity(at);
+    }
+    c.points.appendAssumeCapacity(p[3]);
+}
+
+/// The next vertex begins another part. Unlike with closePath() this one stays open.
+pub fn endPart(c: *Canvas) Error!void {
+    _ = try c.parts();
 }
 
 fn clearPath(c: *Canvas) void {
@@ -408,19 +454,65 @@ fn composite(c: *Canvas, area: Rectangle) Error!void {
 }
 
 fn strokeParts(c: *Canvas, close: bool) Error!void {
+    c.stroke.clear();
+    const is_thin = c.line.width <= 0;
     var start: usize = 0;
     for (try c.parts()) |end| {
         const points = c.points.items[start..end];
         start = end;
-        for (points, 0..) |p, i| {
-            if (i + 1 == points.len and !close) break;
-            const q = points[(i + 1) % points.len];
-            if (c.line_width == 0) {
-                c.thinLine(p, q);
-            } else {
-                try c.thickLine(p, q, c.line_width * c.density);
+        const first = points[0];
+        const last = points[points.len - 1];
+        const is_closed = close or (3 < points.len and first.x == last.x and first.y == last.y);
+        if (!is_thin) {
+            try c.stroke.outline(c.gpa, points, is_closed, c.line, c.density);
+        } else if (c.line.dashes == .solid) {
+            for (points, 0..) |p, i| {
+                if (i + 1 == points.len and !close) break;
+                c.thinLine(p, points[(i + 1) % points.len]);
             }
+        } else {
+            try c.stroke.divide(c.gpa, points, is_closed, c.line, c.density);
+            for (c.stroke.runs.items) |run| c.thinDash(c.stroke.points.items[run.start..run.end], run);
         }
+    }
+    if (is_thin) return;
+    // All pieces at once, so that nothing is blended twice. In tiles, as there is often nothing inside of large outlines.
+    const area = c.boundsOf(c.stroke.pieces.items);
+    const size = 128;
+    var y = area.y;
+    while (y < area.bottom()) : (y += size) {
+        var x = area.x;
+        while (x < area.right()) : (x += size) try c.strokeTile(area.intersect(.init(x, y, size, size)));
+    }
+}
+
+fn strokeTile(c: *Canvas, tile: Rectangle) Error!void {
+    const left: f32 = @floatFromInt(tile.x);
+    const top: f32 = @floatFromInt(tile.y);
+    const right: f32 = @floatFromInt(tile.right());
+    const bottom: f32 = @floatFromInt(tile.bottom());
+    var is_empty = true;
+    for (c.stroke.list.items) |piece| {
+        if (right <= piece.low.x or piece.high.x <= left or bottom <= piece.low.y or piece.high.y <= top) continue;
+        if (is_empty) try c.raster.reset(c.gpa, @intCast(tile.w), @intCast(tile.h));
+        is_empty = false;
+        c.rasterize(tile, c.stroke.pieces.items[piece.start..piece.end]);
+    }
+    if (!is_empty) try c.composite(tile);
+}
+
+fn thinDash(c: *Canvas, points: []const Point, run: Stroke.Run) void {
+    if (points.len == 1) return c.thinLine(points[0], points[0]);
+    for (points, 0..) |p, i| {
+        if (i + 1 == points.len and !run.is_closed) break;
+        var q = points[(i + 1) % points.len];
+        if (run.is_cut and i + 2 == points.len) {
+            // The pixel at the end is already in the gap.
+            const length = std.math.hypot(q.x - p.x, q.y - p.y);
+            const k = @max(0, 1 - c.density / @max(length, 1e-6));
+            q = .{ .x = p.x + (q.x - p.x) * k, .y = p.y + (q.y - p.y) * k };
+        }
+        c.thinLine(p, q);
     }
 }
 

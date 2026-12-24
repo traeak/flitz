@@ -84,19 +84,19 @@ fn traceRounded(c: *Canvas, r: Rectangle, inside: f32) Error!void {
 
 fn drawRounded(_: *const Symbol, c: *Canvas, r: Rectangle) Error!void {
     if (r.w < 2 or r.h < 2) return;
-    const line = c.color;
-    const saved_width = c.line_width;
+    const saved_color = c.color;
+    const saved_line = c.line;
     defer {
-        c.color = line;
-        c.line_width = saved_width;
+        c.color = saved_color;
+        c.line = saved_line;
     }
     // A thin line would be rounded to the wrong pixels.
-    c.line_width = 1;
+    c.line = .{ .width = 1 };
     if (!c.flags.invisible) {
         c.color = c.background;
         try traceRounded(c, r, 0.5);
         try c.fillPath();
-        c.color = line;
+        c.color = saved_color;
     }
     try traceRounded(c, r, 0.5);
     try c.strokePath();
@@ -184,9 +184,9 @@ fn drawOval(_: *const Symbol, c: *Canvas, r: Rectangle) Error!void {
     }
     c.color = if (c.flags.inactive_r) .gray50 else .black;
     // A thin line would be rounded to the wrong pixels.
-    const saved_width = c.line_width;
-    defer c.line_width = saved_width;
-    c.line_width = 1;
+    const saved_line = c.line;
+    defer c.line = saved_line;
+    c.line = .{ .width = 1 };
     try traceOval(c, r, 0.5);
     try c.strokePath();
 }
@@ -332,17 +332,17 @@ fn drawRound(s: *const Symbol, c: *Canvas, area: Rectangle) Error!void {
     if (f.downFor(c.flags)) |d| return d.draw(c, area);
     if (area.w < 2 or area.h < 2) return;
     const saved_color = c.color;
-    const saved_width = c.line_width;
+    const saved_line = c.line;
     defer {
         c.color = saved_color;
-        c.line_width = saved_width;
+        c.line = saved_line;
     }
     if (!c.flags.invisible) {
         c.color = c.background;
         try lozenge(c, .both, area, 0.5);
         try c.fillPath();
     }
-    c.line_width = 1;
+    c.line = .{ .width = 1 };
     var buffer: [32]u8 = undefined;
     const levels = f.levels(c, &buffer);
     var r = area;

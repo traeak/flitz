@@ -102,6 +102,7 @@ pub const setBackground = @import("color.zig").setBackground;
 pub const Flags = @import("flags.zig").Flags;
 pub const Font = @import("fonts.zig").Font;
 pub const Canvas = @import("Canvas.zig");
+pub const Line = Canvas.Line;
 pub const Surface = @import("Surface.zig");
 pub const png = @import("png.zig");
 /// For the frames of a GIF.
