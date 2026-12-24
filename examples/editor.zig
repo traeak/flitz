@@ -7,12 +7,12 @@
 //!   editor FILE
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
-const row = fltk.layout.row;
-const column = fltk.layout.column;
-const fixed = fltk.layout.fixed;
-const grow = fltk.layout.grow;
+const row = flitz.layout.row;
+const column = flitz.layout.column;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
 
 const sample =
     \\//! Type here. Both sides show the same text.
@@ -29,7 +29,7 @@ const sample =
     \\
 ;
 
-const styles = [_]fltk.TextDisplay.TextStyle{
+const styles = [_]flitz.TextDisplay.TextStyle{
     .{ .color = .rgb(0, 110, 0), .font = .courier_italic },
     .{ .color = .rgb(160, 30, 30) },
     .{ .color = .rgb(0, 0, 160), .font = .courier_bold },
@@ -65,43 +65,43 @@ fn color(_: ?*anyopaque, _: u32, line: []const u8, out: []u8) u32 {
     return 0;
 }
 
-var buffer: fltk.TextBuffer = undefined;
-var sides: [2]*fltk.TextDisplay = undefined;
-var status: *fltk.StatusBar = undefined;
-var search: *fltk.ComboBox = undefined;
+var buffer: flitz.TextBuffer = undefined;
+var sides: [2]*flitz.TextDisplay = undefined;
+var status: *flitz.StatusBar = undefined;
+var search: *flitz.ComboBox = undefined;
 
-fn showPlace(w: *fltk.Widget, _: ?*anyopaque) void {
-    const d: *fltk.TextDisplay = @alignCast(@fieldParentPtr("group", w.asGroup().?));
+fn showPlace(w: *flitz.Widget, _: ?*anyopaque) void {
+    const d: *flitz.TextDisplay = @alignCast(@fieldParentPtr("group", w.asGroup().?));
     const line = buffer.lineAt(d.cursor);
-    status.set(.left, "Line {d}, column {d}", .{ line + 1, d.cursor - buffer.lineStart(line) + 1 }) catch |err| fltk.app.fail(err);
-    status.set(.right, "{s}{s}", .{ if (d.overstrike) "OVR " else "", if (buffer.isModified()) "modified" else "" }) catch |err| fltk.app.fail(err);
+    status.set(.left, "Line {d}, column {d}", .{ line + 1, d.cursor - buffer.lineStart(line) + 1 }) catch |err| flitz.app.fail(err);
+    status.set(.right, "{s}{s}", .{ if (d.overstrike) "OVR " else "", if (buffer.isModified()) "modified" else "" }) catch |err| flitz.app.fail(err);
 }
 
-fn wrap(w: *fltk.Widget, _: ?*anyopaque) void {
+fn wrap(w: *flitz.Widget, _: ?*anyopaque) void {
     for (sides) |d| d.setWrap(w.flags.state, 0);
 }
 
-fn findText(_: *fltk.Widget, _: ?*anyopaque) void {
+fn findText(_: *flitz.Widget, _: ?*anyopaque) void {
     if (!sides[0].findNext(search.text(), .{})) {
         // Again from the beginning.
         sides[0].select(0, 0);
-        if (!sides[0].findNext(search.text(), .{})) return status.set(.center, "Not found", .{}) catch |err| fltk.app.fail(err);
+        if (!sides[0].findNext(search.text(), .{})) return status.set(.center, "Not found", .{}) catch |err| flitz.app.fail(err);
     }
-    status.set(.center, "", .{}) catch |err| fltk.app.fail(err);
+    status.set(.center, "", .{}) catch |err| flitz.app.fail(err);
 }
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
-    buffer = .init(fltk.app.gpa);
+    defer flitz.deinit();
+    buffer = .init(flitz.app.gpa);
     defer buffer.deinit();
-    const window: *fltk.Window = try .create(0, 0, "editor");
+    const window: *flitz.Window = try .create(0, 0, "editor");
     defer window.destroy();
     const args = try process.minimal.args.toSlice(process.arena.allocator());
     if (1 < args.len and !std.mem.startsWith(u8, args[1], "--")) try buffer.load(args[1]) else try buffer.setText(sample);
     buffer.tab_width = 4;
 
-    const tiles: *fltk.TiledGroup = try .create(&window.group, .{});
+    const tiles: *flitz.TiledGroup = try .create(&window.group, .{});
     for (&sides) |*side| {
         side.* = try .createEditor(&tiles.group, .{}, "");
         try side.*.setBuffer(&buffer);
@@ -116,11 +116,11 @@ pub fn main(process: std.process.Init) !void {
     for ([_][]const u8{ "const", "std", "text" }) |word| try search.add(word);
     search.group.widget.when = .{ .enter_key = true, .not_changed = true };
     search.group.widget.setCallback(findText, null);
-    const wraps: *fltk.Button = try .createCheck(&window.group, .{}, "&Wrap lines");
+    const wraps: *flitz.Button = try .createCheck(&window.group, .{}, "&Wrap lines");
     wraps.widget.setCallback(wrap, null);
     status = try .create(&window.group, .{});
     try window.group.setLayout(column(&.{
-        fixed(row(&.{ fixed(search), fixed(wraps), grow(fltk.layout.space) })),
+        fixed(row(&.{ fixed(search), fixed(wraps), grow(flitz.layout.space) })),
         grow(tiles),
         fixed(status),
     }), .{ .border = 3, .spacing = 3 });

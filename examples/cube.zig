@@ -8,15 +8,15 @@
 //!   zig build run-cube
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
-const app = fltk.app;
-const row = fltk.layout.row;
-const column = fltk.layout.column;
-const fixed = fltk.layout.fixed;
-const grow = fltk.layout.grow;
+const app = flitz.app;
+const row = flitz.layout.row;
+const column = flitz.layout.column;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
 
-const Renderer = switch (fltk.backend) {
+const Renderer = switch (flitz.backend) {
     .sdl3 => @import("cube/sdl.zig"),
     .x11 => @import("cube/vulkan.zig"),
     .none => @compileError("this needs a backend"),
@@ -24,9 +24,9 @@ const Renderer = switch (fltk.backend) {
 
 const Cube = struct {
     renderer: Renderer = .{},
-    view: *fltk.GpuView,
-    spins: *fltk.Button,
-    speed: *fltk.Slider,
+    view: *flitz.GpuView,
+    spins: *flitz.Button,
+    speed: *flitz.Slider,
     /// To the side and up.
     turned: [2]f32 = .{ 0.6, 0.45 },
     /// When it was drawn last, if it has turned by itself since then.
@@ -38,7 +38,7 @@ const Cube = struct {
         return @ptrCast(@alignCast(context));
     }
 
-    fn draw(context: *anyopaque, view: *fltk.GpuView, target: fltk.GpuView.Target) app.Error!void {
+    fn draw(context: *anyopaque, view: *flitz.GpuView, target: flitz.GpuView.Target) app.Error!void {
         const q = from(context);
         const now = app.now();
         if (q.spins.widget.flags.state and q.held == null) {
@@ -52,11 +52,11 @@ const Cube = struct {
         try q.renderer.draw(view, target, .{ q.turned[0], q.turned[1], aspect, 0 });
     }
 
-    fn close(context: *anyopaque, _: *fltk.GpuView) void {
+    fn close(context: *anyopaque, _: *flitz.GpuView) void {
         from(context).renderer.close();
     }
 
-    fn handle(context: *anyopaque, view: *fltk.GpuView, e: fltk.event.Event) bool {
+    fn handle(context: *anyopaque, view: *flitz.GpuView, e: flitz.event.Event) bool {
         const q = from(context);
         const at: [2]i32 = .{ app.current.x, app.current.y };
         switch (e) {
@@ -77,7 +77,7 @@ const Cube = struct {
         return true;
     }
 
-    fn changed(_: *fltk.Widget, data: ?*anyopaque) void {
+    fn changed(_: *flitz.Widget, data: ?*anyopaque) void {
         const q = from(data.?);
         q.view.every = if (q.spins.widget.flags.state) 1.0 / 60.0 else null;
         q.view.redraw();
@@ -86,9 +86,9 @@ const Cube = struct {
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
-    fltk.GpuView.shader_formats = Renderer.shader_formats;
-    const window: *fltk.Window = try .create(0, 0, "cube");
+    defer flitz.deinit();
+    flitz.GpuView.shader_formats = Renderer.shader_formats;
+    const window: *flitz.Window = try .create(0, 0, "cube");
     defer window.destroy();
     var cube: Cube = .{
         .view = try .create(&window.group, .{}, "No graphics card"),

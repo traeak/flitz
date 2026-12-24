@@ -563,9 +563,9 @@ fn present(context: *anyopaque, handle: platform.Handle, surface: *const Surface
     var part: sdl.Rect = .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h };
     // A new one is empty, so it needs everything.
     const properties = sdl.SDL_GetSurfaceProperties(target);
-    if (!sdl.SDL_GetBooleanProperty(properties, "fltk.filled", false)) {
+    if (!sdl.SDL_GetBooleanProperty(properties, "flitz.filled", false)) {
         part = .{ .x = 0, .y = 0, .w = @intCast(surface.width), .h = @intCast(surface.height) };
-        _ = sdl.SDL_SetBooleanProperty(properties, "fltk.filled", true);
+        _ = sdl.SDL_SetBooleanProperty(properties, "flitz.filled", true);
     }
     // This also converts the pixels if the screen needs others.
     // The window may be a pixel smaller than what is drawn, or not have grown yet.

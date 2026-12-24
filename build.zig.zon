@@ -1,8 +1,8 @@
 .{
-    .name = .fltk,
+    .name = .flitz,
     .version = "0.1.0",
-    .fingerprint = 0xeff741a52a2585d8,
+    .fingerprint = 0x1d25e9341c73c9b9,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{},
-    .paths = .{ "build.zig", "build.zig.zon", "src", "examples", "README.md" },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "examples", "README.md", "COPYING" },
 }

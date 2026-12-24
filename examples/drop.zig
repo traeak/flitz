@@ -8,55 +8,55 @@
 //! can be dragged out again.
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
-const row = fltk.layout.row;
-const column = fltk.layout.column;
-const fixed = fltk.layout.fixed;
-const grow = fltk.layout.grow;
+const row = flitz.layout.row;
+const column = flitz.layout.column;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
 
 /// How a program makes a widget of its own that things can be dropped on.
 const Target = struct {
-    widget: fltk.Widget,
-    preview: *fltk.FilePreview,
+    widget: flitz.Widget,
+    preview: *flitz.FilePreview,
 
-    const vtable: fltk.Widget.VTable = .{ .handle = handle, .measure = measure, .destroy = destroy };
+    const vtable: flitz.Widget.VTable = .{ .handle = handle, .measure = measure, .destroy = destroy };
 
-    fn create(parent: *fltk.Group, preview: *fltk.FilePreview) !*Target {
-        const t = try fltk.app.gpa.create(Target);
+    fn create(parent: *flitz.Group, preview: *flitz.FilePreview) !*Target {
+        const t = try flitz.app.gpa.create(Target);
         t.* = .{ .widget = .{ .vtable = &vtable, .rect = .{}, .label = "Drop something here" }, .preview = preview };
         errdefer t.widget.destroy();
         t.widget.flags.align_wrap = true;
-        try t.widget.setStyle(.box, &fltk.boxes.down.symbol);
+        try t.widget.setStyle(.box, &flitz.boxes.down.symbol);
         try parent.add(&t.widget);
         return t;
     }
 
-    fn destroy(w: *fltk.Widget) void {
+    fn destroy(w: *flitz.Widget) void {
         w.deinit();
-        fltk.app.gpa.destroy(@as(*Target, @fieldParentPtr("widget", w)));
+        flitz.app.gpa.destroy(@as(*Target, @fieldParentPtr("widget", w)));
     }
 
-    fn measure(_: *const fltk.Widget) !fltk.Widget.Size {
+    fn measure(_: *const flitz.Widget) !flitz.Widget.Size {
         return .{ .w = 160, .h = 90 };
     }
 
-    fn handle(w: *fltk.Widget, e: fltk.Event) bool {
+    fn handle(w: *flitz.Widget, e: flitz.Event) bool {
         const t: *Target = @fieldParentPtr("widget", w);
         switch (e) {
             .dnd_drag => t.show(true),
             .dnd_leave => t.show(false),
             .dnd_drop => {
                 t.show(false);
-                t.take(fltk.app.current.text, fltk.app.current.files) catch |err| fltk.app.fail(err);
+                t.take(flitz.app.current.text, flitz.app.current.files) catch |err| flitz.app.fail(err);
             },
-            else => return fltk.Widget.handleDefault(w, e),
+            else => return flitz.Widget.handleDefault(w, e),
         }
         return true;
     }
 
     fn show(t: *Target, is_over: bool) void {
-        t.widget.setStyle(.color, if (is_over) .rgb(255, 245, 190) else .gray75) catch |err| fltk.app.fail(err);
+        t.widget.setStyle(.color, if (is_over) .rgb(255, 245, 190) else .gray75) catch |err| flitz.app.fail(err);
         t.widget.redraw();
     }
 
@@ -69,22 +69,22 @@ const Target = struct {
     }
 };
 
-fn pathChanged(w: *fltk.Widget, data: ?*anyopaque) void {
-    const path: *fltk.FileInput = @alignCast(@fieldParentPtr("group", w.asGroup().?));
-    const preview: *fltk.FilePreview = @ptrCast(@alignCast(data.?));
-    preview.setFile(path.text()) catch |err| fltk.app.fail(err);
+fn pathChanged(w: *flitz.Widget, data: ?*anyopaque) void {
+    const path: *flitz.FileInput = @alignCast(@fieldParentPtr("group", w.asGroup().?));
+    const preview: *flitz.FilePreview = @ptrCast(@alignCast(data.?));
+    preview.setFile(path.text()) catch |err| flitz.app.fail(err);
 }
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "drop");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "drop");
     defer window.destroy();
     const g = &window.group;
-    const field: *fltk.Input = try .create(g, .{}, "Text:");
+    const field: *flitz.Input = try .create(g, .{}, "Text:");
     try field.setText("Select a part of this and drag it");
-    const path: *fltk.FileInput = try .create(g, .{}, "File:");
-    const editor: *fltk.TextDisplay = try .createEditor(g, .{}, "");
+    const path: *flitz.FileInput = try .create(g, .{}, "File:");
+    const editor: *flitz.TextDisplay = try .createEditor(g, .{}, "");
     editor.columns = 46;
     editor.rows = 8;
     try editor.setText(
@@ -93,7 +93,7 @@ pub fn main(process: std.process.Init) !void {
         \\always copied. The escape key ends it.
         \\
     );
-    const preview: *fltk.FilePreview = try .create(g, .{});
+    const preview: *flitz.FilePreview = try .create(g, .{});
     const target: *Target = try .create(g, preview);
     path.group.widget.when = .{ .changed = true };
     path.group.widget.setCallback(pathChanged, preview);

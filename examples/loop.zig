@@ -7,17 +7,17 @@
 //!   ls | zig-out/bin/loop
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
-const row = fltk.layout.row;
-const column = fltk.layout.column;
-const fixed = fltk.layout.fixed;
-const grow = fltk.layout.grow;
+const row = flitz.layout.row;
+const column = flitz.layout.column;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
 
-var bar: *fltk.ProgressBar = undefined;
-var result: *fltk.Input = undefined;
-var start: *fltk.Button = undefined;
-var terminal: *fltk.AnsiWidget = undefined;
+var bar: *flitz.ProgressBar = undefined;
+var result: *flitz.Input = undefined;
+var start: *flitz.Button = undefined;
+var terminal: *flitz.AnsiWidget = undefined;
 
 /// Counts prime numbers, a few at a time.
 const Work = struct {
@@ -42,18 +42,18 @@ const Work = struct {
     }
 
     fn stop() void {
-        fltk.app.removeIdle(.{ .function = some });
+        flitz.app.removeIdle(.{ .function = some });
         var buffer: [60]u8 = undefined;
         const text = std.fmt.bufPrint(&buffer, "{d} prime numbers below {d}", .{ found, number }) catch unreachable;
-        result.setText(text) catch |err| fltk.app.fail(err);
+        result.setText(text) catch |err| flitz.app.fail(err);
         start.widget.setLabel("&Start");
     }
 
-    fn toggle(_: *fltk.Widget, _: ?*anyopaque) void {
-        if (fltk.app.hasIdle(.{ .function = some })) return stop();
+    fn toggle(_: *flitz.Widget, _: ?*anyopaque) void {
+        if (flitz.app.hasIdle(.{ .function = some })) return stop();
         number = 0;
         found = 0;
-        fltk.app.addIdle(.{ .function = some }) catch |err| return fltk.app.fail(err);
+        flitz.app.addIdle(.{ .function = some }) catch |err| return flitz.app.fail(err);
         start.widget.setLabel("&Stop");
     }
 };
@@ -62,16 +62,16 @@ fn readInput(file: std.posix.fd_t, _: ?*anyopaque) void {
     var buffer: [4096]u8 = undefined;
     const n = std.posix.read(file, &buffer) catch 0;
     if (n == 0) {
-        fltk.app.removeFile(file, .{ .read = true });
-        return terminal.print("\x1b[31m(the end)\x1b[0m\n") catch |err| fltk.app.fail(err);
+        flitz.app.removeFile(file, .{ .read = true });
+        return terminal.print("\x1b[31m(the end)\x1b[0m\n") catch |err| flitz.app.fail(err);
     }
-    terminal.print(buffer[0..n]) catch |err| fltk.app.fail(err);
+    terminal.print(buffer[0..n]) catch |err| flitz.app.fail(err);
 }
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "loop");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "loop");
     defer window.destroy();
     const g = &window.group;
     start = try .create(g, .{}, "&Start");
@@ -85,7 +85,7 @@ pub fn main(process: std.process.Init) !void {
         grow(terminal),
     }), .{});
     try terminal.print("What you type in the terminal comes here.\n");
-    if (fltk.app.can_watch_files and !common.isPicture())
-        try fltk.app.addFile(std.posix.STDIN_FILENO, .{ .read = true }, .{ .function = readInput });
+    if (flitz.app.can_watch_files and !common.isPicture())
+        try flitz.app.addFile(std.posix.STDIN_FILENO, .{ .read = true }, .{ .function = readInput });
     try common.run(window);
 }

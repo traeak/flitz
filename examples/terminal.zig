@@ -7,33 +7,33 @@
 //! directories, and a number whose digits change with the arrow keys.
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
-const row = fltk.layout.row;
-const column = fltk.layout.column;
-const fixed = fltk.layout.fixed;
-const grow = fltk.layout.grow;
+const row = flitz.layout.row;
+const column = flitz.layout.column;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
 
-var terminal: *fltk.AnsiWidget = undefined;
-var file: *fltk.FileInput = undefined;
-var number: *fltk.Input = undefined;
+var terminal: *flitz.AnsiWidget = undefined;
+var file: *flitz.FileInput = undefined;
+var number: *flitz.Input = undefined;
 
 fn print(comptime format: []const u8, args: anytype) void {
     var buffer: [2000]u8 = undefined;
     const text = std.fmt.bufPrint(&buffer, format, args) catch return;
-    terminal.print(text) catch |err| fltk.app.fail(err);
+    terminal.print(text) catch |err| flitz.app.fail(err);
 }
-fn fileChanged(_: *fltk.Widget, _: ?*anyopaque) void {
+fn fileChanged(_: *flitz.Widget, _: ?*anyopaque) void {
     print("\x1b[32mfile\x1b[0m   {s}\n", .{file.text()});
 }
-fn numberChanged(_: *fltk.Widget, _: ?*anyopaque) void {
+fn numberChanged(_: *flitz.Widget, _: ?*anyopaque) void {
     print("\x1b[34mnumber\x1b[0m {s}\n", .{number.text()});
 }
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "Terminal");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "Terminal");
     defer window.destroy();
     const g = &window.group;
     number = try .createNumeric(g, .{}, "&Number:");
@@ -45,7 +45,7 @@ pub fn main(process: std.process.Init) !void {
     try file.setText("/usr/share/doc/readme.txt");
     terminal = try .create(g, .{}, "");
     terminal.rows = 16;
-    try g.setLayout(column(&.{ fixed(file), fixed(row(&.{ fixed(number), grow(fltk.layout.space) })), grow(terminal) }), .{});
+    try g.setLayout(column(&.{ fixed(file), fixed(row(&.{ fixed(number), grow(flitz.layout.space) })), grow(terminal) }), .{});
 
     for (0..8) |i| print("\x1b[3{d}m color {d} \x1b[0m\x1b[4{d}m color {d} \x1b[0m", .{ i, i, i, i });
     print("\n\x1b[1mbold\x1b[0m \x1b[3mitalic\x1b[0m \x1b[4munderlined\x1b[0m \x1b[7m inverse \x1b[0m \x1b[20 Clarge\x1b[0 C\n", .{});

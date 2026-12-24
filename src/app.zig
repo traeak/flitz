@@ -37,7 +37,7 @@ pub const Options = struct {
     scale: ?f32 = null,
     /// Desktops use it to find out which program a window belongs to: it should be the
     /// name of its .desktop file.
-    class: [:0]const u8 = "fltk",
+    class: [:0]const u8 = "flitz",
     /// See setRightToLeft().
     right_to_left: bool = false,
 };
@@ -48,7 +48,7 @@ pub var fonts: Fonts = undefined;
 pub var backend: platform.Backend = undefined;
 /// From the options or the environment, for backends.
 pub var forced_scale: ?f32 = null;
-pub var class: [:0]const u8 = "fltk";
+pub var class: [:0]const u8 = "flitz";
 
 /// Change it with setRightToLeft().
 pub var right_to_left: bool = false;

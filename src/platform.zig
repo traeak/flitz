@@ -315,7 +315,7 @@ pub const Gpu = union(enum) {
     /// For SDL's GPU functions. Add render passes or copy passes to the commands, but do not submit them.
     /// End all passes, even if something fails. The picture is opaque, whatever its alpha is.
     pub const Texture = struct {
-        /// SDL_GPUDevice. The same for all views until fltk.deinit().
+        /// SDL_GPUDevice. The same for all views until flitz.deinit().
         device: *anyopaque,
         /// SDL_GPUCommandBuffer, a new one each time.
         commands: *anyopaque,

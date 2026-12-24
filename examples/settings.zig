@@ -7,40 +7,40 @@
 //! in ~/.fltk/example.org/settings.prefs, and here too.
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
-const row = fltk.layout.row;
-const column = fltk.layout.column;
-const fixed = fltk.layout.fixed;
-const grow = fltk.layout.grow;
-const space = fltk.layout.space;
+const row = flitz.layout.row;
+const column = flitz.layout.column;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
+const space = flitz.layout.space;
 
-fn quit(w: *fltk.Widget, _: ?*anyopaque) void {
+fn quit(w: *flitz.Widget, _: ?*anyopaque) void {
     w.topWindow().?.hide();
 }
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
-    var prefs: fltk.Preferences = try .openUser(process.gpa, process.io, "example.org", "settings");
+    defer flitz.deinit();
+    var prefs: flitz.Preferences = try .openUser(process.gpa, process.io, "example.org", "settings");
     defer prefs.deinit();
     const starts = (prefs.root.get(u32, "starts") orelse 0) +| 1;
     const last = try prefs.root.group("window");
 
-    const window: *fltk.Window = try .create(0, 0, "settings");
+    const window: *flitz.Window = try .create(0, 0, "settings");
     defer window.destroy();
     const g = &window.group;
-    const name: *fltk.Input = try .create(g, .{}, "Name:");
+    const name: *flitz.Input = try .create(g, .{}, "Name:");
     try name.setText(prefs.root.text("name") orelse "");
-    const notes: *fltk.TextDisplay = try .createEditor(g, .{}, "");
+    const notes: *flitz.TextDisplay = try .createEditor(g, .{}, "");
     notes.columns = 40;
     notes.rows = 5;
     try notes.setText(prefs.root.text("notes") orelse "What is written here comes back.");
-    const loud: *fltk.Button = try .createCheck(g, .{}, "&Loud");
+    const loud: *flitz.Button = try .createCheck(g, .{}, "&Loud");
     _ = loud.widget.setState(prefs.root.get(bool, "loud") orelse false);
     var buffer: [40]u8 = undefined;
-    const count = try fltk.Widget.createLabel(g, try std.fmt.bufPrint(&buffer, "Opened {d} times", .{starts}));
-    const close: *fltk.Button = try .create(g, .{}, "&Close");
+    const count = try flitz.Widget.createLabel(g, try std.fmt.bufPrint(&buffer, "Opened {d} times", .{starts}));
+    const close: *flitz.Button = try .create(g, .{}, "&Close");
     close.widget.setCallback(quit, null);
     try g.setLayout(column(&.{
         fixed(name),

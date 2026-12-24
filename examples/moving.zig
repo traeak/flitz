@@ -7,21 +7,21 @@
 //!   zig-out/bin/moving FILE
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
-const row = fltk.layout.row;
-const column = fltk.layout.column;
-const fixed = fltk.layout.fixed;
-const grow = fltk.layout.grow;
-const space = fltk.layout.space;
+const row = flitz.layout.row;
+const column = flitz.layout.column;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
+const space = flitz.layout.space;
 
-var picture: *fltk.Picture = undefined;
-var play: *fltk.Button = undefined;
-var status: *fltk.Input = undefined;
+var picture: *flitz.Picture = undefined;
+var play: *flitz.Button = undefined;
+var status: *flitz.Input = undefined;
 
 fn load(path: []const u8) !void {
-    const gpa = fltk.app.gpa;
-    const bytes = std.Io.Dir.cwd().readFileAlloc(fltk.app.io, path, gpa, .limited(64 << 20)) catch |err| {
+    const gpa = flitz.app.gpa;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(flitz.app.io, path, gpa, .limited(64 << 20)) catch |err| {
         return status.setText(@errorName(err));
     };
     defer gpa.free(bytes);
@@ -30,32 +30,32 @@ fn load(path: []const u8) !void {
     _ = play.widget.setState(picture.plays);
 }
 
-fn open(_: *fltk.Widget, _: ?*anyopaque) void {
-    ask() catch |err| fltk.app.fail(err);
+fn open(_: *flitz.Widget, _: ?*anyopaque) void {
+    ask() catch |err| flitz.app.fail(err);
 }
-fn ask() fltk.app.Error!void {
-    const result = try fltk.FileChooser.ask("Open a picture", .{
+fn ask() flitz.app.Error!void {
+    const result = try flitz.FileChooser.ask("Open a picture", .{
         .filters = &.{.{ .label = "Pictures", .pattern = "*.{gif,png,jpg,jpeg}" }},
     }) orelse return;
     defer result.deinit();
     try load(result.path());
 }
-fn toggle(w: *fltk.Widget, _: ?*anyopaque) void {
-    if (w.flags.state) picture.play() catch |err| fltk.app.fail(err) else picture.pause();
+fn toggle(w: *flitz.Widget, _: ?*anyopaque) void {
+    if (w.flags.state) picture.play() catch |err| flitz.app.fail(err) else picture.pause();
 }
-fn step(_: *fltk.Widget, _: ?*anyopaque) void {
+fn step(_: *flitz.Widget, _: ?*anyopaque) void {
     picture.pause();
     _ = play.widget.setState(false);
-    _ = picture.step() catch |err| fltk.app.fail(err);
+    _ = picture.step() catch |err| flitz.app.fail(err);
 }
-fn ended(_: *fltk.Widget, _: ?*anyopaque) void {
+fn ended(_: *flitz.Widget, _: ?*anyopaque) void {
     _ = play.widget.setState(false);
 }
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "moving");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "moving");
     defer window.destroy();
     const g = &window.group;
     picture = try .create(g, .{});
@@ -66,9 +66,9 @@ pub fn main(process: std.process.Init) !void {
     play = try .createCheck(g, .{}, "&Play");
     _ = play.widget.setState(true);
     play.widget.setCallback(toggle, null);
-    const next: *fltk.Button = try .create(g, .{}, "&Step");
+    const next: *flitz.Button = try .create(g, .{}, "&Step");
     next.widget.setCallback(step, null);
-    const other: *fltk.Button = try .create(g, .{}, "&Open...");
+    const other: *flitz.Button = try .create(g, .{}, "&Open...");
     other.widget.setCallback(open, null);
     const args = try process.minimal.args.toSlice(process.arena.allocator());
     if (args.len == 2 and !std.mem.startsWith(u8, args[1], "--")) try load(args[1]);

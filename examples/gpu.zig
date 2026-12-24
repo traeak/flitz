@@ -8,17 +8,17 @@
 //! be for Vulkan or OpenGL; here Xlib is enough.
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
-const row = fltk.layout.row;
-const column = fltk.layout.column;
-const fixed = fltk.layout.fixed;
-const grow = fltk.layout.grow;
+const row = flitz.layout.row;
+const column = flitz.layout.column;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
 
 const Scene = struct {
     /// Red, green and blue, from 0 to 1.
-    sliders: [3]*fltk.Slider = undefined,
-    pulses: *fltk.Button = undefined,
+    sliders: [3]*flitz.Slider = undefined,
+    pulses: *flitz.Button = undefined,
     frames: u32 = 0,
     gc: ?*anyopaque = null,
 
@@ -34,12 +34,12 @@ const Scene = struct {
         return out;
     }
 
-    fn draw(context: *anyopaque, _: *fltk.GpuView, target: fltk.GpuView.Target) fltk.app.Error!void {
+    fn draw(context: *anyopaque, _: *flitz.GpuView, target: flitz.GpuView.Target) flitz.app.Error!void {
         const s = from(context);
         s.frames += 1;
         const rgb = s.color();
         // Only one of these can be linked.
-        if (fltk.backend == .sdl3) switch (target.on) {
+        if (flitz.backend == .sdl3) switch (target.on) {
             .texture => |t| {
                 const pass = sdl.SDL_BeginGPURenderPass(t.commands, &.{ .texture = t.texture, .clear = .{ rgb[0], rgb[1], rgb[2], 1 } }, 1, null) orelse
                     return error.BackendFailed;
@@ -48,7 +48,7 @@ const Scene = struct {
             },
             .window => {},
         };
-        if (fltk.backend == .x11) switch (target.on) {
+        if (flitz.backend == .x11) switch (target.on) {
             .texture => {},
             .window => |w| {
                 if (s.gc == null) s.gc = x.XCreateGC(w.display, w.id, 0, null);
@@ -62,9 +62,9 @@ const Scene = struct {
     }
 
     /// The window that was drawn on goes away.
-    fn close(context: *anyopaque, v: *fltk.GpuView) void {
+    fn close(context: *anyopaque, v: *flitz.GpuView) void {
         const s = from(context);
-        if (fltk.backend == .x11) if (s.gc) |gc| {
+        if (flitz.backend == .x11) if (s.gc) |gc| {
             _ = x.XFreeGC(v.opened.?.on.window.native.display, gc);
         };
         s.gc = null;
@@ -98,21 +98,21 @@ const sdl = struct {
     extern fn SDL_EndGPURenderPass(*anyopaque) void;
 };
 
-var view: *fltk.GpuView = undefined;
+var view: *flitz.GpuView = undefined;
 
-fn changed(_: *fltk.Widget, _: ?*anyopaque) void {
+fn changed(_: *flitz.Widget, _: ?*anyopaque) void {
     view.redraw();
 }
 
-fn pulse(w: *fltk.Widget, _: ?*anyopaque) void {
+fn pulse(w: *flitz.Widget, _: ?*anyopaque) void {
     view.every = if (w.flags.state) 1.0 / 60.0 else null;
     view.redraw();
 }
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "gpu");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "gpu");
     defer window.destroy();
     var scene: Scene = .{};
     view = try .create(&window.group, .{}, "Nothing to draw with here");

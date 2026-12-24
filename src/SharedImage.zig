@@ -5,13 +5,13 @@
 
 //! A picture that is known by its name, so that a file is only read once however many widgets show it:
 //!
-//!     const logo: *fltk.SharedImage = try .get("logo.png");
+//!     const logo: *flitz.SharedImage = try .get("logo.png");
 //!     button.widget.image = &logo.symbol.symbol;
 //!     ...
 //!     logo.release(); // After the button is gone.
 //!
 //! Some that nobody uses are kept, as they may be needed again. A GIF with several frames moves.
-//! fltk.deinit() frees all of them, also those that were not released.
+//! flitz.deinit() frees all of them, also those that were not released.
 
 const std = @import("std");
 const app = @import("app.zig");

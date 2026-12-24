@@ -8,13 +8,13 @@
 //!   zig build run-theme -- examples/themes/dark
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
-const Theme = fltk.Theme;
-const fixed = fltk.layout.fixed;
-const grow = fltk.layout.grow;
-const row = fltk.layout.row;
-const column = fltk.layout.column;
+const Theme = flitz.Theme;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
+const row = flitz.layout.row;
+const column = flitz.layout.column;
 
 fn pictures(comptime path: []const u8) []const Theme.File {
     const names = [_][]const u8{ "button.png", "button-highlight.png", "button-pushed.png", "button-inactive.png", "field.png", "menu.png" };
@@ -27,8 +27,8 @@ fn pictures(comptime path: []const u8) []const Theme.File {
 /// The first one is none at all.
 var themes: [4]?*Theme = @splat(null);
 
-fn choose(_: *fltk.Widget, data: ?*anyopaque) void {
-    const menu: *fltk.Menu = @ptrCast(@alignCast(data.?));
+fn choose(_: *flitz.Widget, data: ?*anyopaque) void {
+    const menu: *flitz.Menu = @ptrCast(@alignCast(data.?));
     use(menu.value() orelse 0);
 }
 
@@ -38,37 +38,37 @@ fn use(index: usize) void {
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
+    defer flitz.deinit();
     defer for (themes) |theme| if (theme) |t| t.deinit();
     themes[1] = try .parse(@embedFile("themes/blue/theme.txt"), comptime pictures("themes/blue"), null);
     themes[2] = try .parse(@embedFile("themes/dark/theme.txt"), comptime pictures("themes/dark"), null);
 
-    const window: *fltk.Window = try .create(0, 0, "theme");
+    const window: *flitz.Window = try .create(0, 0, "theme");
     defer window.destroy();
     const g = &window.group;
-    const bar: *fltk.Menu = try .create(.bar, g, .{}, "");
+    const bar: *flitz.Menu = try .create(.bar, g, .{}, "");
     for ([_][]const u8{ "&File/&Open...", "&File/&Save", "&Edit/&Copy", "&Edit/&Paste" }) |path| _ = try bar.add(path, null, null);
-    const choice: *fltk.Menu = try .create(.choice, g, .{}, "Theme:");
+    const choice: *flitz.Menu = try .create(.choice, g, .{}, "Theme:");
     for ([_][]const u8{ "None", "Blue", "Dark" }) |name| _ = try choice.add(name, null, .{ .function = choose, .data = choice });
-    const name: *fltk.Input = try .create(g, .{}, "Name:");
+    const name: *flitz.Input = try .create(g, .{}, "Name:");
     try name.setText("Some text");
-    const list: *fltk.Browser = try .create(g, .{}, "");
+    const list: *flitz.Browser = try .create(g, .{}, "");
     for ([_][]const u8{ "Oak", "Beech", "Pine", "Birch", "Maple", "Willow", "Elm" }) |tree| _ = try list.add(tree);
     list.rows = 5;
-    const check: *fltk.Button = try .createCheck(g, .{}, "Checked");
+    const check: *flitz.Button = try .createCheck(g, .{}, "Checked");
     _ = check.widget.setState(true);
-    const radio: *fltk.Button = try .createRadio(g, .{}, "Chosen");
+    const radio: *flitz.Button = try .createRadio(g, .{}, "Chosen");
     _ = radio.widget.setState(true);
-    const slider: *fltk.Slider = try .create(.horizontal, g, .{}, "");
+    const slider: *flitz.Slider = try .create(.horizontal, g, .{}, "");
     slider.setValue(0.4);
-    const progress: *fltk.ProgressBar = try .create(.horizontal, g, .{}, "");
+    const progress: *flitz.ProgressBar = try .create(.horizontal, g, .{}, "");
     progress.setValue(60);
-    const on: *fltk.Button = try .create(g, .{}, "On");
+    const on: *flitz.Button = try .create(g, .{}, "On");
     on.widget.type = .toggle;
     _ = on.widget.setState(true);
-    const off: *fltk.Button = try .create(g, .{}, "Inactive");
+    const off: *flitz.Button = try .create(g, .{}, "Inactive");
     off.widget.deactivate();
-    const ok: *fltk.Button = try .createReturn(g, .{}, "OK");
+    const ok: *flitz.Button = try .createReturn(g, .{}, "OK");
     try g.setLayout(column(&.{
         fixed(bar),
         fixed(choice),

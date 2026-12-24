@@ -7,42 +7,42 @@
 //! at the right they have the places from test/tile.cxx of FLTK 2.
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
-const row = fltk.layout.row;
-const column = fltk.layout.column;
-const fixed = fltk.layout.fixed;
-const grow = fltk.layout.grow;
+const row = flitz.layout.row;
+const column = flitz.layout.column;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
 
-fn box(tiles: *fltk.TiledGroup, r: fltk.Rectangle, label: []const u8, color: fltk.Color) !void {
-    const w: *fltk.Widget = try .create(&tiles.group, r, label);
-    try w.setStyle(.box, &fltk.boxes.down.symbol);
+fn box(tiles: *flitz.TiledGroup, r: flitz.Rectangle, label: []const u8, color: flitz.Color) !void {
+    const w: *flitz.Widget = try .create(&tiles.group, r, label);
+    try w.setStyle(.box, &flitz.boxes.down.symbol);
     try w.setStyle(.color, color);
     try w.setStyle(.label_size, 24);
 }
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "tiles");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "tiles");
     defer window.destroy();
 
-    const work: *fltk.TiledGroup = try .create(&window.group, .{});
-    const tree: *fltk.Browser = try .create(&work.group, .{}, "");
+    const work: *flitz.TiledGroup = try .create(&window.group, .{});
+    const tree: *flitz.Browser = try .create(&work.group, .{}, "");
     tree.columns = 14;
     for ([_][]const u8{ "src/main.zig", "src/draw.zig", "test/draw.zig", "README" }) |path| _ = try tree.add(path);
     _ = try tree.setOpen(.init(&.{0}), true);
-    const text: *fltk.Input = try .create(&work.group, .{}, "");
+    const text: *flitz.Input = try .create(&work.group, .{}, "");
     text.kind = .multiline;
     text.rows = 8;
     try text.setText("Drag the edges between\nthese three.");
-    const log: *fltk.Input = try .createOutput(&work.group, .{}, "");
+    const log: *flitz.Input = try .createOutput(&work.group, .{}, "");
     log.kind = .multiline;
     log.rows = 3;
     try log.setText("Nothing to report");
     try work.setTiles(row(&.{ fixed(tree), grow(column(&.{ grow(text), fixed(log) })) }));
 
-    const old: *fltk.TiledGroup = try .create(&window.group, .sized(200, 200));
+    const old: *flitz.TiledGroup = try .create(&window.group, .sized(200, 200));
     old.group.resizable = .all;
     try box(old, .init(0, 0, 100, 100), "0", .rgb(255, 160, 160));
     try box(old, .init(100, 0, 100, 100), "1", .rgb(160, 200, 255));

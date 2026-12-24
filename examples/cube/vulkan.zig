@@ -7,13 +7,13 @@
 //! that window is.
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const c = @import("c");
 const Renderer = @This();
 
 pub const shader_formats = 0;
 
-const Error = fltk.app.Error;
+const Error = flitz.app.Error;
 const most_images = 16;
 /// In seconds.
 const retry = 0.005;
@@ -45,7 +45,7 @@ frames: [most_images]c.VkFramebuffer = @splat(null),
 drawn: [most_images]c.VkSemaphore = @splat(null),
 
 /// Never waits for the screen: if the last picture is not done or no image is free it tries again soon.
-pub fn draw(r: *Renderer, view: *fltk.GpuView, target: fltk.GpuView.Target, turned: [4]f32) Error!void {
+pub fn draw(r: *Renderer, view: *flitz.GpuView, target: flitz.GpuView.Target, turned: [4]f32) Error!void {
     const w = switch (target.on) {
         .texture => return,
         .window => |w| w,
@@ -116,7 +116,7 @@ pub fn draw(r: *Renderer, view: *fltk.GpuView, target: fltk.GpuView.Target, turn
     } else if (shown != c.VK_SUBOPTIMAL_KHR) try check(shown);
 }
 
-fn start(r: *Renderer, w: fltk.GpuView.NativeWindow) Error!void {
+fn start(r: *Renderer, w: flitz.GpuView.NativeWindow) Error!void {
     // It may have failed half way the last time.
     r.close();
     const extensions = [_][*c]const u8{ "VK_KHR_surface", "VK_KHR_xlib_surface" };
@@ -296,7 +296,7 @@ fn shader(r: *Renderer, code: []align(4) const u8) Error!c.VkShaderModule {
     return module;
 }
 
-fn resize(r: *Renderer, target: fltk.GpuView.Target) Error!void {
+fn resize(r: *Renderer, target: flitz.GpuView.Target) Error!void {
     try check(c.vkDeviceWaitIdle(r.device));
     var can: c.VkSurfaceCapabilitiesKHR = .{};
     try check(c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(r.gpu, r.surface, &can));

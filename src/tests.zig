@@ -6,18 +6,18 @@
 //! Runs widgets without a display.
 
 const std = @import("std");
-const fltk = @import("root.zig");
-const app = fltk.app;
+const flitz = @import("root.zig");
+const app = flitz.app;
 const testing = std.testing;
 const expect = testing.expect;
 const expectEqual = testing.expectEqual;
 
 const Setup = struct {
-    headless: fltk.Headless,
+    headless: flitz.Headless,
 
     fn start(s: *Setup) !void {
         s.headless = .init(testing.allocator, testing.io);
-        fltk.init(testing.allocator, testing.io, .{ .backend = s.headless.backend() }) catch |err| switch (err) {
+        flitz.init(testing.allocator, testing.io, .{ .backend = s.headless.backend() }) catch |err| switch (err) {
             error.NoFontFound => return error.SkipZigTest,
             else => return err,
         };
@@ -27,17 +27,17 @@ const Setup = struct {
 };
 
 var calls: u32 = 0;
-fn countCall(_: *fltk.Widget, _: ?*anyopaque) void {
+fn countCall(_: *flitz.Widget, _: ?*anyopaque) void {
     calls += 1;
 }
 
 test "a click calls back, and only the button is shown again" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const button: *fltk.Button = try .create(&window.group, .init(10, 10, 80, 25), "&Push");
+    const button: *flitz.Button = try .create(&window.group, .init(10, 10, 80, 25), "&Push");
     button.widget.setCallback(countCall, null);
     calls = 0;
     try window.show();
@@ -73,11 +73,11 @@ test "a click calls back, and only the button is shown again" {
 test "keys: shortcut letters, tab, space and escape" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const a: *fltk.Button = try .create(&window.group, .init(10, 10, 80, 25), "&Apple");
-    const b: *fltk.Button = try .create(&window.group, .init(10, 40, 80, 25), "&Bear");
+    const a: *flitz.Button = try .create(&window.group, .init(10, 10, 80, 25), "&Apple");
+    const b: *flitz.Button = try .create(&window.group, .init(10, 40, 80, 25), "&Bear");
     a.widget.setCallback(countCall, null);
     b.widget.type = .toggle;
     calls = 0;
@@ -99,10 +99,10 @@ test "keys: shortcut letters, tab, space and escape" {
     try app.check();
     try expect(!window.isShown());
     try expectEqual(null, app.focus());
-    try fltk.run(); // There is nothing left to wait for.
+    try flitz.run(); // There is nothing left to wait for.
 }
 
-fn destroyIt(w: *fltk.Widget, _: ?*anyopaque) void {
+fn destroyIt(w: *flitz.Widget, _: ?*anyopaque) void {
     calls += 1;
     w.destroy();
 }
@@ -110,12 +110,12 @@ fn destroyIt(w: *fltk.Widget, _: ?*anyopaque) void {
 test "a callback may destroy its button" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
     calls = 0;
     for (0..3) |i| {
-        const b: *fltk.Button = try .create(&window.group, .init(10, 10, 80, 25), "x");
+        const b: *flitz.Button = try .create(&window.group, .init(10, 10, 80, 25), "x");
         b.widget.type = @fromBackingInt(@intCast(i));
         b.widget.setCallback(destroyIt, null);
     }
@@ -129,10 +129,10 @@ test "a callback may destroy its button" {
 test "radio buttons" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 100, "test");
     defer window.destroy();
-    var b: [3]*fltk.Button = undefined;
+    var b: [3]*flitz.Button = undefined;
     for (&b, 0..) |*v, i| {
         v.* = try .create(&window.group, .init(@intCast(i * 100), 0, 90, 25), "x");
         v.*.widget.type = .radio;
@@ -147,12 +147,12 @@ test "radio buttons" {
 test "resizing moves the children, and back again" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const left: *fltk.Button = try .create(&window.group, .init(10, 10, 50, 25), "a");
-    const middle: *fltk.Button = try .create(&window.group, .init(70, 10, 60, 80), "b");
-    const right: *fltk.Button = try .create(&window.group, .init(140, 70, 50, 25), "c");
+    const left: *flitz.Button = try .create(&window.group, .init(10, 10, 50, 25), "a");
+    const middle: *flitz.Button = try .create(&window.group, .init(70, 10, 60, 80), "b");
+    const right: *flitz.Button = try .create(&window.group, .init(140, 70, 50, 25), "c");
     window.group.resizable = .{ .child = &middle.widget };
     try window.show();
     try app.check();
@@ -169,11 +169,11 @@ test "resizing moves the children, and back again" {
 test "hidden and inactive widgets get no clicks" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const g: *fltk.Group = try .create(&window.group, .init(10, 10, 100, 50), "");
-    const b: *fltk.Button = try .create(g, .init(5, 5, 50, 25), "x");
+    const g: *flitz.Group = try .create(&window.group, .init(10, 10, 100, 50), "");
+    const b: *flitz.Button = try .create(g, .init(5, 5, 50, 25), "x");
     b.widget.setCallback(countCall, null);
     calls = 0;
     try window.show();
@@ -202,7 +202,7 @@ fn tick(_: ?*anyopaque) void {
 test "timeouts and awake" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     ticks = 0;
     try app.addTimeout(100, .{ .function = tick, .data = &s });
     try app.addTimeout(0.001, .{ .function = tick });
@@ -218,14 +218,14 @@ test "timeouts and awake" {
 test "label layout" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    var surface: fltk.Surface = .{};
+    defer flitz.deinit();
+    var surface: flitz.Surface = .{};
     defer surface.deinit(testing.allocator);
     try surface.resize(testing.allocator, 100, 100);
-    var c: fltk.Canvas = .init(testing.allocator, &surface, &app.fonts);
+    var c: flitz.Canvas = .init(testing.allocator, &surface, &app.fonts);
     defer c.deinit();
 
-    const measure = fltk.label.measure;
+    const measure = flitz.label.measure;
     const one = try measure(&c, "word", 100, .{});
     try expectEqual(14, one.h);
     try expectEqual(28, (try measure(&c, "word\nword", 100, .{})).h);
@@ -236,7 +236,7 @@ test "label layout" {
     try expect(one.w < (try measure(&c, "@@word", 100, .{})).w);
     try expect(one.w < (try measure(&c, "@Cred;word", 100, .{ .raw_label = true })).w);
     // Wraps between words, and does not hang on words that are too long.
-    const wrap: fltk.Flags = .{ .align_wrap = true };
+    const wrap: flitz.Flags = .{ .align_wrap = true };
     try expectEqual(42, (try measure(&c, "word word word", one.w + 5, wrap)).h);
     try expectEqual(42, (try measure(&c, "word @b;word word", one.w + 6, wrap)).h);
     try expectEqual(28, (try measure(&c, "wordwordword word", 10, wrap)).h);
@@ -244,7 +244,7 @@ test "label layout" {
     // Odd input.
     for ([_][]const u8{ "@", "&", "@;", "@@", "&&", "@ ", "@s", "@snan;x", "@99999>", "\t\n\t", "\xff&\xe2", "a@;b", "@b" }) |text| {
         _ = try measure(&c, text, 10, wrap);
-        try fltk.label.drawText(&c, text, .init(0, 0, 100, 100), .{});
+        try flitz.label.drawText(&c, text, .init(0, 0, 100, 100), .{});
     }
 }
 
@@ -267,20 +267,20 @@ fn testPatch(edge: [4]u8, middle: [4]u8) [7 * 7 * 4]u8 {
 test "nine patch box" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const gpa = testing.allocator;
-    var normal: fltk.NinePatch = try .init(gpa, &testPatch(.{ 1, 2, 3, 255 }, .{ 100, 110, 120, 255 }), 7, 7);
+    var normal: flitz.NinePatch = try .init(gpa, &testPatch(.{ 1, 2, 3, 255 }, .{ 100, 110, 120, 255 }), 7, 7);
     defer normal.deinit();
-    var pushed: fltk.NinePatch = try .init(gpa, &testPatch(.{ 4, 5, 6, 255 }, .{ 0, 0, 0, 0 }), 7, 7);
+    var pushed: flitz.NinePatch = try .init(gpa, &testPatch(.{ 4, 5, 6, 255 }, .{ 0, 0, 0, 0 }), 7, 7);
     defer pushed.deinit();
-    try expectEqual(fltk.Insets{ .left = 2, .top = 2, .right = 1, .bottom = 1 }, normal.insets);
+    try expectEqual(flitz.Insets{ .left = 2, .top = 2, .right = 1, .bottom = 1 }, normal.insets);
     try expect(normal.is_opaque and !pushed.is_opaque);
-    const box: fltk.NinePatchBox = .init(.{ .normal = &normal, .pushed = &pushed });
+    const box: flitz.NinePatchBox = .init(.{ .normal = &normal, .pushed = &pushed });
     try expect(!box.symbol.fills_rectangle);
 
-    const window: *fltk.Window = try .create(200, 100, "test");
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const b: *fltk.Button = try .create(&window.group, .init(10, 10, 80, 25), "");
+    const b: *flitz.Button = try .create(&window.group, .init(10, 10, 80, 25), "");
     try b.widget.setStyle(.button_box, &box.symbol);
     try window.show();
     try app.check();
@@ -302,25 +302,25 @@ test "nine patch box" {
         b.widget.resize(.init(10, 10, size, size));
         try app.check();
     }
-    try testing.expectError(error.InvalidNinePatch, fltk.NinePatch.init(gpa, &@as([16]u8, @splat(0)), 2, 2));
+    try testing.expectError(error.InvalidNinePatch, flitz.NinePatch.init(gpa, &@as([16]u8, @splat(0)), 2, 2));
 }
 
 test "every box in every state and size stays inside its rectangle" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    var surface: fltk.Surface = .{};
+    defer flitz.deinit();
+    var surface: flitz.Surface = .{};
     defer surface.deinit(testing.allocator);
     try surface.resize(testing.allocator, 60, 60);
-    var c: fltk.Canvas = .init(testing.allocator, &surface, &app.fonts);
+    var c: flitz.Canvas = .init(testing.allocator, &surface, &app.fonts);
     defer c.deinit();
     inline for (.{ "none", "flat", "border_frame", "down", "up", "thin_down", "thin_up", "engraved", "embossed", "border", "highlight_up", "highlight_down", "round_down", "round_up", "plastic_down", "plastic_up" }) |name| {
-        const symbol = &@field(fltk.boxes, name).symbol;
-        for ([_]fltk.Flags{ .{}, .{ .pushed = true }, .{ .inactive_r = true }, .{ .invisible = true }, .{ .highlight = true } }) |flags| {
+        const symbol = &@field(flitz.boxes, name).symbol;
+        for ([_]flitz.Flags{ .{}, .{ .pushed = true }, .{ .inactive_r = true }, .{ .invisible = true }, .{ .highlight = true } }) |flags| {
             for ([_]i32{ 0, 1, 2, 3, 7, 40 }) |w| for ([_]i32{ 0, 1, 2, 3, 16, 40 }) |h| {
                 @memset(surface.pixels, 0x123456);
-                c.setStyle(&fltk.Style.default, flags);
-                const r: fltk.Rectangle = .init(10, 10, w, h);
+                c.setStyle(&flitz.Style.default, flags);
+                const r: flitz.Rectangle = .init(10, 10, w, h);
                 try symbol.draw(&c, r);
                 for (0..60) |y| for (0..60) |x| {
                     const inside = r.contains(@intCast(x), @intCast(y));
@@ -339,22 +339,22 @@ test "every box in every state and size stays inside its rectangle" {
 test "an image next to a label" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const gpa = testing.allocator;
-    var source: fltk.Surface = .{};
+    var source: flitz.Surface = .{};
     defer source.deinit(gpa);
     try source.resize(gpa, 16, 12);
     @memset(source.pixels, 0x00ff00);
-    const bytes = try fltk.png.encode(gpa, &source);
+    const bytes = try flitz.png.encode(gpa, &source);
     defer gpa.free(bytes);
-    var image: fltk.ImageSymbol = try .initPng(gpa, bytes);
+    var image: flitz.ImageSymbol = try .initPng(gpa, bytes);
     defer image.deinit(gpa);
 
-    const window: *fltk.Window = try .create(200, 100, "test");
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const alone: *fltk.Button = try .create(&window.group, .init(0, 0, 60, 40), "");
+    const alone: *flitz.Button = try .create(&window.group, .init(0, 0, 60, 40), "");
     alone.widget.image = &image.symbol;
-    const above: *fltk.Button = try .create(&window.group, .init(100, 0, 80, 60), "Text");
+    const above: *flitz.Button = try .create(&window.group, .init(100, 0, 80, 60), "Text");
     above.widget.image = &image.symbol;
     try window.show();
     try app.check();
@@ -376,13 +376,13 @@ test "an image next to a label" {
 test "a window inside of a window clips and gets events" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const inner: *fltk.Window = try .createInside(&window.group, .init(50, 20, 60, 50), "");
+    const inner: *flitz.Window = try .createInside(&window.group, .init(50, 20, 60, 50), "");
     try inner.widget().setStyle(.color, .red);
     // Sticks out on the right and at the bottom.
-    const b: *fltk.Button = try .create(&inner.group, .init(30, 30, 100, 100), "");
+    const b: *flitz.Button = try .create(&inner.group, .init(30, 30, 100, 100), "");
     b.widget.setCallback(countCall, null);
     calls = 0;
     try window.show();
@@ -398,7 +398,7 @@ test "a window inside of a window clips and gets events" {
     try expectEqual(1, calls);
 }
 
-var modal_setup: struct { headless: *fltk.Headless, main: *fltk.Window, dialog: *fltk.Window } = undefined;
+var modal_setup: struct { headless: *flitz.Headless, main: *flitz.Window, dialog: *flitz.Window } = undefined;
 fn useDialog(_: ?*anyopaque) void {
     const m = modal_setup;
     // Blocked, then the dialog closes.
@@ -410,12 +410,12 @@ fn useDialog(_: ?*anyopaque) void {
 test "exec blocks other windows" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const b: *fltk.Button = try .create(&window.group, .init(10, 10, 80, 25), "x");
+    const b: *flitz.Button = try .create(&window.group, .init(10, 10, 80, 25), "x");
     b.widget.setCallback(countCall, null);
-    const dialog: *fltk.Window = try .create(100, 50, "dialog");
+    const dialog: *flitz.Window = try .create(100, 50, "dialog");
     defer dialog.destroy();
     calls = 0;
     try window.show();
@@ -430,22 +430,22 @@ test "exec blocks other windows" {
     try expectEqual(1, calls);
 }
 
-const layout = fltk.layout;
+const layout = flitz.layout;
 const fixed = layout.fixed;
 const grow = layout.grow;
 
 test "layout: rows, columns, stacks and what grows" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
     const g = &window.group;
-    const a: *fltk.Button = try .create(g, .{}, "A");
-    const b: *fltk.Button = try .create(g, .{}, "Longer");
-    const c: *fltk.Button = try .create(g, .{}, "C");
-    const page1: *fltk.Button = try .create(g, .{}, "1");
-    const page2: *fltk.Button = try .create(g, .{}, "Page 2");
+    const a: *flitz.Button = try .create(g, .{}, "A");
+    const b: *flitz.Button = try .create(g, .{}, "Longer");
+    const c: *flitz.Button = try .create(g, .{}, "C");
+    const page1: *flitz.Button = try .create(g, .{}, "1");
+    const page2: *flitz.Button = try .create(g, .{}, "Page 2");
     page2.widget.hide();
     try g.setLayout(layout.column(&.{
         fixed(layout.row(&.{ fixed(c), grow(layout.space), fixed(a), fixed(b) })),
@@ -501,10 +501,10 @@ test "layout: rows, columns, stacks and what grows" {
 test "layout: odd pixels, and nothing that grows" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(100, 20, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(100, 20, "test");
     defer window.destroy();
-    var b: [3]*fltk.Button = undefined;
+    var b: [3]*flitz.Button = undefined;
     for (&b) |*v| {
         v.* = try .create(&window.group, .{}, "");
         v.*.widget.wanted = .{ .w = 10, .h = 20 };
@@ -525,14 +525,14 @@ test "layout: odd pixels, and nothing that grows" {
 test "layout: labels to the left line up, nested groups are measured" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const frame: *fltk.Group = try .create(&window.group, .{}, "");
-    try frame.widget.setStyle(.box, &fltk.boxes.engraved.symbol);
-    const x: *fltk.Input = try .create(frame, .{}, "X");
-    const name: *fltk.Input = try .create(frame, .{}, "A longer name");
-    const plain: *fltk.Button = try .create(frame, .{}, "Button");
+    const frame: *flitz.Group = try .create(&window.group, .{}, "");
+    try frame.widget.setStyle(.box, &flitz.boxes.engraved.symbol);
+    const x: *flitz.Input = try .create(frame, .{}, "X");
+    const name: *flitz.Input = try .create(frame, .{}, "A longer name");
+    const plain: *flitz.Button = try .create(frame, .{}, "Button");
     try frame.setLayout(layout.column(&.{ fixed(x), fixed(name), fixed(plain) }), .{});
     try window.group.setLayout(layout.column(&.{grow(frame)}), .{ .border = 10 });
     try window.show();
@@ -549,7 +549,7 @@ test "layout: labels to the left line up, nested groups are measured" {
 
 const Typist = struct {
     s: *Setup,
-    window: *fltk.Window,
+    window: *flitz.Window,
 
     fn text(t: Typist, string: []const u8) !void {
         for (string) |*c| {
@@ -557,23 +557,23 @@ const Typist = struct {
             try app.check();
         }
     }
-    fn key(t: Typist, k: fltk.event.Key, modifiers: fltk.event.Modifiers) !void {
+    fn key(t: Typist, k: flitz.event.Key, modifiers: flitz.event.Modifiers) !void {
         try t.s.headless.post(t.window, .{ .key = .{ .key = k, .down = true, .modifiers = modifiers } });
         try app.check();
     }
 };
-const ctrl: fltk.event.Modifiers = .{ .ctrl = true };
-const shift: fltk.event.Modifiers = .{ .shift = true };
+const ctrl: flitz.event.Modifiers = .{ .ctrl = true };
+const shift: flitz.event.Modifiers = .{ .shift = true };
 
 test "typing, undo, copy and paste" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 100, "test");
     defer window.destroy();
-    const other: *fltk.Button = try .create(&window.group, .init(200, 10, 80, 25), "&hello");
+    const other: *flitz.Button = try .create(&window.group, .init(200, 10, 80, 25), "&hello");
     other.widget.setCallback(countCall, null);
-    const input: *fltk.Input = try .create(&window.group, .init(50, 10, 120, 25), "Text");
+    const input: *flitz.Input = try .create(&window.group, .init(50, 10, 120, 25), "Text");
     input.widget.setCallback(countCall, null);
     calls = 0;
     try window.show();
@@ -651,10 +651,10 @@ test "typing, undo, copy and paste" {
 test "several lines" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const input: *fltk.Input = try .create(&window.group, .init(10, 10, 100, 60), "");
+    const input: *flitz.Input = try .create(&window.group, .init(10, 10, 100, 60), "");
     input.kind = .multiline;
     try window.show();
     try s.headless.post(window, .focus_in);
@@ -677,7 +677,7 @@ test "several lines" {
     try t.key(.home, ctrl);
     try t.key(.down, shift);
     try testing.expectEqualStrings("first\n", input.selected());
-    for ([_]fltk.event.Key{ .page_down, .page_down, .page_up, .page_up, .up, .down }) |k| try t.key(k, .{});
+    for ([_]flitz.event.Key{ .page_down, .page_down, .page_up, .page_up, .up, .down }) |k| try t.key(k, .{});
 
     input.kind = .word_wrap;
     try input.setText("some words that do not fit into one line at all, nor into the few that can be seen at once");
@@ -692,7 +692,7 @@ test "several lines" {
     try expect(0 < input.scroll_y);
 }
 
-fn countDark(window: *fltk.Window, r: fltk.Rectangle) !u32 {
+fn countDark(window: *flitz.Window, r: flitz.Rectangle) !u32 {
     var n: u32 = 0;
     for (0..@intCast(r.h)) |y| for (0..@intCast(r.w)) |x| {
         const p = window.surface.at(@intCast(r.x + @as(i32, @intCast(x))), @intCast(r.y + @as(i32, @intCast(y))));
@@ -703,17 +703,17 @@ fn countDark(window: *fltk.Window, r: fltk.Rectangle) !u32 {
 
 const MenuTest = struct {
     s: Setup,
-    window: *fltk.Window,
-    menu: *fltk.Menu,
-    open: *fltk.Widget,
-    wrap: *fltk.Widget,
-    deep: *fltk.Widget,
+    window: *flitz.Window,
+    menu: *flitz.Menu,
+    open: *flitz.Widget,
+    wrap: *flitz.Widget,
+    deep: *flitz.Widget,
 
-    fn start(m: *MenuTest, look: fltk.Menu.Look) !void {
+    fn start(m: *MenuTest, look: flitz.Menu.Look) !void {
         try m.s.start();
         m.window = try .create(300, 200, "test");
         m.menu = try .create(look, &m.window.group, .init(0, 0, if (look == .context) 300 else 150, if (look == .context) 200 else 24), "");
-        const callback: fltk.Widget.Callback = .{ .function = countCall };
+        const callback: flitz.Widget.Callback = .{ .function = countCall };
         m.open = try m.menu.add("&File/&Open", .{ .key = .char('o'), .ctrl = true }, callback);
         _ = try m.menu.add("File/&Close", null, null);
         _ = try m.menu.add("&Edit/&Undo", null, null);
@@ -727,17 +727,17 @@ const MenuTest = struct {
     }
     fn end(m: *MenuTest) void {
         m.window.destroy();
-        fltk.deinit();
+        flitz.deinit();
     }
-    fn post(m: *MenuTest, incoming: fltk.platform.Incoming) !void {
+    fn post(m: *MenuTest, incoming: flitz.platform.Incoming) !void {
         try m.s.headless.post(m.window, incoming);
     }
     fn mouse(m: *MenuTest, x: i32, y: i32, down: ?bool) !void {
-        const at: fltk.platform.Incoming.Pointer = .{ .x = x, .y = y };
+        const at: flitz.platform.Incoming.Pointer = .{ .x = x, .y = y };
         try m.post(.{ .pointer_move = at });
         if (down) |d| try m.post(.{ .button = .{ .at = at, .button = .left, .down = d, .time_ms = 0 } });
     }
-    fn key(m: *MenuTest, k: fltk.event.Key, modifiers: fltk.event.Modifiers) !void {
+    fn key(m: *MenuTest, k: flitz.event.Key, modifiers: flitz.event.Modifiers) !void {
         try m.post(.{ .key = .{ .key = k, .down = true, .modifiers = modifiers } });
     }
 };
@@ -784,7 +784,7 @@ test "menu bar" {
     try app.check();
     try expectEqual(3, calls);
     try m.key(.char('e'), .{ .alt = true });
-    for ([_]fltk.event.Key{ .down, .down, .down, .right, .enter }) |k| try m.key(k, .{});
+    for ([_]flitz.event.Key{ .down, .down, .down, .right, .enter }) |k| try m.key(k, .{});
     try app.check();
     try expectEqual(4, calls);
     try expectEqual(m.deep, m.menu.current().?);
@@ -821,10 +821,10 @@ test "a menu closes when the grab is lost" {
 test "choice" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
     defer window.destroy();
-    const choice: *fltk.Menu = try .create(.choice, &window.group, .init(100, 100, 100, 24), "Pick");
+    const choice: *flitz.Menu = try .create(.choice, &window.group, .init(100, 100, 100, 24), "Pick");
     choice.widget().setCallback(countCall, null);
     for ([_][]const u8{ "One", "Two", "Three" }) |name| _ = try choice.add(name, null, null);
     try expectEqual(0, choice.value().?);
@@ -849,7 +849,7 @@ test "choice" {
     try expectEqual(2, calls);
 }
 
-fn closeAll(w: *fltk.Widget, _: ?*anyopaque) void {
+fn closeAll(w: *flitz.Widget, _: ?*anyopaque) void {
     calls += 1;
     w.topWindow().?.group.clear();
 }
@@ -863,16 +863,16 @@ test "context menu, and a callback that destroys the menu" {
     try m.s.headless.click(m.window, 100, 100);
     try app.check();
     try expectEqual(1, app.windows.items.len);
-    const at: fltk.platform.Incoming.Pointer = .{ .x = 100, .y = 100 };
+    const at: flitz.platform.Incoming.Pointer = .{ .x = 100, .y = 100 };
     for ([_]bool{ true, false }) |down| try m.post(.{ .button = .{ .at = at, .button = .right, .down = down, .time_ms = 0 } });
-    for ([_]fltk.event.Key{ .down, .right, .enter }) |k| try m.key(k, .{});
+    for ([_]flitz.event.Key{ .down, .right, .enter }) |k| try m.key(k, .{});
     try app.check();
     try expectEqual(1, calls);
     try expectEqual(0, m.window.group.children.items.len);
 }
 
 fn destroyData(data: ?*anyopaque) void {
-    const w: *fltk.Widget = @ptrCast(@alignCast(data.?));
+    const w: *flitz.Widget = @ptrCast(@alignCast(data.?));
     w.destroy();
 }
 
@@ -888,7 +888,7 @@ test "a menu that disappears while it is open" {
     try expect(!m.s.headless.grabbed);
 }
 
-var tall: struct { s: *Setup, window: *fltk.Window, top: i32, last: i32 } = undefined;
+var tall: struct { s: *Setup, window: *flitz.Window, top: i32, last: i32 } = undefined;
 fn lookAtTall(_: ?*anyopaque) void {
     tall.top = app.windows.items[0].widget().rect.y;
     tall.s.headless.post(tall.window, .{ .key = .{ .key = .char('z'), .down = true, .text = "z" } }) catch unreachable;
@@ -904,11 +904,11 @@ fn lookAgain(_: ?*anyopaque) void {
 test "a menu that is taller than the screen scrolls" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     s.headless.screen_rect = .sized(300, 200);
-    const window: *fltk.Window = try .create(300, 200, "test");
+    const window: *flitz.Window = try .create(300, 200, "test");
     defer window.destroy();
-    const m: *fltk.Menu = try .create(.button, &window.group, .init(10, 10, 100, 24), "&Menu");
+    const m: *flitz.Menu = try .create(.button, &window.group, .init(10, 10, 100, 24), "&Menu");
     m.widget().setCallback(countCall, null);
     for (0..30) |_| _ = try m.add("item", null, null);
     // Two of them, so that the letter only selects.
@@ -927,19 +927,19 @@ test "a menu that is taller than the screen scrolls" {
     try expect(m.value().? < 30);
 }
 
-fn mouse(s: *Setup, window: *fltk.Window, x: i32, y: i32, down: bool) !void {
+fn mouse(s: *Setup, window: *flitz.Window, x: i32, y: i32, down: bool) !void {
     try s.headless.post(window, .{ .button = .{ .at = .{ .x = x, .y = y }, .button = .left, .down = down, .time_ms = 0 } });
     try app.check();
 }
-fn moveTo(s: *Setup, window: *fltk.Window, x: i32, y: i32) !void {
+fn moveTo(s: *Setup, window: *flitz.Window, x: i32, y: i32) !void {
     try s.headless.post(window, .{ .pointer_move = .{ .x = x, .y = y } });
     try app.check();
 }
-fn press(s: *Setup, window: *fltk.Window, key: fltk.event.Key, text: []const u8) !void {
+fn press(s: *Setup, window: *flitz.Window, key: flitz.event.Key, text: []const u8) !void {
     try s.headless.post(window, .{ .key = .{ .key = key, .down = true, .text = text } });
     try app.check();
 }
-fn wheel(s: *Setup, window: *fltk.Window, x: i32, y: i32, dy: f32) !void {
+fn wheel(s: *Setup, window: *flitz.Window, x: i32, y: i32, dy: f32) !void {
     try s.headless.post(window, .{ .wheel = .{ .at = .{ .x = x, .y = y }, .dx = 0, .dy = dy } });
     try app.check();
 }
@@ -947,14 +947,14 @@ fn wheel(s: *Setup, window: *fltk.Window, x: i32, y: i32, dy: f32) !void {
 test "check, radio and return buttons" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
     const g = &window.group;
-    const check: *fltk.Button = try .createCheck(g, .init(10, 10, 100, 20), "Check");
-    const a: *fltk.Button = try .createRadio(g, .init(10, 40, 100, 20), "A");
-    const b: *fltk.Button = try .createRadio(g, .init(10, 60, 100, 20), "B");
-    const ok: *fltk.Button = try .createReturn(g, .init(10, 100, 100, 25), "OK");
+    const check: *flitz.Button = try .createCheck(g, .init(10, 10, 100, 20), "Check");
+    const a: *flitz.Button = try .createRadio(g, .init(10, 40, 100, 20), "A");
+    const b: *flitz.Button = try .createRadio(g, .init(10, 60, 100, 20), "B");
+    const ok: *flitz.Button = try .createReturn(g, .init(10, 100, 100, 25), "OK");
     ok.widget.setCallback(countCall, null);
     calls = 0;
     try window.show();
@@ -979,7 +979,7 @@ test "check, radio and return buttons" {
     try expectEqual(2, calls);
     ok.widget.setLabel("OK");
     // Room for the mark and the label.
-    const plain: *fltk.Button = try .create(g, .{}, "OK");
+    const plain: *flitz.Button = try .create(g, .{}, "OK");
     try expectEqual((try plain.widget.measure()).w + 27, (try ok.widget.measure()).w);
     try expect(14 + 30 < (try check.widget.measure()).w);
 }
@@ -987,12 +987,12 @@ test "check, radio and return buttons" {
 test "slider: the mouse, keys and the scale" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
     // The knob has 100 pixels to move.
-    const h: *fltk.Slider = try .create(.horizontal, &window.group, .init(10, 10, 112, 20), "");
-    const v: *fltk.Slider = try .create(.vertical, &window.group, .init(150, 10, 20, 112), "");
+    const h: *flitz.Slider = try .create(.horizontal, &window.group, .init(10, 10, 112, 20), "");
+    const v: *flitz.Slider = try .create(.vertical, &window.group, .init(150, 10, 20, 112), "");
     h.widget.setCallback(countCall, null);
     calls = 0;
     try window.show();
@@ -1044,12 +1044,12 @@ test "slider: the mouse, keys and the scale" {
 
     // Every kind of scale can go to every place and back.
     const ranges = [_][2]f64{ .{ 0, 1 }, .{ 1, 1000 }, .{ -5, 5 }, .{ -10, -1 }, .{ 1, 0 }, .{ -3, 0 }, .{ 2, 2 } };
-    for (ranges) |range| for ([_]bool{ false, true }) |logarithmic| for ([_]*fltk.Slider{ h, v }) |slider| {
+    for (ranges) |range| for ([_]bool{ false, true }) |logarithmic| for ([_]*flitz.Slider{ h, v }) |slider| {
         slider.setRange(range[0], range[1], 0);
         slider.logarithmic = logarithmic;
         slider.ticks = .{ .above = true, .below = true };
         slider.setValue(range[0]);
-        const start = if (slider == h) fltk.Rectangle.init(10, 15, 0, 0) else fltk.Rectangle.init(160, 10, 0, 0);
+        const start = if (slider == h) flitz.Rectangle.init(10, 15, 0, 0) else flitz.Rectangle.init(160, 10, 0, 0);
         var before: ?f64 = null;
         for (0..11) |i| {
             const d: i32 = @intCast(i * 10 + 6);
@@ -1070,18 +1070,18 @@ test "slider: the mouse, keys and the scale" {
 test "a callback at the release may destroy a slider" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
     calls = 0;
-    const slider: *fltk.Slider = try .create(.horizontal, &window.group, .init(10, 10, 112, 20), "");
+    const slider: *flitz.Slider = try .create(.horizontal, &window.group, .init(10, 10, 112, 20), "");
     slider.widget.setCallback(destroyIt, null);
-    const bar: *fltk.Scrollbar = try .create(.vertical, &window.group, .init(150, 0, 15, 200));
+    const bar: *flitz.Scrollbar = try .create(.vertical, &window.group, .init(150, 0, 15, 200));
     bar.set(0, 10, 100);
     bar.slider.widget.setCallback(destroyIt, null);
-    const number: *fltk.ValueInput = try .create(&window.group, .init(10, 100, 100, 24), "");
+    const number: *flitz.ValueInput = try .create(&window.group, .init(10, 100, 100, 24), "");
     number.group.widget.setCallback(destroyIt, null);
-    for ([_]*fltk.Widget{ &slider.widget, &bar.slider.widget, &number.group.widget }) |w| w.when = .{ .release = true };
+    for ([_]*flitz.Widget{ &slider.widget, &bar.slider.widget, &number.group.widget }) |w| w.when = .{ .release = true };
     try window.show();
     for ([_][2]i32{ .{ 90, 20 }, .{ 157, 195 }, .{ 105, 104 } }) |at| {
         try s.headless.click(window, at[0], at[1]);
@@ -1094,10 +1094,10 @@ test "a callback at the release may destroy a slider" {
 test "scrollbar" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(100, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(100, 200, "test");
     defer window.destroy();
-    const bar: *fltk.Scrollbar = try .create(.vertical, &window.group, .init(0, 0, 15, 200));
+    const bar: *flitz.Scrollbar = try .create(.vertical, &window.group, .init(0, 0, 15, 200));
     bar.slider.widget.setCallback(countCall, null);
     bar.slider.number.line_size = 10;
     bar.set(0, 200, 1000);
@@ -1148,10 +1148,10 @@ test "scrollbar" {
 test "a number that is typed or changed with the buttons" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const n: *fltk.ValueInput = try .create(&window.group, .init(50, 10, 100, 24), "N:");
+    const n: *flitz.ValueInput = try .create(&window.group, .init(50, 10, 100, 24), "N:");
     const w = &n.group.widget;
     w.setCallback(countCall, null);
     try n.setRange(0, 10, 0.5);
@@ -1185,7 +1185,7 @@ test "a number that is typed or changed with the buttons" {
 
     // Only when done.
     w.when = .{ .release = true };
-    const other: *fltk.Input = try .create(&window.group, .init(50, 50, 100, 24), "");
+    const other: *flitz.Input = try .create(&window.group, .init(50, 50, 100, 24), "");
     calls = 0;
     n.input.select(0, 99);
     for ("42") |c| try press(&s, window, .char(c), &.{c});
@@ -1221,12 +1221,12 @@ test "a number that is typed or changed with the buttons" {
 test "scroll group" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const scroll: *fltk.ScrollGroup = try .create(&window.group, .init(0, 0, 200, 100), "");
-    const top: *fltk.Button = try .create(scroll.content, .init(0, 0, 50, 20), "top");
-    const low: *fltk.Button = try .create(scroll.content, .init(0, 280, 50, 20), "low");
+    const scroll: *flitz.ScrollGroup = try .create(&window.group, .init(0, 0, 200, 100), "");
+    const top: *flitz.Button = try .create(scroll.content, .init(0, 0, 50, 20), "top");
+    const low: *flitz.Button = try .create(scroll.content, .init(0, 280, 50, 20), "low");
     top.widget.setCallback(countCall, null);
     calls = 0;
     try window.show();
@@ -1272,15 +1272,15 @@ test "scroll group" {
 test "scroll group with a layout" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const scroll: *fltk.ScrollGroup = try .create(&window.group, .{}, "");
+    const scroll: *flitz.ScrollGroup = try .create(&window.group, .{}, "");
     scroll.area.horizontal = .never;
-    var cells: [40]fltk.layout.Cell = undefined;
-    for (&cells) |*c| c.* = .{ .layout = .{ .widget = &(try fltk.Button.create(scroll.content, .{}, "Button")).widget }, .grows = false };
-    try scroll.content.setLayout(fltk.layout.column(&cells), .{});
-    try window.group.setLayout(fltk.layout.column(&.{fltk.layout.grow(scroll)}), .{ .border = 0 });
+    var cells: [40]flitz.layout.Cell = undefined;
+    for (&cells) |*c| c.* = .{ .layout = .{ .widget = &(try flitz.Button.create(scroll.content, .{}, "Button")).widget }, .grows = false };
+    try scroll.content.setLayout(flitz.layout.column(&cells), .{});
+    try window.group.setLayout(flitz.layout.column(&.{flitz.layout.grow(scroll)}), .{ .border = 0 });
     try window.show();
     try app.check();
     // Not as high as everything in it.
@@ -1296,15 +1296,15 @@ test "scroll group with a layout" {
 test "progress bar" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(120, 40, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(120, 40, "test");
     defer window.destroy();
-    const p: *fltk.ProgressBar = try .create(.horizontal, &window.group, .init(0, 0, 104, 20), "");
+    const p: *flitz.ProgressBar = try .create(.horizontal, &window.group, .init(0, 0, 104, 20), "");
     p.shows_percent = false;
     try window.show();
     p.setValue(50);
     try app.check();
-    const blue = fltk.Color.blue.pixel();
+    const blue = flitz.Color.blue.pixel();
     try expectEqual(blue, window.surface.at(51, 10));
     try expectEqual(0xffffff, window.surface.at(53, 10));
     p.setValue(500);
@@ -1315,74 +1315,74 @@ test "progress bar" {
 test "layout: every kind of widget gets the size it measures" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     testing.allocator.free(try checkEveryWidget(null));
 }
 
 /// Returns the pixels. A theme is used while the window is open, and taken away again if `stays` is false.
-fn checkEveryWidget(change: ?struct { theme: *fltk.Theme, stays: bool }) ![]u32 {
-    const window: *fltk.Window = try .create(0, 0, "test");
+fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32 {
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
     const g = &window.group;
-    const down: *fltk.Scrollbar = try .create(.vertical, g, .{});
-    const across: *fltk.Scrollbar = try .create(.horizontal, g, .{});
-    const slider: *fltk.Slider = try .create(.horizontal, g, .{}, "");
-    const upright: *fltk.Slider = try .create(.vertical, g, .{}, "");
-    const bar: *fltk.ProgressBar = try .create(.horizontal, g, .{}, "");
-    const number: *fltk.ValueInput = try .create(g, .{}, "");
-    const scroll: *fltk.ScrollGroup = try .create(g, .{}, "");
-    _ = try fltk.Button.create(scroll.content, .init(0, 0, 80, 500), "tall");
-    const check: *fltk.Button = try .createCheck(g, .{}, "Check");
-    const radio: *fltk.Button = try .createRadio(g, .{}, "Radio");
-    const ok: *fltk.Button = try .createReturn(g, .{}, "OK");
-    const combo: *fltk.ComboBox = try .create(g, .{}, "");
+    const down: *flitz.Scrollbar = try .create(.vertical, g, .{});
+    const across: *flitz.Scrollbar = try .create(.horizontal, g, .{});
+    const slider: *flitz.Slider = try .create(.horizontal, g, .{}, "");
+    const upright: *flitz.Slider = try .create(.vertical, g, .{}, "");
+    const bar: *flitz.ProgressBar = try .create(.horizontal, g, .{}, "");
+    const number: *flitz.ValueInput = try .create(g, .{}, "");
+    const scroll: *flitz.ScrollGroup = try .create(g, .{}, "");
+    _ = try flitz.Button.create(scroll.content, .init(0, 0, 80, 500), "tall");
+    const check: *flitz.Button = try .createCheck(g, .{}, "Check");
+    const radio: *flitz.Button = try .createRadio(g, .{}, "Radio");
+    const ok: *flitz.Button = try .createReturn(g, .{}, "OK");
+    const combo: *flitz.ComboBox = try .create(g, .{}, "");
     try combo.add("something long to choose from the list");
-    const around: *fltk.PackedGroup = try .create(g, .{});
-    try around.pack(.left, try fltk.Button.create(&around.group, .{}, "Left"));
-    try around.fill(try fltk.Input.create(&around.group, .{}, "Name:"));
-    const closing: *fltk.BarGroup = try .create(g, .init(0, 0, 90, 30), "Bar");
-    const status: *fltk.StatusBar = try .create(g, .{});
-    const shown: *fltk.TextDisplay = try .create(g, .{}, "");
+    const around: *flitz.PackedGroup = try .create(g, .{});
+    try around.pack(.left, try flitz.Button.create(&around.group, .{}, "Left"));
+    try around.fill(try flitz.Input.create(&around.group, .{}, "Name:"));
+    const closing: *flitz.BarGroup = try .create(g, .init(0, 0, 90, 30), "Bar");
+    const status: *flitz.StatusBar = try .create(g, .{});
+    const shown: *flitz.TextDisplay = try .create(g, .{}, "");
     shown.rows = 4;
-    const edited: *fltk.TextDisplay = try .createEditor(g, .{}, "");
+    const edited: *flitz.TextDisplay = try .createEditor(g, .{}, "");
     edited.rows = 4;
     edited.showLineNumbers(true);
-    const dial: *fltk.Dial = try .create(.knob, g, .{}, "Dial");
-    const roller: *fltk.ThumbWheel = try .create(.vertical, g, .{}, "");
-    const flat_roller: *fltk.ThumbWheel = try .create(.horizontal, g, .{}, "");
-    const plain_number: *fltk.ValueOutput = try .create(g, .{}, "Number:");
-    const both: *fltk.ValueSlider = try .create(.horizontal, g, .{}, "Both:");
-    const both_upright: *fltk.ValueSlider = try .create(.vertical, g, .{}, "");
-    const clock: *fltk.Clock = try .create(g, .{}, "");
-    const gpu: *fltk.GpuView = try .create(g, .{}, "Nothing");
-    const picture: *fltk.Picture = try .create(g, .{});
+    const dial: *flitz.Dial = try .create(.knob, g, .{}, "Dial");
+    const roller: *flitz.ThumbWheel = try .create(.vertical, g, .{}, "");
+    const flat_roller: *flitz.ThumbWheel = try .create(.horizontal, g, .{}, "");
+    const plain_number: *flitz.ValueOutput = try .create(g, .{}, "Number:");
+    const both: *flitz.ValueSlider = try .create(.horizontal, g, .{}, "Both:");
+    const both_upright: *flitz.ValueSlider = try .create(.vertical, g, .{}, "");
+    const clock: *flitz.Clock = try .create(g, .{}, "");
+    const gpu: *flitz.GpuView = try .create(g, .{}, "Nothing");
+    const picture: *flitz.Picture = try .create(g, .{});
     try picture.setBytes(@embedFile("testdata/moving.gif"));
     // This compares what it draws at different times.
     picture.pause();
-    const light: *fltk.Button = try .createLight(g, .{}, "Light");
-    const flat: *fltk.Button = try .createHighlight(g, .{}, "Flat");
-    const again: *fltk.Button = try .createRepeat(g, .{}, "Again");
-    const cycle: *fltk.Menu = try .create(.cycle, g, .{}, "Cycle:");
+    const light: *flitz.Button = try .createLight(g, .{}, "Light");
+    const flat: *flitz.Button = try .createHighlight(g, .{}, "Flat");
+    const again: *flitz.Button = try .createRepeat(g, .{}, "Again");
+    const cycle: *flitz.Menu = try .create(.cycle, g, .{}, "Cycle:");
     _ = try cycle.add("something", null, null);
-    const wizard: *fltk.WizardGroup = try .create(g, .{});
-    _ = try fltk.Button.create(&wizard.group, .{}, "Page");
-    const digits: *fltk.Input = try .createNumeric(g, .{}, "Digits:");
-    const file: *fltk.FileInput = try .create(g, .{}, "File:");
-    const terminal: *fltk.AnsiWidget = try .create(g, .{}, "");
+    const wizard: *flitz.WizardGroup = try .create(g, .{});
+    _ = try flitz.Button.create(&wizard.group, .{}, "Page");
+    const digits: *flitz.Input = try .createNumeric(g, .{}, "Digits:");
+    const file: *flitz.FileInput = try .create(g, .{}, "File:");
+    const terminal: *flitz.AnsiWidget = try .create(g, .{}, "");
     terminal.rows = 3;
-    const help: *fltk.HelpView = try .create(g, .{}, "");
+    const help: *flitz.HelpView = try .create(g, .{}, "");
     help.rows = 4;
-    const colors: *fltk.ColorMap = try .create(g, .{}, "");
-    const table: *fltk.Table = try .create(g, .{}, "");
+    const colors: *flitz.ColorMap = try .create(g, .{}, "");
+    const table: *flitz.Table = try .create(g, .{}, "");
     try table.setColumns(&.{ .{ .label = "One", .width = 50 }, .{ .label = "Two", .width = 60 } });
     table.rows = 3;
     var orders: Orders = .{};
     defer orders.list.deinit(testing.allocator);
     try orders.start(g, .{}, 5);
     orders.table.rows = 2;
-    const belongs: *fltk.Label = try .create(g, "Belongs to it", &check.widget);
-    const leads: *fltk.Label = try .createLeading(g, "In front:", &check.widget);
-    const cells = [_]fltk.layout.Cell{
+    const belongs: *flitz.Label = try .create(g, "Belongs to it", &check.widget);
+    const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
+    const cells = [_]flitz.layout.Cell{
         fixed(colors),
         fixed(table),
         fixed(orders.table),
@@ -1423,7 +1423,7 @@ fn checkEveryWidget(change: ?struct { theme: *fltk.Theme, stays: bool }) ![]u32 
         fixed(radio),
         fixed(ok),
     };
-    try g.setLayout(fltk.layout.column(&cells), .{});
+    try g.setLayout(flitz.layout.column(&cells), .{});
     try window.show();
     // Without a cursor that blinks.
     _ = ok.widget.takeFocus();
@@ -1451,7 +1451,7 @@ fn checkEveryWidget(change: ?struct { theme: *fltk.Theme, stays: bool }) ![]u32 
         y += size.h + 5 + (try w.labelMargins()).bottom;
     }
     try expectEqual(y, window.widget().rect.h);
-    try expectEqual(fltk.Scrollbar.thickness, (try across.slider.widget.measure()).h);
+    try expectEqual(flitz.Scrollbar.thickness, (try across.slider.widget.measure()).h);
     // It shows what time it is.
     const row: usize = @intCast(window.surface.width);
     const top: usize = @intCast(clock.widget.rect.y);
@@ -1463,14 +1463,14 @@ const Scene = struct {
     drawn: u32 = 0,
     closed: u32 = 0,
     pushed: u32 = 0,
-    last: ?fltk.GpuView.Target = null,
+    last: ?flitz.GpuView.Target = null,
     fails: bool = false,
     /// So often it has to try again.
     retries: u32 = 0,
     /// It must still be there when close() is called.
-    headless: *fltk.Headless,
+    headless: *flitz.Headless,
 
-    fn draw(context: *anyopaque, view: *fltk.GpuView, target: fltk.GpuView.Target) app.Error!void {
+    fn draw(context: *anyopaque, view: *flitz.GpuView, target: flitz.GpuView.Target) app.Error!void {
         const s: *Scene = @ptrCast(@alignCast(context));
         if (0 < s.retries) {
             s.retries -= 1;
@@ -1480,18 +1480,18 @@ const Scene = struct {
         s.last = target;
         if (s.fails) return error.BackendFailed;
     }
-    fn close(context: *anyopaque, _: *fltk.GpuView) void {
+    fn close(context: *anyopaque, _: *flitz.GpuView) void {
         const s: *Scene = @ptrCast(@alignCast(context));
         s.closed += 1;
         std.debug.assert(0 < s.headless.gpu_open);
     }
-    fn handle(context: *anyopaque, _: *fltk.GpuView, e: fltk.event.Event) bool {
+    fn handle(context: *anyopaque, _: *flitz.GpuView, e: flitz.event.Event) bool {
         const s: *Scene = @ptrCast(@alignCast(context));
         if (e != .push) return false;
         s.pushed += 1;
         return true;
     }
-    fn program(s: *Scene) fltk.GpuView.Program {
+    fn program(s: *Scene) flitz.GpuView.Program {
         return .{ .context = s, .draw = draw, .close = close, .handle = handle };
     }
 };
@@ -1499,13 +1499,13 @@ const Scene = struct {
 test "a view whose picture comes from the graphics card" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     s.headless.gpu = .textures;
     s.headless.gpu_color = 0x123456;
-    const window: *fltk.Window = try .create(200, 200, "test");
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
-    const scroll: *fltk.ScrollGroup = try .create(&window.group, .init(0, 0, 100, 100), "");
-    const v: *fltk.GpuView = try .create(scroll.content, .init(0, 0, 60, 150), "");
+    const scroll: *flitz.ScrollGroup = try .create(&window.group, .init(0, 0, 100, 100), "");
+    const v: *flitz.GpuView = try .create(scroll.content, .init(0, 0, 60, 150), "");
     var scene: Scene = .{ .headless = &s.headless };
     v.setProgram(scene.program());
     try window.show();
@@ -1596,15 +1596,15 @@ test "a view whose picture comes from the graphics card" {
 test "a view with a window of its own" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     s.headless.gpu = .windows;
-    const window: *fltk.Window = try .create(200, 200, "test");
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
-    const tabs: *fltk.TabGroup = try .create(&window.group, .init(10, 0, 180, 190));
-    const page: *fltk.Group = try .create(&tabs.group, .init(0, 30, 180, 160), "One");
-    const other: *fltk.Group = try .create(&tabs.group, .init(0, 30, 180, 160), "Two");
-    const scroll: *fltk.ScrollGroup = try .create(page, .init(20, 10, 100, 100), "");
-    const v: *fltk.GpuView = try .create(scroll.content, .init(5, 0, 60, 150), "");
+    const tabs: *flitz.TabGroup = try .create(&window.group, .init(10, 0, 180, 190));
+    const page: *flitz.Group = try .create(&tabs.group, .init(0, 30, 180, 160), "One");
+    const other: *flitz.Group = try .create(&tabs.group, .init(0, 30, 180, 160), "Two");
+    const scroll: *flitz.ScrollGroup = try .create(page, .init(20, 10, 100, 100), "");
+    const v: *flitz.GpuView = try .create(scroll.content, .init(5, 0, 60, 150), "");
     var scene: Scene = .{ .headless = &s.headless };
     v.setProgram(scene.program());
     try window.show();
@@ -1612,8 +1612,8 @@ test "a view with a window of its own" {
     const h = &s.headless;
     const top = page.widget.rect.y + 10 + scroll.area.view.y;
     const left = 10 + page.widget.rect.x + 20 + scroll.area.view.x + 5;
-    try expectEqual(fltk.Rectangle.init(left, top, 60, 150), h.gpu_whole);
-    try expectEqual(fltk.Rectangle.init(left, top, 60, scroll.area.view.h), h.gpu_seen);
+    try expectEqual(flitz.Rectangle.init(left, top, 60, 150), h.gpu_whole);
+    try expectEqual(flitz.Rectangle.init(left, top, 60, scroll.area.view.h), h.gpu_seen);
     try expectEqual(1, scene.drawn);
     // It is cut off at the top. The system still has what was drawn, or asks for it.
     scroll.area.scrollTo(0, 40);
@@ -1664,10 +1664,10 @@ test "a view with a window of its own" {
 test "a view without a graphics card shows its label" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const v: *fltk.GpuView = try .create(&window.group, .init(0, 0, 200, 100), "Nothing");
+    const v: *flitz.GpuView = try .create(&window.group, .init(0, 0, 200, 100), "Nothing");
     var scene: Scene = .{ .headless = &s.headless };
     v.setProgram(scene.program());
     try window.show();
@@ -1693,14 +1693,14 @@ test "a view without a graphics card shows its label" {
 test "a smooth wheel gets as far as one with steps" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 100, "test");
     defer window.destroy();
-    const scroll: *fltk.ScrollGroup = try .create(&window.group, .init(0, 0, 100, 100), "");
-    _ = try fltk.Button.create(scroll.content, .init(0, 0, 50, 1000), "");
-    const bar: *fltk.Scrollbar = try .create(.vertical, &window.group, .init(100, 0, 15, 100));
+    const scroll: *flitz.ScrollGroup = try .create(&window.group, .init(0, 0, 100, 100), "");
+    _ = try flitz.Button.create(scroll.content, .init(0, 0, 50, 1000), "");
+    const bar: *flitz.Scrollbar = try .create(.vertical, &window.group, .init(100, 0, 15, 100));
     bar.set(0, 100, 1000);
-    const slider: *fltk.Slider = try .create(.horizontal, &window.group, .init(150, 0, 100, 20), "");
+    const slider: *flitz.Slider = try .create(.horizontal, &window.group, .init(150, 0, 100, 20), "");
     slider.setRange(0, 100, 1);
     slider.setValue(50);
     try window.show();
@@ -1721,11 +1721,11 @@ test "a smooth wheel gets as far as one with steps" {
 test "typing a number and then using its buttons calls back once" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const n: *fltk.ValueInput = try .create(&window.group, .init(50, 10, 100, 24), "");
-    const other: *fltk.Input = try .create(&window.group, .init(50, 50, 100, 24), "");
+    const n: *flitz.ValueInput = try .create(&window.group, .init(50, 10, 100, 24), "");
+    const other: *flitz.Input = try .create(&window.group, .init(50, 50, 100, 24), "");
     n.group.widget.setCallback(countCall, null);
     n.group.widget.when = .{ .release = true };
     try n.setRange(0, 100, 1);
@@ -1743,13 +1743,13 @@ test "typing a number and then using its buttons calls back once" {
     try expectEqual(1, calls);
 }
 
-fn hold(s: *Setup, window: *fltk.Window, key: fltk.event.Key, modifiers: fltk.event.Modifiers) !void {
+fn hold(s: *Setup, window: *flitz.Window, key: flitz.event.Key, modifiers: flitz.event.Modifiers) !void {
     try s.headless.post(window, .{ .key = .{ .key = key, .down = true, .modifiers = modifiers, .text = "" } });
     try app.check();
 }
 
 /// A click that is no double click, whatever came before it.
-fn single(s: *Setup, window: *fltk.Window, x: i32, y: i32, modifiers: fltk.event.Modifiers) !void {
+fn single(s: *Setup, window: *flitz.Window, x: i32, y: i32, modifiers: flitz.event.Modifiers) !void {
     try moveTo(s, window, 0, 0);
     app.current.is_click = false;
     for ([_]bool{ true, false }) |down| try s.headless.post(window, .{ .button = .{
@@ -1761,7 +1761,7 @@ fn single(s: *Setup, window: *fltk.Window, x: i32, y: i32, modifiers: fltk.event
     try app.check();
 }
 
-fn currentLabel(b: *fltk.Browser) ![]const u8 {
+fn currentLabel(b: *flitz.Browser) ![]const u8 {
     return if (try b.currentItem()) |w| w.label else "";
 }
 
@@ -1771,10 +1771,10 @@ const expectEqualSlices = std.testing.expectEqualSlices;
 test "a tree in a browser" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 124, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 124, "test");
     defer window.destroy();
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 200, 124), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 124), "");
     b.row_height = 20;
     b.group.widget.setCallback(countCall, null);
     for ([_][]const u8{ "a/1", "a/2/x", "a/2/y", "b", "c", "d", "e", "f", "g" }) |path| _ = try b.add(path);
@@ -1852,10 +1852,10 @@ test "a tree in a browser" {
 test "double clicks in a browser, and callbacks at the release" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 124, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 124, "test");
     defer window.destroy();
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 200, 124), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 124), "");
     b.row_height = 20;
     for ([_][]const u8{ "a", "b", "c" }) |path| _ = try b.add(path);
     b.group.widget.setCallback(countCall, null);
@@ -1887,10 +1887,10 @@ test "double clicks in a browser, and callbacks at the release" {
 test "selecting several rows" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 204, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 204, "test");
     defer window.destroy();
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 200, 204), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 204), "");
     b.row_height = 20;
     b.multiple = true;
     for (0..9) |_| _ = try b.add("row");
@@ -1899,7 +1899,7 @@ test "selecting several rows" {
     try s.headless.post(window, .focus_in);
     try app.check();
     const check = struct {
-        fn check(browser: *fltk.Browser, wanted: []const u8) !void {
+        fn check(browser: *flitz.Browser, wanted: []const u8) !void {
             var got: [9]u8 = undefined;
             for (browser.items.children.items, &got) |w, *c| c.* = if (w.flags.selected) 'x' else '.';
             try expectText(wanted, &got);
@@ -1932,7 +1932,7 @@ test "selecting several rows" {
 }
 
 const Endless = struct {
-    item: *fltk.Widget,
+    item: *flitz.Widget,
     asked: usize = 0,
     counted: usize = 0,
     selected: ?u32 = null,
@@ -1943,13 +1943,13 @@ const Endless = struct {
         e.counted += 1;
         return if (path.len == 0) count else null;
     }
-    fn get(context: *anyopaque, path: []const u32) error{OutOfMemory}!*fltk.Widget {
+    fn get(context: *anyopaque, path: []const u32) error{OutOfMemory}!*flitz.Widget {
         const e: *Endless = @ptrCast(@alignCast(context));
         e.asked += 1;
         e.item.flags.selected = e.selected == path[0];
         return e.item;
     }
-    fn flagsChanged(context: *anyopaque, path: []const u32, w: *fltk.Widget) void {
+    fn flagsChanged(context: *anyopaque, path: []const u32, w: *flitz.Widget) void {
         const e: *Endless = @ptrCast(@alignCast(context));
         e.selected = if (w.flags.selected) path[0] else null;
     }
@@ -1963,14 +1963,14 @@ const Endless = struct {
 test "a browser only asks for rows that can be seen" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 204, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 204, "test");
     defer window.destroy();
-    const stamp: *fltk.Item = try .create(&window.group, "row", null);
+    const stamp: *flitz.Item = try .create(&window.group, "row", null);
     defer stamp.widget.destroy();
     window.group.remove(&stamp.widget);
     var rows: Endless = .{ .item = &stamp.widget };
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 200, 204), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 204), "");
     b.source = .{ .context = &rows, .flat = true, .vtable = &.{
         .children = Endless.children,
         .item = Endless.get,
@@ -1990,7 +1990,7 @@ test "a browser only asks for rows that can be seen" {
     b.rowsChanged();
     try app.check();
     try expect(rows.counted < 300);
-    for ([_]fltk.event.Key{ .end, .page_up, .home, .down }) |key| {
+    for ([_]flitz.event.Key{ .end, .page_up, .home, .down }) |key| {
         rows.asked = 0;
         try press(&s, window, key, "");
         try expect(rows.asked < 100);
@@ -2008,20 +2008,20 @@ test "a browser only asks for rows that can be seen" {
 test "tabs" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const t: *fltk.TabGroup = try .create(&window.group, .{});
-    var cards: [3]*fltk.Group = undefined;
-    var buttons: [3]*fltk.Button = undefined;
+    const t: *flitz.TabGroup = try .create(&window.group, .{});
+    var cards: [3]*flitz.Group = undefined;
+    var buttons: [3]*flitz.Button = undefined;
     for (&cards, &buttons, [_][]const u8{ "&One", "&Two", "T&hree" }) |*card, *b, label| {
         card.* = try .create(&t.group, .{}, label);
         b.* = try .create(card.*, .{}, "&Go");
         b.*.widget.setCallback(countCall, null);
-        try card.*.setLayout(fltk.layout.column(&.{fixed(b.*)}), .{});
+        try card.*.setLayout(flitz.layout.column(&.{fixed(b.*)}), .{});
     }
     cards[1].widget.wanted = .{ .w = 250, .h = 90 };
-    try window.group.setLayout(fltk.layout.column(&.{fltk.layout.grow(t)}), .{ .border = 0 });
+    try window.group.setLayout(flitz.layout.column(&.{flitz.layout.grow(t)}), .{ .border = 0 });
     try window.show();
     try s.headless.post(window, .focus_in);
     try app.check();
@@ -2088,11 +2088,11 @@ test "tabs" {
 test "output fields can be copied, but not changed" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const o: *fltk.Input = try .createOutput(&window.group, .init(10, 10, 100, 24), "");
-    const b: *fltk.Button = try .create(&window.group, .init(10, 50, 100, 24), "&Go");
+    const o: *flitz.Input = try .createOutput(&window.group, .init(10, 10, 100, 24), "");
+    const b: *flitz.Button = try .create(&window.group, .init(10, 50, 100, 24), "&Go");
     b.widget.setCallback(countCall, null);
     calls = 0;
     try o.setText("text");
@@ -2114,11 +2114,11 @@ test "output fields can be copied, but not changed" {
 test "a key in a browser may destroy it" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 124, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 124, "test");
     defer window.destroy();
-    for ([_]fltk.event.Key{ .down, .right, .enter }) |key| {
-        const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 200, 124), "");
+    for ([_]flitz.event.Key{ .down, .right, .enter }) |key| {
+        const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 124), "");
         _ = try b.add("a/b");
         b.group.widget.setCallback(destroyIt, null);
         b.group.widget.when = .{ .changed = true, .release = true, .enter_key = true };
@@ -2133,7 +2133,7 @@ test "a key in a browser may destroy it" {
 }
 
 /// The first dark pixel of a part of a line, which is not part of a box.
-fn firstInk(window: *fltk.Window, from: u32, to: u32, top: u32, bottom: u32) ?u32 {
+fn firstInk(window: *flitz.Window, from: u32, to: u32, top: u32, bottom: u32) ?u32 {
     for (from..to) |x| for (top..bottom) |y| {
         if (window.surface.at(@intCast(x), @intCast(y)) & 0xff < 0x60) return @intCast(x);
     };
@@ -2143,10 +2143,10 @@ fn firstInk(window: *fltk.Window, from: u32, to: u32, top: u32, bottom: u32) ?u3
 test "columns are at the same place on all levels" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
     defer window.destroy();
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 300, 200), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 300, 200), "");
     b.row_height = 20;
     for ([_][]const u8{ "a/b/c\tHH\t@r;HH", "d\tHH\t@r;HH", "WWWWWWWWWWWWWWWWWWWWWWWWWWWW\tHH" }) |path| _ = try b.add(path);
     _ = try b.setOpen(.init(&.{0}), true);
@@ -2171,17 +2171,17 @@ test "columns are at the same place on all levels" {
 test "the header of a browser" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const b: *fltk.Browser = try .create(&window.group, .{}, "");
+    const b: *flitz.Browser = try .create(&window.group, .{}, "");
     const plain = try b.group.widget.measure();
     for (0..4) |_| _ = try b.add("a\tb\tc");
     b.group.widget.setCallback(countCall, null);
     try b.setColumns(&.{ .{ .label = "One", .width = 100 }, .{ .label = "Two", .width = 60 }, .{ .label = "Three", .width = 80 } });
     const size = try b.group.widget.measure();
     try expect(plain.h + 10 < size.h and 240 <= size.w);
-    try window.group.setLayout(fltk.layout.column(&.{fltk.layout.grow(b)}), .{ .border = 0 });
+    try window.group.setLayout(flitz.layout.column(&.{flitz.layout.grow(b)}), .{ .border = 0 });
     try window.show();
     try s.headless.post(window, .focus_in);
     try app.check();
@@ -2274,11 +2274,11 @@ test "the header of a browser" {
 test "the mouse pointer" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 300, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 300, "test");
     defer window.destroy();
-    const field: *fltk.Input = try .create(&window.group, .init(0, 0, 100, 20), "");
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 100, 300, 200), "");
+    const field: *flitz.Input = try .create(&window.group, .init(0, 0, 100, 20), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 100, 300, 200), "");
     _ = try b.add("row");
     try b.setColumns(&.{ .{ .label = "A", .width = 100 }, .{ .label = "B", .width = 100 } });
     try window.show();
@@ -2328,7 +2328,7 @@ test "the mouse pointer" {
 
     // One of the program's own, and then another one.
     var rgba: [16]u8 = @splat(255);
-    const pictures: [2]fltk.CursorPicture = @splat(.{ .image = .{ .width = 2, .height = 2, .rgba = &rgba }, .x = 0, .y = 1 });
+    const pictures: [2]flitz.CursorPicture = @splat(.{ .image = .{ .width = 2, .height = 2, .rgba = &rgba }, .x = 0, .y = 1 });
     for (&pictures) |*p| {
         window.widget().setCursor(.{ .picture = p });
         try expect(cursor.* == .picture and cursor.picture == p);
@@ -2337,7 +2337,7 @@ test "the mouse pointer" {
     cursor.* = .wait;
     try moveTo(&s, window, 202, 50);
     try expectEqual(.wait, cursor.*);
-    const empty: fltk.CursorPicture = .{ .image = .{ .width = 0, .height = 0, .rgba = &.{} }, .x = 0, .y = 0 };
+    const empty: flitz.CursorPicture = .{ .image = .{ .width = 0, .height = 0, .rgba = &.{} }, .x = 0, .y = 0 };
     window.widget().setCursor(.{ .picture = &empty });
     try expectEqual(.default, cursor.*);
     window.widget().setCursor(.{ .picture = &pictures[0] });
@@ -2350,7 +2350,7 @@ test "sizes of a picture for the mouse pointer" {
     const gpa = testing.allocator;
     // Red, half of a green that cannot be seen, blue and white.
     var four = [_]u8{ 255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255 };
-    const p: fltk.CursorPicture = .{ .image = .{ .width = 2, .height = 2, .rgba = &four }, .x = 1, .y = 0 };
+    const p: flitz.CursorPicture = .{ .image = .{ .width = 2, .height = 2, .rgba = &four }, .x = 1, .y = 0 };
     const same = try p.scaled(gpa, 1);
     defer same.image.deinit(gpa);
     try testing.expectEqualSlices(u8, &four, same.image.rgba);
@@ -2369,7 +2369,7 @@ test "sizes of a picture for the mouse pointer" {
     };
 
     // The green does not shine through.
-    const sharp: fltk.CursorPicture = .{ .image = p.image, .x = 1, .y = 1, .density = 2 };
+    const sharp: flitz.CursorPicture = .{ .image = p.image, .x = 1, .y = 1, .density = 2 };
     const half = try sharp.scaled(gpa, 1);
     defer half.image.deinit(gpa);
     try testing.expectEqualSlices(u8, &.{ 170, 85, 170, 191 }, half.image.rgba);
@@ -2384,7 +2384,7 @@ test "sizes of a picture for the mouse pointer" {
 
     // Half of the pixel in the middle for each.
     var grays = [_]u8{ 0, 0, 0, 255, 90, 90, 90, 255, 255, 255, 255, 255 };
-    const three: fltk.CursorPicture = .{ .image = .{ .width = 3, .height = 1, .rgba = &grays }, .x = 0, .y = 0, .density = 1.5 };
+    const three: flitz.CursorPicture = .{ .image = .{ .width = 3, .height = 1, .rgba = &grays }, .x = 0, .y = 0, .density = 1.5 };
     const two = try three.scaled(gpa, 1);
     defer two.image.deinit(gpa);
     try testing.expectEqualSlices(u8, &.{ 30, 30, 30, 255, 200, 200, 200, 255 }, two.image.rgba);
@@ -2393,7 +2393,7 @@ test "sizes of a picture for the mouse pointer" {
     const wide = try gpa.alloc(u8, 1000 * 100 * 4);
     defer gpa.free(wide);
     @memset(wide, 255);
-    const large: fltk.CursorPicture = .{ .image = .{ .width = 1000, .height = 100, .rgba = wide }, .x = 999, .y = 5000 };
+    const large: flitz.CursorPicture = .{ .image = .{ .width = 1000, .height = 100, .rgba = wide }, .x = 999, .y = 5000 };
     const smaller = try large.scaled(gpa, 3);
     defer smaller.image.deinit(gpa);
     try expect(smaller.image.width == 256 and smaller.image.height == 26);
@@ -2402,31 +2402,31 @@ test "sizes of a picture for the mouse pointer" {
 }
 
 fn tipText() ?[]const u8 {
-    return if (fltk.Tooltip.shown()) |window| window.widget().label else null;
+    return if (flitz.Tooltip.shown()) |window| window.widget().label else null;
 }
 
 test "tooltips" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const saved = fltk.Tooltip.delay;
-    defer fltk.Tooltip.delay = saved;
-    fltk.Tooltip.delay = 0.15;
-    const window: *fltk.Window = try .create(300, 300, "test");
+    defer flitz.deinit();
+    const saved = flitz.Tooltip.delay;
+    defer flitz.Tooltip.delay = saved;
+    flitz.Tooltip.delay = 0.15;
+    const window: *flitz.Window = try .create(300, 300, "test");
     defer window.destroy();
-    const g: *fltk.Group = try .create(&window.group, .init(0, 0, 200, 100), "");
+    const g: *flitz.Group = try .create(&window.group, .init(0, 0, 200, 100), "");
     g.widget.tooltip = "group";
-    const one: *fltk.Button = try .create(g, .init(0, 0, 100, 20), "one");
+    const one: *flitz.Button = try .create(g, .init(0, 0, 100, 20), "one");
     one.widget.tooltip = "a@b;b";
-    _ = try fltk.Button.create(g, .init(0, 40, 100, 20), "two");
+    _ = try flitz.Button.create(g, .init(0, 40, 100, 20), "two");
     try window.show();
     try app.check();
     // Only after a while.
     try moveTo(&s, window, 10, 10);
-    try expectEqual(null, fltk.Tooltip.shown());
+    try expectEqual(null, flitz.Tooltip.shown());
     try app.wait(1);
     try expectText("a@b;b", tipText().?);
-    const tip = fltk.Tooltip.shown().?;
+    const tip = flitz.Tooltip.shown().?;
     const r = tip.widget().rect;
     try expect(window.widget().rect.y + 20 <= r.y and 10 < r.w and r.w < 60);
     try expectEqual(0xffffe1, tip.surface.at(2, 2));
@@ -2435,51 +2435,51 @@ test "tooltips" {
     try expectText("group", tipText().?);
     // A click hides it until the mouse is elsewhere.
     try mouse(&s, window, 10, 50, true);
-    try expectEqual(null, fltk.Tooltip.shown());
+    try expectEqual(null, flitz.Tooltip.shown());
     try mouse(&s, window, 10, 50, false);
     try moveTo(&s, window, 12, 50);
     try app.wait(0.25);
-    try expectEqual(null, fltk.Tooltip.shown());
+    try expectEqual(null, flitz.Tooltip.shown());
     try moveTo(&s, window, 250, 200);
-    fltk.Tooltip.delay = 0;
+    flitz.Tooltip.delay = 0;
     try moveTo(&s, window, 10, 10);
-    try expect(fltk.Tooltip.shown() != null);
+    try expect(flitz.Tooltip.shown() != null);
     // Long ones become several lines, and it stays on the screen.
     s.headless.screen_rect = .sized(320, 60);
     try moveTo(&s, window, 250, 200);
-    try expectEqual(null, fltk.Tooltip.shown());
+    try expectEqual(null, flitz.Tooltip.shown());
     one.widget.tooltip = "many words many words many words many words many words many words many words many words many words many words many words many words many words many words many words many words many words many words many words many words";
     s.headless.screen_rect = .sized(500, 400);
     try moveTo(&s, window, 99, 19);
-    const long = fltk.Tooltip.shown().?.widget().rect;
+    const long = flitz.Tooltip.shown().?.widget().rect;
     try expect(long.w <= 407 and 30 < long.h and long.right() <= 500);
     // Taking away the widget, or the window.
     one.widget.destroy();
-    try expectEqual(null, fltk.Tooltip.shown());
+    try expectEqual(null, flitz.Tooltip.shown());
     try moveTo(&s, window, 10, 50);
-    try expect(fltk.Tooltip.shown() != null);
+    try expect(flitz.Tooltip.shown() != null);
     window.hide();
-    try expectEqual(null, fltk.Tooltip.shown());
+    try expectEqual(null, flitz.Tooltip.shown());
     try expectEqual(0, app.windows.items.len);
 }
 
 test "tooltips of parts of widgets" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const saved = fltk.Tooltip.delay;
-    defer fltk.Tooltip.delay = saved;
-    fltk.Tooltip.delay = 0;
-    const window: *fltk.Window = try .create(300, 300, "test");
+    defer flitz.deinit();
+    const saved = flitz.Tooltip.delay;
+    defer flitz.Tooltip.delay = saved;
+    flitz.Tooltip.delay = 0;
+    const window: *flitz.Window = try .create(300, 300, "test");
     defer window.destroy();
-    const bar: *fltk.Menu = try .create(.bar, &window.group, .init(0, 0, 300, 24), "");
+    const bar: *flitz.Menu = try .create(.bar, &window.group, .init(0, 0, 300, 24), "");
     _ = try bar.add("File/Open", null, null);
     _ = try bar.add("Edit/Copy", null, null);
     bar.group.children.items[1].tooltip = "edit";
-    const t: *fltk.TabGroup = try .create(&window.group, .init(0, 30, 300, 120));
-    const card: *fltk.Group = try .create(&t.group, .{}, "Card");
+    const t: *flitz.TabGroup = try .create(&window.group, .init(0, 30, 300, 120));
+    const card: *flitz.Group = try .create(&t.group, .{}, "Card");
     card.widget.tooltip = "card";
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 160, 300, 140), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 160, 300, 140), "");
     b.row_height = 20;
     b.group.widget.tooltip = "browser";
     (try b.add("a")).tooltip = "first";
@@ -2492,7 +2492,7 @@ test "tooltips of parts of widgets" {
     try moveTo(&s, window, title.x + 5, 10);
     try expectText("edit", tipText().?);
     try moveTo(&s, window, bar.barItem(0).x + 5, 10);
-    try expectEqual(null, fltk.Tooltip.shown());
+    try expectEqual(null, flitz.Tooltip.shown());
     try moveTo(&s, window, 12, 42);
     try expectText("card", tipText().?);
     try moveTo(&s, window, 50, 160 + b.heads.strip.y + 5);
@@ -2500,18 +2500,18 @@ test "tooltips of parts of widgets" {
     const top = 160 + b.area.view.y;
     try moveTo(&s, window, 50, top + 5);
     try expectText("first", tipText().?);
-    try expect(window.widget().rect.y + top + 20 <= fltk.Tooltip.shown().?.widget().rect.y);
+    try expect(window.widget().rect.y + top + 20 <= flitz.Tooltip.shown().?.widget().rect.y);
     try moveTo(&s, window, 50, top + 25);
     try expectText("browser", tipText().?);
     try press(&s, window, .escape, "");
-    try expectEqual(null, fltk.Tooltip.shown());
+    try expectEqual(null, flitz.Tooltip.shown());
 }
 
-fn plainTile(t: *fltk.TiledGroup, r: fltk.Rectangle) !*fltk.Widget {
+fn plainTile(t: *flitz.TiledGroup, r: flitz.Rectangle) !*flitz.Widget {
     return .create(&t.group, r, "");
 }
 
-fn dragTo(s: *Setup, window: *fltk.Window, x: i32, y: i32, to_x: i32, to_y: i32) !void {
+fn dragTo(s: *Setup, window: *flitz.Window, x: i32, y: i32, to_x: i32, to_y: i32) !void {
     try mouse(s, window, x, y, true);
     try moveTo(s, window, to_x, to_y);
     try mouse(s, window, to_x, to_y, false);
@@ -2520,11 +2520,11 @@ fn dragTo(s: *Setup, window: *fltk.Window, x: i32, y: i32, to_x: i32, to_y: i32)
 test "tiles with places" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 300, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 300, "test");
     defer window.destroy();
     window.group.resizable = .all;
-    const t: *fltk.TiledGroup = try .create(&window.group, .sized(300, 300));
+    const t: *flitz.TiledGroup = try .create(&window.group, .sized(300, 300));
     t.group.widget.setCallback(countCall, null);
     const a = try plainTile(t, .init(0, 0, 150, 150));
     const b = try plainTile(t, .init(150, 0, 150, 150));
@@ -2601,7 +2601,7 @@ test "tiles with places" {
     try app.check();
     try dragTo(&s, window, 150, 50, 160, 50);
     try expectEqual(0, window.group.children.items.len);
-    const empty: *fltk.TiledGroup = try .create(&window.group, .sized(300, 300));
+    const empty: *flitz.TiledGroup = try .create(&window.group, .sized(300, 300));
     try app.check();
     try single(&s, window, 100, 100, .{});
     try expect(empty.group.widget.visible());
@@ -2610,12 +2610,12 @@ test "tiles with places" {
 test "tiles from a layout" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const layout_ = fltk.layout;
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const layout_ = flitz.layout;
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const t: *fltk.TiledGroup = try .create(&window.group, .{});
-    var tiles: [3]*fltk.Widget = undefined;
+    const t: *flitz.TiledGroup = try .create(&window.group, .{});
+    var tiles: [3]*flitz.Widget = undefined;
     for (&tiles) |*w| {
         w.* = try plainTile(t, .{});
         w.*.wanted = .{ .w = 100, .h = 60 };
@@ -2663,12 +2663,12 @@ test "tiles from a layout" {
 test "one tile grows" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 100, "test");
     defer window.destroy();
     window.group.resizable = .all;
-    const t: *fltk.TiledGroup = try .create(&window.group, .sized(300, 100));
-    var tiles: [3]*fltk.Widget = undefined;
+    const t: *flitz.TiledGroup = try .create(&window.group, .sized(300, 100));
+    var tiles: [3]*flitz.Widget = undefined;
     for (&tiles, 0..) |*w, i| w.* = try plainTile(t, .init(@intCast(100 * i), 0, 100, 100));
     t.group.resizable = .{ .child = tiles[1] };
     try window.show();
@@ -2684,14 +2684,14 @@ test "one tile grows" {
 test "a tile does not draw over others" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 50, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 50, "test");
     defer window.destroy();
-    const t: *fltk.TiledGroup = try .create(&window.group, .sized(200, 50));
-    const g: *fltk.Group = try .create(&t.group, .init(0, 0, 100, 50), "");
+    const t: *flitz.TiledGroup = try .create(&window.group, .sized(200, 50));
+    const g: *flitz.Group = try .create(&t.group, .init(0, 0, 100, 50), "");
     g.resizable = .none;
-    const wide: *fltk.Widget = try .create(g, .init(0, 0, 100, 50), "");
-    try wide.setStyle(.box, &fltk.boxes.flat.symbol);
+    const wide: *flitz.Widget = try .create(g, .init(0, 0, 100, 50), "");
+    try wide.setStyle(.box, &flitz.boxes.flat.symbol);
     try wide.setStyle(.color, .red);
     _ = try plainTile(t, .init(100, 0, 100, 50));
     try window.show();
@@ -2711,9 +2711,9 @@ test "a tile does not draw over others" {
 const Answer = struct {
     s: *Setup,
     text: []const u8 = "",
-    key: fltk.event.Key = .none,
+    key: flitz.event.Key = .none,
     x: i32 = 0,
-    seen: fltk.Widget.Size = .{ .w = 0, .h = 0 },
+    seen: flitz.Widget.Size = .{ .w = 0, .h = 0 },
 
     fn later(a: *Answer) !void {
         try app.addTimeout(0, .{ .function = give, .data = a });
@@ -2734,9 +2734,9 @@ const Answer = struct {
 test "messages and questions" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const dialog = fltk.dialog;
-    const window: *fltk.Window = try .create(100, 100, "test");
+    defer flitz.deinit();
+    const dialog = flitz.dialog;
+    const window: *flitz.Window = try .create(100, 100, "test");
     defer window.destroy();
     try window.show();
     try app.check();
@@ -2789,16 +2789,16 @@ test "messages and questions" {
 test "color chooser" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 155, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 155, "test");
     defer window.destroy();
-    const k: *fltk.ColorChooser = try .create(&window.group, .sized(200, 155), "");
+    const k: *flitz.ColorChooser = try .create(&window.group, .sized(200, 155), "");
     k.group.widget.setCallback(countCall, null);
     try window.show();
     try app.check();
     calls = 0;
     try expect(k.setColor(.rgb(10, 20, 30)) and !k.setColor(.rgb(10, 20, 30)));
-    for ([_]fltk.Color{ .rgb(1, 2, 3), .rgb(255, 0, 128), .rgb(7, 200, 7), .white, .black, .rgb(30, 30, 200) }) |c| {
+    for ([_]flitz.Color{ .rgb(1, 2, 3), .rgb(255, 0, 128), .rgb(7, 200, 7), .white, .black, .rgb(30, 30, 200) }) |c| {
         _ = k.setColor(c);
         try expectEqual(c.pixel(), k.color().?.pixel());
         try expectEqual(c.pixel(), k.hsv.rgb().color().pixel());
@@ -2821,14 +2821,14 @@ test "color chooser" {
     try expectEqual(1, calls);
     try expectEqual(0xff0000, k.color().?.pixel());
     // A cell, and putting a color there.
-    const saved = fltk.ColorChooser.cells;
-    defer fltk.ColorChooser.cells = saved;
+    const saved = flitz.ColorChooser.cells;
+    defer flitz.ColorChooser.cells = saved;
     try single(&s, window, 200 * 4 / 16 + 5, 110, .{});
     try expectEqual(0x0000ff, k.color().?.pixel());
     for ([_]bool{ true, false }) |down|
         try s.headless.post(window, .{ .button = .{ .at = .{ .x = 20, .y = 150 }, .button = .right, .down = down, .time_ms = 0 } });
     try app.check();
-    try expectEqual(0x0000ff, fltk.ColorChooser.cells[49].pixel());
+    try expectEqual(0x0000ff, flitz.ColorChooser.cells[49].pixel());
     try expectEqual(null, if (k.setColor(null)) k.color() else .red);
     _ = k.setColor(.red);
     k.allows_none = true;
@@ -2845,8 +2845,8 @@ test "color chooser" {
 test "color window" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const Chooser = fltk.ColorChooser;
+    defer flitz.deinit();
+    const Chooser = flitz.ColorChooser;
     defer Chooser.mode = .rgb;
     var a: Answer = .{ .s = &s, .key = .escape };
     try a.later();
@@ -2909,17 +2909,17 @@ const Fixture = struct {
     }
 };
 
-fn expectRows(f: *const fltk.FileChooser, names: []const []const u8) !void {
+fn expectRows(f: *const flitz.FileChooser, names: []const []const u8) !void {
     try expectEqual(names.len, f.rows.len);
     for (names, f.rows) |name, r| try expectText(name, r.entry.name);
 }
 
-fn chooserWindow(s: *Setup, options: fltk.FileChooser.Options) !struct { *fltk.Window, *fltk.FileChooser } {
-    const window: *fltk.Window = try .create(0, 0, "test");
+fn chooserWindow(s: *Setup, options: flitz.FileChooser.Options) !struct { *flitz.Window, *flitz.FileChooser } {
+    const window: *flitz.Window = try .create(0, 0, "test");
     errdefer window.destroy();
-    const f: *fltk.FileChooser = try .create(&window.group, .{}, options);
+    const f: *flitz.FileChooser = try .create(&window.group, .{}, options);
     f.group.widget.setCallback(countCall, null);
-    try window.group.setLayout(fltk.layout.column(&.{fltk.layout.grow(f)}), .{ .border = 0 });
+    try window.group.setLayout(flitz.layout.column(&.{flitz.layout.grow(f)}), .{ .border = 0 });
     try window.show();
     try s.headless.post(window, .focus_in);
     try app.check();
@@ -2929,10 +2929,10 @@ fn chooserWindow(s: *Setup, options: fltk.FileChooser.Options) !struct { *fltk.W
 }
 
 /// Where a row is in the window.
-fn rowPlace(f: *const fltk.FileChooser, index: usize) struct { i32, i32 } {
+fn rowPlace(f: *const flitz.FileChooser, index: usize) struct { i32, i32 } {
     var x: i32 = 40;
     var y = f.list.area.view.y - f.list.area.y + f.list.row_height.? * @as(i32, @intCast(index)) + 5;
-    var w: ?*const fltk.Widget = &f.list.group.widget;
+    var w: ?*const flitz.Widget = &f.list.group.widget;
     while (w) |v| : (w = if (v.parent) |g| &g.widget else null) if (v.parent != null) {
         x += v.rect.x;
         y += v.rect.y;
@@ -2940,28 +2940,28 @@ fn rowPlace(f: *const fltk.FileChooser, index: usize) struct { i32, i32 } {
     return .{ x, y };
 }
 
-fn clickRow(s: *Setup, window: *fltk.Window, f: *const fltk.FileChooser, index: usize, modifiers: fltk.event.Modifiers) !void {
+fn clickRow(s: *Setup, window: *flitz.Window, f: *const flitz.FileChooser, index: usize, modifiers: flitz.event.Modifiers) !void {
     const x, const y = rowPlace(f, index);
     try single(s, window, x, y, modifiers);
 }
 
-fn selectedRows(f: *const fltk.FileChooser) usize {
+fn selectedRows(f: *const flitz.FileChooser) usize {
     var n: usize = 0;
     for (f.rows) |r| n += @intFromBool(r.selected);
     return n;
 }
 
-fn typeText(s: *Setup, window: *fltk.Window, text: []const u8) !void {
+fn typeText(s: *Setup, window: *flitz.Window, text: []const u8) !void {
     for (text, 0..) |_, i| try press(s, window, .none, text[i..][0..1]);
 }
 
 test "a new text is shown from its beginning" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(100, 40, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(100, 40, "test");
     defer window.destroy();
-    const i: *fltk.Input = try .create(&window.group, .init(0, 0, 100, 24), "&Name:");
+    const i: *flitz.Input = try .create(&window.group, .init(0, 0, 100, 24), "&Name:");
     try window.show();
     try s.headless.post(window, .focus_in);
     try app.check();
@@ -2977,7 +2977,7 @@ test "a new text is shown from its beginning" {
 test "choosing a file" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var x: Fixture = try .init();
     defer x.deinit();
     const window, const f = try chooserWindow(&s, .{ .directory = x.path, .filters = &.{.{ .label = "Text", .pattern = "*.txt" }}, .filter = 1 });
@@ -3040,7 +3040,7 @@ test "choosing a file" {
 test "going to other directories" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var x: Fixture = try .init();
     defer x.deinit();
     const window, const f = try chooserWindow(&s, .{ .directory = x.path });
@@ -3137,10 +3137,10 @@ test "going to other directories" {
 test "several files, directories and saving" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var x: Fixture = try .init();
     defer x.deinit();
-    const Chooser = fltk.FileChooser;
+    const Chooser = flitz.FileChooser;
     {
         const window, const f = try chooserWindow(&s, .{ .kind = .open_many, .directory = x.path });
         defer window.destroy();
@@ -3215,13 +3215,13 @@ test "several files, directories and saving" {
 test "places and pictures in the file chooser" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var x: Fixture = try .init();
     defer x.deinit();
     const sub = try std.fs.path.join(testing.allocator, &.{ x.path, "sub" });
     defer testing.allocator.free(sub);
-    fltk.FileChooser.places = &.{.{ .label = "My @work", .path = sub }};
-    defer fltk.FileChooser.places = &.{};
+    flitz.FileChooser.places = &.{.{ .label = "My @work", .path = sub }};
+    defer flitz.FileChooser.places = &.{};
     const window, const f = try chooserWindow(&s, .{ .directory = x.path });
     defer window.destroy();
     const last: u32 = @intCast(f.place_list.items.children.items.len - 1);
@@ -3229,7 +3229,7 @@ test "places and pictures in the file chooser" {
     f.place_list.group.widget.doCallback();
     try expectText(sub, f.directory);
 
-    const bytes = try fltk.png.encode(testing.allocator, &window.surface);
+    const bytes = try flitz.png.encode(testing.allocator, &window.surface);
     defer testing.allocator.free(bytes);
     try x.tmp.dir.writeFile(testing.io, .{ .sub_path = "p.png", .data = bytes });
     const picture = try std.fs.path.join(testing.allocator, &.{ x.path, "p.png" });
@@ -3266,10 +3266,10 @@ test "places and pictures in the file chooser" {
     try expect(!f.preview.widget.visible());
 }
 
-fn comboWindow(s: *Setup, y: i32) !struct { *fltk.Window, *fltk.ComboBox } {
-    const window: *fltk.Window = try .create(300, 300, "test");
+fn comboWindow(s: *Setup, y: i32) !struct { *flitz.Window, *flitz.ComboBox } {
+    const window: *flitz.Window = try .create(300, 300, "test");
     errdefer window.destroy();
-    const b: *fltk.ComboBox = try .create(&window.group, .init(100, y, 120, 24), "&Size:");
+    const b: *flitz.ComboBox = try .create(&window.group, .init(100, y, 120, 24), "&Size:");
     for ([_][]const u8{ "One", "T&wo @x", "Three" }) |name| try b.add(name);
     b.group.widget.setCallback(countCall, null);
     try window.show();
@@ -3282,7 +3282,7 @@ fn comboWindow(s: *Setup, y: i32) !struct { *fltk.Window, *fltk.ComboBox } {
 test "combo box" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const b = try comboWindow(&s, 100);
     defer window.destroy();
     const t: Typist = .{ .s = &s, .window = window };
@@ -3348,13 +3348,13 @@ fn lookAtPopup(_: ?*anyopaque) void {
     for (app.windows.items) |w| if (w.kind == .popup) {
         popup_y = w.widget().rect.bottom();
     };
-    fltk.app.modal().?.topWindow().?.group.clear();
+    flitz.app.modal().?.topWindow().?.group.clear();
 }
 
 test "a combo box at the bottom of the screen opens above" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const b = try comboWindow(&s, 100);
     defer window.destroy();
     const screen = app.screen(0, 0);
@@ -3368,13 +3368,13 @@ test "a combo box at the bottom of the screen opens above" {
     try expectEqual(y, popup_y);
 }
 
-fn expectRect(x: i32, y: i32, w: i32, h: i32, widget: *const fltk.Widget) !void {
+fn expectRect(x: i32, y: i32, w: i32, h: i32, widget: *const flitz.Widget) !void {
     const r = widget.rect;
     try testing.expectEqualSlices(i32, &.{ x, y, w, h }, &.{ r.x, r.y, r.w, r.h });
 }
 
-fn sizedWidget(g: *fltk.Group, w: i32, h: i32) !*fltk.Widget {
-    const new: *fltk.Widget = try .create(g, .{}, "");
+fn sizedWidget(g: *flitz.Group, w: i32, h: i32) !*flitz.Widget {
+    const new: *flitz.Widget = try .create(g, .{}, "");
     new.wanted = .{ .w = w, .h = h };
     return new;
 }
@@ -3382,10 +3382,10 @@ fn sizedWidget(g: *fltk.Group, w: i32, h: i32) !*fltk.Widget {
 test "packed group" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const p: *fltk.PackedGroup = try .create(&window.group, .{});
+    const p: *flitz.PackedGroup = try .create(&window.group, .{});
     const g = &p.group;
     const top = try sizedWidget(g, 50, 20);
     const center = try sizedWidget(g, 100, 60);
@@ -3427,22 +3427,22 @@ test "packed group" {
 test "bars that close" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const p: *fltk.PackedGroup = try .create(&window.group, .{});
-    const top: *fltk.BarGroup = try .create(&p.group, .{}, "Top");
-    const field: *fltk.Input = try .create(&top.group, .{}, "&Name:");
+    const p: *flitz.PackedGroup = try .create(&window.group, .{});
+    const top: *flitz.BarGroup = try .create(&p.group, .{}, "Top");
+    const field: *flitz.Input = try .create(&top.group, .{}, "&Name:");
     try top.group.setLayout(layout.row(&.{grow(field)}), .{ .border = 1 });
-    const side: *fltk.BarGroup = try .create(&p.group, .{}, "Side");
-    const button: *fltk.Button = try .create(&side.group, .{}, "&Go");
+    const side: *flitz.BarGroup = try .create(&p.group, .{}, "Side");
+    const button: *flitz.Button = try .create(&side.group, .{}, "&Go");
     button.widget.setCallback(countCall, null);
     try p.pack(.left, side);
     try side.group.setLayout(layout.column(&.{grow(button)}), .{ .border = 1 });
     const center = try sizedWidget(&p.group, 100, 60);
     try p.fill(center);
     // One beside it in a layout.
-    const other: *fltk.BarGroup = try .create(&window.group, .{}, "Other");
+    const other: *flitz.BarGroup = try .create(&window.group, .{}, "Other");
     _ = try sizedWidget(&other.group, 20, 20);
     try other.group.setLayout(layout.row(&.{grow(other.group.children.items[0])}), .{ .border = 0 });
     try window.group.setLayout(layout.column(&.{ grow(p), fixed(other) }), .{ .border = 0, .spacing = 0 });
@@ -3507,12 +3507,12 @@ test "bars that close" {
 test "a bar that is placed by coordinates" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
     window.group.resizable = .all;
-    const b: *fltk.BarGroup = try .create(&window.group, .init(0, 0, 200, 30), "Bar");
-    const inside: *fltk.Widget = try .create(&b.group, .init(20, 5, 50, 20), "");
+    const b: *flitz.BarGroup = try .create(&window.group, .init(0, 0, 200, 30), "Bar");
+    const inside: *flitz.Widget = try .create(&b.group, .init(20, 5, 50, 20), "");
     try window.show();
     try app.check();
     try expectEqual(30, (try b.group.widget.measure()).h);
@@ -3534,14 +3534,14 @@ test "a bar that is placed by coordinates" {
 test "a bar with coordinates keeps the size it was made for" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const p: *fltk.PackedGroup = try .create(&window.group, .{});
-    const packed_bar: *fltk.BarGroup = try .create(&p.group, .init(0, 0, 200, 30), "One");
-    const upright: *fltk.BarGroup = try .create(&p.group, .init(0, 0, 40, 50), "Two");
+    const p: *flitz.PackedGroup = try .create(&window.group, .{});
+    const packed_bar: *flitz.BarGroup = try .create(&p.group, .init(0, 0, 200, 30), "One");
+    const upright: *flitz.BarGroup = try .create(&p.group, .init(0, 0, 40, 50), "Two");
     try p.pack(.left, upright);
-    const below: *fltk.BarGroup = try .create(&window.group, .init(0, 0, 150, 26), "Three");
+    const below: *flitz.BarGroup = try .create(&window.group, .init(0, 0, 150, 26), "Three");
     try window.group.setLayout(layout.column(&.{ grow(p), fixed(below) }), .{ .border = 0, .spacing = 0 });
     try window.show();
     try app.check();
@@ -3549,7 +3549,7 @@ test "a bar with coordinates keeps the size it was made for" {
     try expectEqual(200, before.w);
     window.widget().resize(.init(0, 0, 500, 300));
     try app.check();
-    for ([_]*fltk.BarGroup{ packed_bar, upright, below }) |b| {
+    for ([_]*flitz.BarGroup{ packed_bar, upright, below }) |b| {
         const size = try b.group.widget.measure();
         try expect(b.setOpen(false));
         try app.check();
@@ -3576,10 +3576,10 @@ test "a bar with coordinates keeps the size it was made for" {
 test "status bar" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const bar: *fltk.StatusBar = try .create(&window.group, .{});
+    const bar: *flitz.StatusBar = try .create(&window.group, .{});
     try window.group.setLayout(layout.column(&.{fixed(bar)}), .{ .border = 0 });
     try window.show();
     try app.check();
@@ -3603,10 +3603,10 @@ test "status bar" {
     try expect(@abs(@as(i32, @intCast(firstInk(window, 2, w - 2, 3, h - 3).?)) - @divTrunc(size.w, 2)) < 6);
 }
 
-fn textWindow(s: *Setup, w: i32, h: i32) !struct { *fltk.Window, *fltk.TextDisplay } {
-    const window: *fltk.Window = try .create(w, h, "test");
+fn textWindow(s: *Setup, w: i32, h: i32) !struct { *flitz.Window, *flitz.TextDisplay } {
+    const window: *flitz.Window = try .create(w, h, "test");
     errdefer window.destroy();
-    const d: *fltk.TextDisplay = try .createEditor(&window.group, .init(0, 0, w, h), "");
+    const d: *flitz.TextDisplay = try .createEditor(&window.group, .init(0, 0, w, h), "");
     d.group.widget.setCallback(countCall, null);
     d.group.widget.when = .{ .changed = true };
     try window.show();
@@ -3619,7 +3619,7 @@ fn textWindow(s: *Setup, w: i32, h: i32) !struct { *fltk.Window, *fltk.TextDispl
 test "editing in a text editor" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const d = try textWindow(&s, 300, 200);
     defer window.destroy();
     try expect(d.group.widget.isFocused());
@@ -3686,7 +3686,7 @@ test "editing in a text editor" {
 test "the mouse in a text" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const d = try textWindow(&s, 300, 100);
     defer window.destroy();
     try d.setText("some words here\nand (more) here\nlast\n" ++ "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\n");
@@ -3754,14 +3754,14 @@ var styled: usize = 0;
 test "two displays of a text that changes at random" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    var buffer: fltk.TextBuffer = .init(testing.allocator);
+    defer flitz.deinit();
+    var buffer: flitz.TextBuffer = .init(testing.allocator);
     defer buffer.deinit();
-    const window: *fltk.Window = try .create(400, 150, "test");
+    const window: *flitz.Window = try .create(400, 150, "test");
     defer window.destroy();
-    const styles = [_]fltk.TextDisplay.TextStyle{.{ .color = .red, .font = .courier_bold }};
-    const wide = [_]fltk.TextDisplay.TextStyle{.{ .size = 17, .font = .helvetica_bold, .underline = true }};
-    var all: [3]*fltk.TextDisplay = undefined;
+    const styles = [_]flitz.TextDisplay.TextStyle{.{ .color = .red, .font = .courier_bold }};
+    const wide = [_]flitz.TextDisplay.TextStyle{.{ .size = 17, .font = .helvetica_bold, .underline = true }};
+    var all: [3]*flitz.TextDisplay = undefined;
     for (&all, 0..) |*d, i| {
         d.* = try .createEditor(&window.group, .init(@intCast(130 * i), 0, 130, 150), "");
         try d.*.setBuffer(&buffer);
@@ -3803,10 +3803,10 @@ test "two displays of a text that changes at random" {
 test "a text of many lines" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const d = try textWindow(&s, 400, 200);
     defer window.destroy();
-    const styles = [_]fltk.TextDisplay.TextStyle{.{ .color = .red }};
+    const styles = [_]flitz.TextDisplay.TextStyle{.{ .color = .red }};
     d.setHighlighter(.{ .function = comments }, &styles);
     var long: std.ArrayList(u8) = .empty;
     defer long.deinit(testing.allocator);
@@ -3846,7 +3846,7 @@ test "a text of many lines" {
 test "a change above does not move what is seen" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const d = try textWindow(&s, 300, 100);
     defer window.destroy();
     for (0..50) |i| try d.buffer.insert(d.buffer.len(), if (i % 2 == 0) "even\n" else "a line that is a bit longer than the others, and wraps\n");
@@ -3874,10 +3874,10 @@ test "a change above does not move what is seen" {
 test "a log stays at its end" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const d: *fltk.TextDisplay = try .create(&window.group, .{}, "");
+    const d: *flitz.TextDisplay = try .create(&window.group, .{}, "");
     d.rows = 5;
     d.columns = 20;
     d.showLineNumbers(true);
@@ -3919,7 +3919,7 @@ test "a log stays at its end" {
 test "the keys and the mouse in wrapped lines" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const d = try textWindow(&s, 300, 100);
     defer window.destroy();
     try d.setText("aaaa bbbb cccc\nd");
@@ -3949,11 +3949,11 @@ test "the keys and the mouse in wrapped lines" {
 test "a text before it is laid out" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const d = try textWindow(&s, 300, 100);
     defer window.destroy();
     // Nothing was measured for this one.
-    const other: *fltk.TextDisplay = try .create(&window.group, .{}, "");
+    const other: *flitz.TextDisplay = try .create(&window.group, .{}, "");
     try other.setText("one two three\nfour");
     other.setWrap(true, 5);
     try expectEqual(3, (try other.placeOf(16)).row);
@@ -3963,7 +3963,7 @@ test "a text before it is laid out" {
     try d.setText("one two three\n\nx\ny\nz");
     d.setWrap(true, 5);
     try app.check();
-    const styles = [_]fltk.TextDisplay.TextStyle{.{ .color = .red }};
+    const styles = [_]flitz.TextDisplay.TextStyle{.{ .color = .red }};
     d.setHighlighter(.{ .function = comments }, &styles);
     try press(&s, window, .down, "");
     try expectEqual(4, d.cursor);
@@ -3987,7 +3987,7 @@ test "a text before it is laid out" {
     try expectEqual(2, d.cursor);
 }
 
-fn swallowUp(_: *fltk.TextDisplay, data: ?*anyopaque) bool {
+fn swallowUp(_: *flitz.TextDisplay, data: ?*anyopaque) bool {
     const count: *u32 = @ptrCast(@alignCast(data));
     count.* += 1;
     return app.current.key == .up;
@@ -3996,7 +3996,7 @@ fn swallowUp(_: *fltk.TextDisplay, data: ?*anyopaque) bool {
 test "hooks of a text editor" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const d = try textWindow(&s, 300, 100);
     defer window.destroy();
     try d.setText("a\nb");
@@ -4030,10 +4030,10 @@ test "hooks of a text editor" {
     try expectEqual(0, window.group.children.items.len);
 }
 
-fn dialWindow(s: *Setup, look: fltk.Dial.Look) !struct { *fltk.Window, *fltk.Dial } {
-    const window: *fltk.Window = try .create(200, 120, "test");
+fn dialWindow(s: *Setup, look: flitz.Dial.Look) !struct { *flitz.Window, *flitz.Dial } {
+    const window: *flitz.Window = try .create(200, 120, "test");
     errdefer window.destroy();
-    const d: *fltk.Dial = try .create(look, &window.group, .init(0, 0, 101, 101), "");
+    const d: *flitz.Dial = try .create(look, &window.group, .init(0, 0, 101, 101), "");
     d.setRange(0, 100, 0);
     d.widget.setCallback(countCall, null);
     try window.show();
@@ -4046,7 +4046,7 @@ fn dialWindow(s: *Setup, look: fltk.Dial.Look) !struct { *fltk.Window, *fltk.Dia
 test "dial" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const d = try dialWindow(&s, .knob);
     defer window.destroy();
     const near = std.testing.expectApproxEqAbs;
@@ -4106,15 +4106,15 @@ test "dial" {
 }
 
 test "a dial points to its value" {
-    for ([_]fltk.Dial.Look{ .knob, .line, .fill }) |look| {
+    for ([_]flitz.Dial.Look{ .knob, .line, .fill }) |look| {
         var s: Setup = undefined;
         try s.start();
-        defer fltk.deinit();
+        defer flitz.deinit();
         const window, const d = try dialWindow(&s, look);
         defer window.destroy();
         try d.widget.setStyle(.selection_color, .black);
         // Ink at the left, the top and the right, without the edge.
-        const parts = [_]fltk.Rectangle{ .init(12, 42, 25, 17), .init(42, 12, 17, 25), .init(64, 42, 25, 17) };
+        const parts = [_]flitz.Rectangle{ .init(12, 42, 25, 17), .init(42, 12, 17, 25), .init(64, 42, 25, 17) };
         for ([_]f64{ 100.0 / 6.0, 50, 500.0 / 6.0 }, 0..) |v, i| {
             d.setValue(v);
             try app.check();
@@ -4131,11 +4131,11 @@ test "a dial points to its value" {
 test "dials and clocks stay round" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
-    const d: *fltk.Dial = try .create(.knob, &window.group, .init(0, 0, 200, 50), "");
-    const k: *fltk.Clock = try .create(&window.group, .init(0, 100, 50, 100), "");
+    const d: *flitz.Dial = try .create(.knob, &window.group, .init(0, 0, 200, 50), "");
+    const k: *flitz.Clock = try .create(&window.group, .init(0, 100, 50, 100), "");
     k.setTime(.{});
     try window.show();
     try app.check();
@@ -4152,12 +4152,12 @@ test "dials and clocks stay round" {
 test "thumb wheel" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
     const inf = std.math.inf(f64);
-    const across: *fltk.ThumbWheel = try .create(.horizontal, &window.group, .init(0, 0, 100, 20), "");
-    const upright: *fltk.ThumbWheel = try .create(.vertical, &window.group, .init(0, 50, 20, 100), "");
+    const across: *flitz.ThumbWheel = try .create(.horizontal, &window.group, .init(0, 0, 100, 20), "");
+    const upright: *flitz.ThumbWheel = try .create(.vertical, &window.group, .init(0, 50, 20, 100), "");
     across.setRange(-inf, inf, 0.5);
     upright.setRange(-inf, inf, 1);
     try window.show();
@@ -4185,7 +4185,7 @@ test "thumb wheel" {
         across.setValue(@as(f64, @floatFromInt(i)) * 7);
         try app.check();
         var ridges: u32 = 0;
-        for (4..1496) |x| ridges += @intFromBool(window.surface.at(@intCast(x), 10) == fltk.Color.gray33.pixel() and window.surface.at(@intCast(x - 1), 10) != fltk.Color.gray33.pixel());
+        for (4..1496) |x| ridges += @intFromBool(window.surface.at(@intCast(x), 10) == flitz.Color.gray33.pixel() and window.surface.at(@intCast(x - 1), 10) != flitz.Color.gray33.pixel());
         try expect(12 <= ridges and ridges <= 18);
     }
     // Any value can be drawn.
@@ -4198,10 +4198,10 @@ test "thumb wheel" {
 test "a slider with a field" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
     defer window.destroy();
-    const v: *fltk.ValueSlider = try .create(.horizontal, &window.group, .init(50, 0, 250, 24), "&Size:");
+    const v: *flitz.ValueSlider = try .create(.horizontal, &window.group, .init(50, 0, 250, 24), "&Size:");
     try v.setRange(0, 100, 1);
     v.group.widget.setCallback(countCall, null);
     try window.show();
@@ -4247,10 +4247,10 @@ test "a slider with a field" {
 test "a repeating button" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const b: *fltk.Button = try .createRepeat(&window.group, .init(0, 0, 50, 20), "&More");
+    const b: *flitz.Button = try .createRepeat(&window.group, .init(0, 0, 50, 20), "&More");
     b.repeats = .{ .first = 0.03, .next = 0.01 };
     b.widget.setCallback(countCall, null);
     try window.show();
@@ -4293,11 +4293,11 @@ test "a repeating button" {
 test "a button that goes through its items" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const m: *fltk.Menu = try .create(.cycle, &window.group, .init(50, 0, 80, 24), "C&ycle:");
-    var all: [4]*fltk.Widget = undefined;
+    const m: *flitz.Menu = try .create(.cycle, &window.group, .init(50, 0, 80, 24), "C&ycle:");
+    var all: [4]*flitz.Widget = undefined;
     for (&all, [_][]const u8{ "One", "Two", "Three", "Four" }) |*item, name| item.* = try m.add(name, null, null);
     all[1].deactivate();
     all[2].hide();
@@ -4341,14 +4341,14 @@ test "a button that goes through its items" {
 test "buttons with a light, and flat ones" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const light: *fltk.Button = try .createLight(&window.group, .init(0, 0, 80, 24), "Light");
-    const flat: *fltk.Button = try .createHighlight(&window.group, .init(0, 50, 80, 24), "Flat");
+    const light: *flitz.Button = try .createLight(&window.group, .init(0, 0, 80, 24), "Light");
+    const flat: *flitz.Button = try .createHighlight(&window.group, .init(0, 50, 80, 24), "Flat");
     try window.show();
     try app.check();
-    const yellow = fltk.Color.yellow.pixel();
+    const yellow = flitz.Color.yellow.pixel();
     try expect(window.surface.at(11, 12) != yellow);
     try single(&s, window, 40, 12, .{});
     try expect(light.value());
@@ -4356,7 +4356,7 @@ test "buttons with a light, and flat ones" {
     try single(&s, window, 40, 12, .{});
     try expect(!light.value());
     // As radio buttons.
-    var pair: [2]*fltk.Button = undefined;
+    var pair: [2]*flitz.Button = undefined;
     for (&pair, 0..) |*b, i| {
         b.* = try .createLight(&window.group, .init(100, @intCast(25 * i), 80, 24), "One");
         b.*.widget.type = .radio;
@@ -4378,22 +4378,22 @@ test "buttons with a light, and flat ones" {
 test "clock" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(120, 120, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(120, 120, "test");
     defer window.destroy();
-    const k: *fltk.Clock = try .create(&window.group, .init(0, 0, 113, 113), "");
+    const k: *flitz.Clock = try .create(&window.group, .init(0, 0, 113, 113), "");
     try k.widget.setStyle(.selection_color, .black);
     k.setTime(.{ .hour = 15 });
     try window.show();
     try app.check();
     // Around the middle, up to the end of the short hand, and past that.
-    const right: fltk.Rectangle = .init(62, 53, 16, 7);
-    const left: fltk.Rectangle = .init(35, 53, 14, 7);
-    const above: fltk.Rectangle = .init(54, 22, 6, 12);
-    const below: fltk.Rectangle = .init(54, 80, 6, 12);
-    const far_right: fltk.Rectangle = .init(86, 53, 7, 7);
+    const right: flitz.Rectangle = .init(62, 53, 16, 7);
+    const left: flitz.Rectangle = .init(35, 53, 14, 7);
+    const above: flitz.Rectangle = .init(54, 22, 6, 12);
+    const below: flitz.Rectangle = .init(54, 80, 6, 12);
+    const far_right: flitz.Rectangle = .init(86, 53, 7, 7);
     const ink = struct {
-        fn f(window_: *fltk.Window, r: fltk.Rectangle) !bool {
+        fn f(window_: *flitz.Window, r: flitz.Rectangle) !bool {
             return 5 < try countDark(window_, r);
         }
     }.f;
@@ -4423,15 +4423,15 @@ test "clock" {
 test "one page at a time" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const z: *fltk.WizardGroup = try .create(&window.group, .{});
+    const z: *flitz.WizardGroup = try .create(&window.group, .{});
     try window.group.setLayout(layout.column(&.{grow(z)}), .{ .border = 0 });
     try expectEqual(null, z.value());
     z.next();
-    var buttons: [3]*fltk.Button = undefined;
-    var pages: [3]*fltk.Group = undefined;
+    var buttons: [3]*flitz.Button = undefined;
+    var pages: [3]*flitz.Group = undefined;
     for (&pages, &buttons, [_][]const u8{ "A", "B is wider\nand higher", "C" }) |*page, *b, name| {
         page.* = try .create(&z.group, .{}, "");
         b.* = try .createReturn(page.*, .{}, name);
@@ -4467,15 +4467,15 @@ test "one page at a time" {
     try press(&s, window, .enter, "");
     try expectEqual(1, calls);
 }
-fn destroyNothing(_: *fltk.Widget, _: ?*anyopaque) void {}
+fn destroyNothing(_: *flitz.Widget, _: ?*anyopaque) void {}
 
 test "an upright slider with a field, and the enter key" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
-    const v: *fltk.ValueSlider = try .create(.vertical, &window.group, .init(0, 0, 60, 180), "");
+    const v: *flitz.ValueSlider = try .create(.vertical, &window.group, .init(0, 0, 60, 180), "");
     try v.setRange(0, 10, 1);
     v.group.widget.setCallback(countCall, null);
     try window.show();
@@ -4496,10 +4496,10 @@ test "an upright slider with a field, and the enter key" {
     try expectEqual(4, v.value());
 }
 
-fn inputWindow(s: *Setup) !struct { *fltk.Window, *fltk.Input } {
-    const window: *fltk.Window = try .create(300, 100, "test");
+fn inputWindow(s: *Setup) !struct { *flitz.Window, *flitz.Input } {
+    const window: *flitz.Window = try .create(300, 100, "test");
     errdefer window.destroy();
-    const i: *fltk.Input = try .createNumeric(&window.group, .init(0, 0, 200, 24), "");
+    const i: *flitz.Input = try .createNumeric(&window.group, .init(0, 0, 200, 24), "");
     i.widget.setCallback(countCall, null);
     i.widget.when = .{ .changed = true };
     try window.show();
@@ -4512,7 +4512,7 @@ fn inputWindow(s: *Setup) !struct { *fltk.Window, *fltk.Input } {
 test "keys, the wheel and the mouse change digits" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const i = try inputWindow(&s);
     defer window.destroy();
     try i.setText("a 19.5 b");
@@ -4551,7 +4551,7 @@ test "keys, the wheel and the mouse change digits" {
     // Dragging with alt: five pixels a step, one call for each event.
     try i.setText("10");
     calls = 0;
-    const alt: fltk.event.Modifiers = .{ .alt = true };
+    const alt: flitz.event.Modifiers = .{ .alt = true };
     try s.headless.post(window, .{ .button = .{ .at = .{ .x = 5, .y = 10, .modifiers = alt }, .button = .left, .down = true, .time_ms = 0 } });
     try app.check();
     try expectText("", i.selected());
@@ -4591,15 +4591,15 @@ test "keys, the wheel and the mouse change digits" {
 test "a field for a file" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.createDir(testing.io, "deep", .default_dir);
     const root = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
     defer testing.allocator.free(root);
-    const window: *fltk.Window = try .create(900, 100, "test");
+    const window: *flitz.Window = try .create(900, 100, "test");
     defer window.destroy();
-    const f: *fltk.FileInput = try .create(&window.group, .init(0, 0, 900, 50), "");
+    const f: *flitz.FileInput = try .create(&window.group, .init(0, 0, 900, 50), "");
     f.group.widget.setCallback(countCall, null);
     try window.show();
     try s.headless.post(window, .focus_in);
@@ -4647,17 +4647,17 @@ test "a field for a file" {
     try expectEqual(8, calls);
 }
 
-fn ansiWindow(w: i32, h: i32) !struct { *fltk.Window, *fltk.AnsiWidget } {
-    const window: *fltk.Window = try .create(w, h, "test");
+fn ansiWindow(w: i32, h: i32) !struct { *flitz.Window, *flitz.AnsiWidget } {
+    const window: *flitz.Window = try .create(w, h, "test");
     errdefer window.destroy();
     window.group.resizable = .all;
-    const a: *fltk.AnsiWidget = try .create(&window.group, .init(0, 0, w, h), "");
+    const a: *flitz.AnsiWidget = try .create(&window.group, .init(0, 0, w, h), "");
     try window.show();
     try app.check();
     return .{ window, a };
 }
 
-fn countPixels(a: *const fltk.AnsiWidget, color: fltk.Color, r: fltk.Rectangle) usize {
+fn countPixels(a: *const flitz.AnsiWidget, color: flitz.Color, r: flitz.Rectangle) usize {
     var n: usize = 0;
     const v = r.intersect(a.picture.bounds());
     var y = v.y;
@@ -4670,7 +4670,7 @@ fn countPixels(a: *const fltk.AnsiWidget, color: fltk.Color, r: fltk.Rectangle) 
 test "text for a terminal in pieces looks as in one" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const a = try ansiWindow(300, 120);
     defer window.destroy();
     const other_window, const b = try ansiWindow(300, 120);
@@ -4699,34 +4699,34 @@ test "text for a terminal in pieces looks as in one" {
 test "colors, places and scrolling in a terminal" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const a = try ansiWindow(300, 120);
     defer window.destroy();
     const all = a.picture.bounds();
     const line = try a.lineHeight();
     try a.print("\x1b[41m  ");
     const wide = a.x;
-    const red = countPixels(a, fltk.AnsiWidget.palette[1], all);
+    const red = countPixels(a, flitz.AnsiWidget.palette[1], all);
     try expectEqual(@as(usize, @intFromFloat(@round(wide) - 2)) * @as(usize, @intCast(line)), red);
     // A line end of both kinds keeps the line.
     try a.print("\x1b[0m\r\nx");
-    try expectEqual(red, countPixels(a, fltk.AnsiWidget.palette[1], all));
+    try expectEqual(red, countPixels(a, flitz.AnsiWidget.palette[1], all));
     // Writing over it does not.
     try a.print("\x1b[A\r.");
-    try expectEqual(0, countPixels(a, fltk.AnsiWidget.palette[1], all));
+    try expectEqual(0, countPixels(a, flitz.AnsiWidget.palette[1], all));
     // Scrolls by whole lines, and the last one can always be seen.
     try a.clear();
     try a.print("\x1b[44m \x1b[0m");
     const rows: usize = @intCast(@divTrunc(a.widget.rect.h, line));
     for (0..rows - 2) |_| try a.print("\n");
-    const blue = fltk.AnsiWidget.palette[4];
+    const blue = flitz.AnsiWidget.palette[4];
     try expect(0 < countPixels(a, blue, .init(0, 2, 300, line)));
     for (0..2) |_| try a.print("\n");
     try expectEqual(0, countPixels(a, blue, .init(0, 2, 300, line)));
     // It keeps what no longer fits.
     try a.clear();
     try a.print("\x1b[5;30H\x1b[45m \x1b[0m");
-    const magenta = fltk.AnsiWidget.palette[5];
+    const magenta = flitz.AnsiWidget.palette[5];
     const n = countPixels(a, magenta, all);
     try expect(0 < n);
     window.widget().resize(.init(0, 0, 100, 60));
@@ -4749,10 +4749,10 @@ test "colors, places and scrolling in a terminal" {
 test "a terminal without a size is as large as it wants to be" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const a: *fltk.AnsiWidget = try .create(&window.group, .{}, "");
+    const a: *flitz.AnsiWidget = try .create(&window.group, .{}, "");
     a.columns = 20;
     a.rows = 3;
     try a.print("0123456789012345678\x1b[42m \x1b[0m");
@@ -4760,15 +4760,15 @@ test "a terminal without a size is as large as it wants to be" {
     try window.show();
     try app.check();
     try expectEqual(2, a.y);
-    try expect(0 < countPixels(a, fltk.AnsiWidget.palette[2], a.picture.bounds()));
+    try expect(0 < countPixels(a, flitz.AnsiWidget.palette[2], a.picture.bounds()));
     try expectEqual((try a.widget.measure()).h, a.widget.rect.h);
 }
 
-fn helpWindow(s: *Setup, w: i32, h: i32) !struct { *fltk.Window, *fltk.HelpView } {
-    const window: *fltk.Window = try .create(w, h, "test");
+fn helpWindow(s: *Setup, w: i32, h: i32) !struct { *flitz.Window, *flitz.HelpView } {
+    const window: *flitz.Window = try .create(w, h, "test");
     errdefer window.destroy();
     window.group.resizable = .all;
-    const v: *fltk.HelpView = try .create(&window.group, .init(0, 0, w, h), "");
+    const v: *flitz.HelpView = try .create(&window.group, .init(0, 0, w, h), "");
     v.group.widget.setCallback(countCall, null);
     try window.show();
     try s.headless.post(window, .focus_in);
@@ -4778,7 +4778,7 @@ fn helpWindow(s: *Setup, w: i32, h: i32) !struct { *fltk.Window, *fltk.HelpView 
 }
 
 /// In the window.
-fn placeOfText(v: *const fltk.HelpView, text: []const u8) !struct { i32, i32 } {
+fn placeOfText(v: *const flitz.HelpView, text: []const u8) !struct { i32, i32 } {
     const at = std.mem.indexOf(u8, v.document.text, text) orelse return error.TestUnexpectedResult;
     for (v.lines.items) |l| for (v.pieces.items[l.first..l.last]) |p| if (p.start <= at and at < p.end) {
         return .{ @as(i32, @intFromFloat(p.x + 2)) + v.area.view.x + 6 - v.area.x, l.y + 5 + v.area.view.y + 6 - v.area.y };
@@ -4786,7 +4786,7 @@ fn placeOfText(v: *const fltk.HelpView, text: []const u8) !struct { i32, i32 } {
     return error.TestUnexpectedResult;
 }
 
-fn checkPage(v: *const fltk.HelpView) !void {
+fn checkPage(v: *const flitz.HelpView) !void {
     var y: i32 = 0;
     var at: usize = 0;
     for (v.lines.items) |l| {
@@ -4801,11 +4801,12 @@ fn checkPage(v: *const fltk.HelpView) !void {
 
 test "pages of the FLTK documentation, whole and cut off" {
     const io = testing.io;
-    var directory = std.Io.Dir.cwd().openDir(io, "../documentation", .{ .iterate = true }) catch return error.SkipZigTest;
+    // Only if the C++ version is next to this one.
+    var directory = std.Io.Dir.cwd().openDir(io, "../fltk-2.0/documentation", .{ .iterate = true }) catch return error.SkipZigTest;
     defer directory.close(io);
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const v = try helpWindow(&s, 400, 300);
     defer window.destroy();
     var prng: std.Random.DefaultPrng = .init(4);
@@ -4837,7 +4838,7 @@ test "pages of the FLTK documentation, whole and cut off" {
 test "random tags and widths in a help view" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const v = try helpWindow(&s, 300, 200);
     defer window.destroy();
     var prng: std.Random.DefaultPrng = .init(8);
@@ -4865,7 +4866,7 @@ test "random tags and widths in a help view" {
 test "lines, tables and places in a help view" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const v = try helpWindow(&s, 300, 200);
     defer window.destroy();
     // What fits needs no bars, and an image that cannot be read is no problem.
@@ -4912,7 +4913,7 @@ test "lines, tables and places in a help view" {
 var follow_what: enum { file, nothing, other_page, destroyed } = .file;
 var followed: [200]u8 = undefined;
 var followed_len: usize = 0;
-fn followLink(v: *fltk.HelpView, name: []const u8, _: ?*anyopaque) ?[]const u8 {
+fn followLink(v: *flitz.HelpView, name: []const u8, _: ?*anyopaque) ?[]const u8 {
     followed_len = name.len;
     @memcpy(followed[0..name.len], name);
     switch (follow_what) {
@@ -4928,7 +4929,7 @@ test "links in a help view, and going back" {
     const io = testing.io;
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.createDir(io, "sub", .default_dir);
@@ -4953,7 +4954,7 @@ test "links in a help view, and going back" {
     try expectEqual(1, calls);
     try expectText("First & page", v.title());
     const click = struct {
-        fn click(setup: *Setup, w: *fltk.Window, view: *const fltk.HelpView, text: []const u8) !void {
+        fn click(setup: *Setup, w: *flitz.Window, view: *const flitz.HelpView, text: []const u8) !void {
             const p = try placeOfText(view, text);
             try single(setup, w, p[0], p[1], .{});
         }
@@ -4997,7 +4998,7 @@ test "links in a help view, and going back" {
 
     // The same in a dialog.
     follow_what = .file;
-    const d: *fltk.HelpDialog = try .create();
+    const d: *flitz.HelpDialog = try .create();
     defer d.destroy();
     d.view.rows = 8;
     try d.load(first);
@@ -5006,12 +5007,12 @@ test "links in a help view, and going back" {
     try expectText("First & page", d.window.widget().label);
     try expect(!d.back.widget.reallyActive() and !d.forward.widget.reallyActive());
     const inside = struct {
-        fn follow(setup: *Setup, dialog: *fltk.HelpDialog, text: []const u8) !void {
+        fn follow(setup: *Setup, dialog: *flitz.HelpDialog, text: []const u8) !void {
             const p = try placeOfText(dialog.view, text);
             const r = dialog.view.group.widget.rect;
             try single(setup, dialog.window, p[0] + r.x, p[1] + r.y, .{});
         }
-        fn push(setup: *Setup, dialog: *fltk.HelpDialog, b: *fltk.Button) !void {
+        fn push(setup: *Setup, dialog: *flitz.HelpDialog, b: *flitz.Button) !void {
             try setup.headless.click(dialog.window, b.widget.rect.x + 5, b.widget.rect.y + 5);
             try app.check();
         }
@@ -5047,7 +5048,7 @@ test "links in a help view, and going back" {
     try expectEqual(2, d.visits.items.len);
 }
 
-fn drawHalf(c: *fltk.Canvas, r: fltk.Rectangle, _: ?*anyopaque) !void {
+fn drawHalf(c: *flitz.Canvas, r: flitz.Rectangle, _: ?*anyopaque) !void {
     calls += 1;
     c.fillRect(.init(0, 0, @divTrunc(r.w, 2), r.h));
 }
@@ -5055,8 +5056,8 @@ fn drawHalf(c: *fltk.Canvas, r: fltk.Rectangle, _: ?*anyopaque) !void {
 test "a window with a shape" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(40, 20, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(40, 20, "test");
     defer window.destroy();
     window.setShape(.{ .draw = drawHalf });
     calls = 0;
@@ -5076,7 +5077,7 @@ test "a window with a shape" {
     try expectEqual(60, m.width);
     try expect(m.pixels[29] and !m.pixels[30]);
     var rgba: [2 * 1 * 4]u8 = .{ 9, 9, 9, 0, 9, 9, 9, 255 };
-    const image: fltk.png.Image = .{ .width = 2, .height = 1, .rgba = &rgba };
+    const image: flitz.png.Image = .{ .width = 2, .height = 1, .rgba = &rgba };
     window.setShape(.fromImage(&image));
     try app.check();
     try expectEqual(1, std.mem.count(bool, m.pixels, &.{true}));
@@ -5087,14 +5088,14 @@ test "images in a help view" {
     const io = testing.io;
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
-    var picture: fltk.Surface = .{};
+    var picture: flitz.Surface = .{};
     defer picture.deinit(testing.allocator);
     try picture.resize(testing.allocator, 30, 50);
     @memset(picture.pixels, 0x12ab34);
-    const bytes = try fltk.png.encode(testing.allocator, &picture);
+    const bytes = try flitz.png.encode(testing.allocator, &picture);
     defer testing.allocator.free(bytes);
     try tmp.dir.createDir(io, "images", .default_dir);
     try tmp.dir.writeFile(io, .{ .sub_path = "images/a b.png", .data = bytes });
@@ -5126,12 +5127,12 @@ test "images in a help view" {
 test "large text in a terminal is not written over" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const a = try ansiWindow(300, 200);
     defer window.destroy();
     const small = try a.lineHeight();
     try a.print("\x1b[31m\x1b[40 Cgyp\x1b[0m");
-    const red = fltk.AnsiWidget.palette[1];
+    const red = flitz.AnsiWidget.palette[1];
     const before = countPixels(a, red, a.picture.bounds());
     try expect(0 < before);
     const top = a.y;
@@ -5148,7 +5149,7 @@ test "GIF and JPEG pictures in the widgets" {
     const io = testing.io;
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     // The names are wrong on purpose.
@@ -5167,31 +5168,31 @@ test "GIF and JPEG pictures in the widgets" {
             for (v.pictures) |p| try expectEqual(61, p.image().?.width);
             continue;
         }
-        const p: *fltk.FilePreview = try .create(&window.group, .init(0, 0, 100, 100));
+        const p: *flitz.FilePreview = try .create(&window.group, .init(0, 0, 100, 100));
         try p.setFile(path);
         try expect(std.mem.startsWith(u8, p.info, "61 x 43"));
         try expectEqual(43, p.picture.image().?.height);
     }
-    var symbol: fltk.ImageSymbol = try .init(testing.allocator, @embedFile("testdata/420.jpg"));
+    var symbol: flitz.ImageSymbol = try .init(testing.allocator, @embedFile("testdata/420.jpg"));
     defer symbol.deinit(testing.allocator);
     try expectEqual(61, symbol.symbol.vtable.measure(&symbol.symbol, .{ .w = 0, .h = 0 }).w);
-    try expectEqual(error.UnknownFormat, fltk.ImageSymbol.init(testing.allocator, "BM"));
+    try expectEqual(error.UnknownFormat, flitz.ImageSymbol.init(testing.allocator, "BM"));
 }
 
 test "a label that belongs to another widget" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 100, "test");
     defer window.destroy();
     const g = &window.group;
-    const check: *fltk.Button = try .createCheck(g, .init(0, 0, 20, 20), "");
+    const check: *flitz.Button = try .createCheck(g, .init(0, 0, 20, 20), "");
     check.widget.setCallback(countCall, null);
     check.widget.tooltip = "Says more";
-    const input: *fltk.Input = try .create(g, .init(0, 30, 60, 20), "");
-    const a: *fltk.Label = try .create(g, "&Agree", &check.widget);
+    const input: *flitz.Input = try .create(g, .init(0, 30, 60, 20), "");
+    const a: *flitz.Label = try .create(g, "&Agree", &check.widget);
     a.widget.rect = .init(100, 0, 100, 20);
-    const b: *fltk.Label = try .createLeading(g, "&Name", &input.widget);
+    const b: *flitz.Label = try .createLeading(g, "&Name", &input.widget);
     b.widget.rect = .init(100, 30, 100, 20);
     calls = 0;
     try window.show();
@@ -5213,17 +5214,17 @@ test "a label that belongs to another widget" {
     try expect(!check.value());
 
     // Letting go somewhere else is no click.
-    const inside: fltk.platform.Incoming.Pointer = .{ .x = 150, .y = 10 };
-    const outside: fltk.platform.Incoming.Pointer = .{ .x = 250, .y = 90 };
+    const inside: flitz.platform.Incoming.Pointer = .{ .x = 150, .y = 10 };
+    const outside: flitz.platform.Incoming.Pointer = .{ .x = 250, .y = 90 };
     try s.headless.post(window, .{ .button = .{ .at = inside, .button = .left, .down = true, .time_ms = 0 } });
     try s.headless.post(window, .{ .button = .{ .at = outside, .button = .left, .down = false, .time_ms = 0 } });
     try app.check();
     try expectEqual(2, calls);
 
     // It gets gray together with the widget.
-    const saved = fltk.Tooltip.delay;
-    fltk.Tooltip.delay = 0;
-    defer fltk.Tooltip.delay = saved;
+    const saved = flitz.Tooltip.delay;
+    flitz.Tooltip.delay = 0;
+    defer flitz.Tooltip.delay = saved;
     const dark = darkIn(window, a.widget.rect);
     check.widget.deactivate();
     try app.check();
@@ -5251,7 +5252,7 @@ test "a label that belongs to another widget" {
     try expect(input.widget.isFocused());
 }
 
-fn darkIn(window: *const fltk.Window, r: fltk.Rectangle) usize {
+fn darkIn(window: *const flitz.Window, r: flitz.Rectangle) usize {
     var n: usize = 0;
     var y = r.y;
     while (y < r.bottom()) : (y += 1) {
@@ -5266,12 +5267,12 @@ fn darkIn(window: *const fltk.Window, r: fltk.Rectangle) usize {
 test "color map" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const m: *fltk.ColorMap = try .create(&window.group, .{}, "");
+    const m: *flitz.ColorMap = try .create(&window.group, .{}, "");
     m.widget.setCallback(countCall, null);
-    try window.group.setLayout(fltk.layout.column(&.{fixed(m)}), .{ .border = 0 });
+    try window.group.setLayout(flitz.layout.column(&.{fixed(m)}), .{ .border = 0 });
     calls = 0;
     try window.show();
     try s.headless.post(window, .focus_in);
@@ -5282,7 +5283,7 @@ test "color map" {
     try app.check();
     try expectEqual(1, calls);
     try expectEqual(10, @backingInt(m.color().?));
-    for ([_]fltk.event.Key{ .down, .right, .up, .left, .end, .right, .down, .home, .left }, [_]u32{ 18, 19, 11, 10, 255, 255, 255, 0, 0 }) |key, index| {
+    for ([_]flitz.event.Key{ .down, .right, .up, .left, .end, .right, .down, .home, .left }, [_]u32{ 18, 19, 11, 10, 255, 255, 255, 0, 0 }) |key, index| {
         try s.headless.post(window, .{ .key = .{ .key = key, .down = true } });
         try app.check();
         try expectEqual(index, @backingInt(m.color().?));
@@ -5292,7 +5293,7 @@ test "color map" {
     try app.check();
     try expectEqual(.red, m.color().?);
     // The colors themselves can be seen.
-    try expectEqual(fltk.Color.red.pixel(), window.surface.at(4 + 7, 4 + 11 * 14 + 7));
+    try expectEqual(flitz.Color.red.pixel(), window.surface.at(4 + 7, 4 + 11 * 14 + 7));
     m.setColor(.rgb(1, 2, 3));
     try expectEqual(null, m.color());
     try expectEqual(7, calls);
@@ -5304,13 +5305,13 @@ test "color map" {
     }
 }
 
-var asked: struct { s: *Setup, window: *fltk.Window, how: enum { click, escape, keys, close, outside }, seen: bool } = undefined;
+var asked: struct { s: *Setup, window: *flitz.Window, how: enum { click, escape, keys, close, outside }, seen: bool } = undefined;
 fn answerColors(_: ?*anyopaque) void {
     const popup = app.windows.items[0];
     asked.seen = popup.kind == .popup and asked.s.headless.grabbed;
-    const at: fltk.platform.Incoming.Pointer = .{ .x = 4 + 14 + 7, .y = 4 + 7 };
+    const at: flitz.platform.Incoming.Pointer = .{ .x = 4 + 14 + 7, .y = 4 + 7 };
     const post = struct {
-        fn post(w: *fltk.Window, incoming: fltk.platform.Incoming) void {
+        fn post(w: *flitz.Window, incoming: flitz.platform.Incoming) void {
             asked.s.headless.post(w, incoming) catch unreachable;
         }
     }.post;
@@ -5332,10 +5333,10 @@ fn answerColors(_: ?*anyopaque) void {
 test "asking for a color of the color map" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const b: *fltk.Button = try .create(&window.group, .init(0, 0, 80, 25), "");
+    const b: *flitz.Button = try .create(&window.group, .init(0, 0, 80, 25), "");
     asked = .{ .s = &s, .window = window, .how = .click, .seen = false };
     inline for (.{ .click, .escape, .keys, .outside, .close }) |how| {
         try window.show();
@@ -5343,11 +5344,11 @@ test "asking for a color of the color map" {
         asked.how = how;
         asked.seen = false;
         try app.addTimeout(0, .{ .function = answerColors });
-        const got = try fltk.ColorMap.ask(&b.widget, .red);
+        const got = try flitz.ColorMap.ask(&b.widget, .red);
         try expect(asked.seen);
         const wanted: ?u32 = switch (@as(@TypeOf(asked.how), how)) {
             .click => 1,
-            .keys => @backingInt(fltk.Color.red) + 1,
+            .keys => @backingInt(flitz.Color.red) + 1,
             else => null,
         };
         try expectEqual(wanted, if (got) |c| @backingInt(c) else null);
@@ -5360,17 +5361,17 @@ test "asking for a color of the color map" {
 test "pictures that depend on the state, and tiles" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(120, 60, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(120, 60, "test");
     defer window.destroy();
     var pixels: [3][4 * 4 * 4]u8 = undefined;
     for (&pixels, [_][3]u8{ .{ 255, 0, 0 }, .{ 0, 255, 0 }, .{ 0, 0, 255 } }) |*p, color|
         for (0..16) |i| {
             p[4 * i ..][0..4].* = color ++ [1]u8{255};
         };
-    var images: [3]fltk.ImageSymbol = undefined;
+    var images: [3]flitz.ImageSymbol = undefined;
     for (&images, &pixels) |*i, *p| i.* = .{ .image = .{ .width = 4, .height = 4, .rgba = p } };
-    const picture: fltk.StateImage = .init(&images[0].symbol, &.{
+    const picture: flitz.StateImage = .init(&images[0].symbol, &.{
         .{ .flags = .{ .state = true }, .symbol = &images[1].symbol },
         .{ .flags = .{ .inactive_r = true }, .symbol = &images[2].symbol },
     });
@@ -5379,11 +5380,11 @@ test "pictures that depend on the state, and tiles" {
     try expect(picture.current(.{ .state = true, .inactive_r = true }) == &images[2].symbol);
     try expectEqual(4, picture.symbol.measure(.{ .w = 0, .h = 0 }).w);
 
-    const b: *fltk.Button = try .create(&window.group, .init(0, 0, 40, 40), "");
+    const b: *flitz.Button = try .create(&window.group, .init(0, 0, 40, 40), "");
     b.widget.type = .toggle;
     b.widget.image = &picture.symbol;
-    const tiles: fltk.TiledImage = .init(&images[0].symbol);
-    const area: *fltk.Widget = try .create(&window.group, .init(50, 10, 30, 30), "");
+    const tiles: flitz.TiledImage = .init(&images[0].symbol);
+    const area: *flitz.Widget = try .create(&window.group, .init(50, 10, 30, 30), "");
     try area.setStyle(.box, &tiles.symbol);
     try window.show();
     try app.check();
@@ -5402,14 +5403,14 @@ test "pictures that depend on the state, and tiles" {
 test "shadow, round and diamond boxes" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(100, 60, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(100, 60, "test");
     defer window.destroy();
-    const w: *fltk.Widget = try .create(&window.group, .init(10, 10, 41, 41), "");
+    const w: *flitz.Widget = try .create(&window.group, .init(10, 10, 41, 41), "");
     try w.setStyle(.color, .yellow);
     try window.show();
-    const Case = struct { box: *const fltk.Symbol, corner: bool, edge: bool };
-    const boxes = fltk.boxes;
+    const Case = struct { box: *const flitz.Symbol, corner: bool, edge: bool };
+    const boxes = flitz.boxes;
     for ([_]Case{
         .{ .box = &boxes.shadow.symbol, .corner = true, .edge = true },
         .{ .box = &boxes.rounded.symbol, .corner = false, .edge = true },
@@ -5436,9 +5437,9 @@ test "shadow, round and diamond boxes" {
         w.resize(.init(10, 10, 41, 41));
         window.widget().redraw();
         try app.check();
-        try expectEqual(fltk.Color.yellow.pixel(), window.surface.at(30, 30));
+        try expectEqual(flitz.Color.yellow.pixel(), window.surface.at(30, 30));
         try expectEqual(case.corner, window.surface.at(10, 10) != 0xe0e0e0);
-        try expectEqual(case.edge, window.surface.at(30, 10) != fltk.Color.yellow.pixel());
+        try expectEqual(case.edge, window.surface.at(30, 10) != flitz.Color.yellow.pixel());
     }
 }
 
@@ -5449,7 +5450,7 @@ test "the title of a context menu" {
     m.menu.widget().setLabel("Choose:");
     title_test = .{ .m = &m };
     try app.addTimeout(0, .{ .function = lookAtTitle });
-    const at: fltk.platform.Incoming.Pointer = .{ .x = 100, .y = 100 };
+    const at: flitz.platform.Incoming.Pointer = .{ .x = 100, .y = 100 };
     try m.post(.{ .button = .{ .at = at, .button = .right, .down = true, .time_ms = 0 } });
     try app.check();
     m.menu.widget().setLabel("");
@@ -5469,7 +5470,7 @@ fn lookAtTitle(_: ?*anyopaque) void {
 // Drag and drop
 
 /// Where in the window a character of the field is.
-fn dropPlace(window: *fltk.Window, i: *fltk.Input, index: usize) !i32 {
+fn dropPlace(window: *flitz.Window, i: *flitz.Input, index: usize) !i32 {
     defer app.dragLeave();
     const r = i.widget.rect;
     var first: ?i32 = null;
@@ -5483,7 +5484,7 @@ fn dropPlace(window: *fltk.Window, i: *fltk.Input, index: usize) !i32 {
     return (first orelse return error.TestUnexpectedResult) + 3;
 }
 
-fn carry(s: *Setup, window: *fltk.Window, from: [2]i32, to: [2]i32, modifiers: fltk.event.Modifiers) !void {
+fn carry(s: *Setup, window: *flitz.Window, from: [2]i32, to: [2]i32, modifiers: flitz.event.Modifiers) !void {
     try mouse(s, window, from[0], from[1], true);
     try moveTo(s, window, from[0] + 9, from[1]);
     try s.headless.post(window, .{ .pointer_move = .{ .x = to[0], .y = to[1], .modifiers = modifiers } });
@@ -5500,19 +5501,19 @@ fn carry(s: *Setup, window: *fltk.Window, from: [2]i32, to: [2]i32, modifiers: f
 
 const DropTest = struct {
     s: Setup,
-    window: *fltk.Window,
-    a: *fltk.Input,
-    b: *fltk.Input,
+    window: *flitz.Window,
+    a: *flitz.Input,
+    b: *flitz.Input,
 
     /// "one two three", with "two" selected, above "abc".
     fn start(t: *DropTest) !void {
         try t.s.start();
-        errdefer fltk.deinit();
+        errdefer flitz.deinit();
         t.window = try .create(300, 100, "test");
         errdefer t.window.destroy();
         t.a = try .create(&t.window.group, .init(0, 0, 300, 24), "");
         t.b = try .create(&t.window.group, .init(0, 40, 300, 24), "");
-        for ([_]*fltk.Input{ t.a, t.b }) |i| {
+        for ([_]*flitz.Input{ t.a, t.b }) |i| {
             i.widget.when = .{ .changed = true };
             i.widget.setCallback(countCall, null);
         }
@@ -5522,7 +5523,7 @@ const DropTest = struct {
     }
     fn end(t: *DropTest) void {
         t.window.destroy();
-        fltk.deinit();
+        flitz.deinit();
     }
     fn reset(t: *DropTest) !void {
         try t.a.setText("one two three");
@@ -5533,11 +5534,11 @@ const DropTest = struct {
         try app.check();
         calls = 0;
     }
-    fn dragToEnd(t: *DropTest, to: *fltk.Input, from: i32) !void {
+    fn dragToEnd(t: *DropTest, to: *flitz.Input, from: i32) !void {
         try carry(&t.s, t.window, .{ from, 12 }, .{ 290, to.widget.rect.y + 12 }, .{});
     }
     /// Drags from the middle of "two".
-    fn drag(t: *DropTest, to: *fltk.Input, index: usize, modifiers: fltk.event.Modifiers) !void {
+    fn drag(t: *DropTest, to: *flitz.Input, index: usize, modifiers: flitz.event.Modifiers) !void {
         const from = try dropPlace(t.window, t.a, 5);
         try carry(&t.s, t.window, .{ from, 12 }, .{ try dropPlace(t.window, to, index), to.widget.rect.y + 12 }, modifiers);
     }
@@ -5685,7 +5686,7 @@ test "a drag that is canceled, or loses its widgets" {
     t.b.select(6, 0);
     try app.check();
     app.current.is_click = false;
-    const c: *fltk.Input = try .create(&t.window.group, .init(0, 70, 300, 24), "");
+    const c: *flitz.Input = try .create(&t.window.group, .init(0, 70, 300, 24), "");
     try mouse(&t.s, t.window, 10, 52, true);
     try moveTo(&t.s, t.window, 100, 82);
     try app.check();
@@ -5715,19 +5716,19 @@ fn clickIn(t: *DropTest, x: i32, y: i32) !void {
 }
 
 const FileTarget = struct {
-    widget: fltk.Widget,
+    widget: flitz.Widget,
     takes: bool = true,
-    dragged: ?fltk.event.Dragged = null,
+    dragged: ?flitz.event.Dragged = null,
     left: usize = 0,
     count: usize = 0,
     last: [200]u8 = undefined,
     len: usize = 0,
 
-    const vtable: fltk.Widget.VTable = .{ .handle = handle, .measure = measure, .destroy = fltk.Widget.deinit };
-    fn measure(_: *const fltk.Widget) !fltk.Widget.Size {
+    const vtable: flitz.Widget.VTable = .{ .handle = handle, .measure = measure, .destroy = flitz.Widget.deinit };
+    fn measure(_: *const flitz.Widget) !flitz.Widget.Size {
         return .{ .w = 10, .h = 10 };
     }
-    fn handle(w: *fltk.Widget, e: fltk.Event) bool {
+    fn handle(w: *flitz.Widget, e: flitz.Event) bool {
         const t: *FileTarget = @fieldParentPtr("widget", w);
         switch (e) {
             .dnd_drag => {
@@ -5751,17 +5752,17 @@ const FileTarget = struct {
 test "dragging rows out of the file chooser" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var x: Fixture = try .init();
     defer x.deinit();
-    for ([_]fltk.FileChooser.Kind{ .open, .open_many }) |kind| {
-        const window: *fltk.Window = try .create(0, 0, "test");
+    for ([_]flitz.FileChooser.Kind{ .open, .open_many }) |kind| {
+        const window: *flitz.Window = try .create(0, 0, "test");
         defer window.destroy();
-        const f: *fltk.FileChooser = try .create(&window.group, .{}, .{ .kind = kind, .directory = x.path });
+        const f: *flitz.FileChooser = try .create(&window.group, .{}, .{ .kind = kind, .directory = x.path });
         f.group.widget.setCallback(countCall, null);
         var target: FileTarget = .{ .widget = .{ .vtable = &FileTarget.vtable, .rect = .{} } };
         try window.group.add(&target.widget);
-        try window.group.setLayout(fltk.layout.column(&.{ grow(f), fixed(&target.widget) }), .{});
+        try window.group.setLayout(flitz.layout.column(&.{ grow(f), fixed(&target.widget) }), .{});
         try window.show();
         try s.headless.post(window, .focus_in);
         try app.check();
@@ -5820,17 +5821,17 @@ test "dragging rows out of the file chooser" {
 test "a row that is dragged with a callback at the release" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 200, 100), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 100), "");
     b.row_height = 20;
     for ([_][]const u8{ "a", "b", "c" }) |path| _ = try b.add(path);
     b.group.widget.when = .{ .release = true };
     b.group.widget.setCallback(countCall, null);
-    const field: *fltk.Input = try .create(&window.group, .init(0, 120, 200, 24), "");
+    const field: *flitz.Input = try .create(&window.group, .init(0, 120, 200, 24), "");
     const Own = struct {
-        fn start(context: *anyopaque, from: *fltk.Browser) !bool {
+        fn start(context: *anyopaque, from: *flitz.Browser) !bool {
             const has: *bool = @ptrCast(@alignCast(context));
             if (!has.*) return false;
             try app.startDrag(&from.group.widget, (try from.currentItem()).?.label);
@@ -5856,7 +5857,7 @@ test "a row that is dragged with a callback at the release" {
 test "dragging files out of a widget" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const io = testing.io;
@@ -5866,11 +5867,11 @@ test "dragging files out of a widget" {
     const name = try std.fs.path.join(testing.allocator, &.{ base, "a b.txt" });
     defer testing.allocator.free(name);
 
-    const window: *fltk.Window = try .create(300, 200, "test");
+    const window: *flitz.Window = try .create(300, 200, "test");
     defer window.destroy();
-    const preview: *fltk.FilePreview = try .create(&window.group, .init(0, 0, 100, 100));
-    const field: *fltk.Input = try .create(&window.group, .init(100, 0, 200, 24), "");
-    const path: *fltk.FileInput = try .create(&window.group, .init(100, 30, 200, 40), "");
+    const preview: *flitz.FilePreview = try .create(&window.group, .init(0, 0, 100, 100));
+    const field: *flitz.Input = try .create(&window.group, .init(100, 0, 200, 24), "");
+    const path: *flitz.FileInput = try .create(&window.group, .init(100, 30, 200, 40), "");
     var target: FileTarget = .{ .widget = .{ .vtable = &FileTarget.vtable, .rect = .init(100, 100, 100, 50) } };
     try window.group.add(&target.widget);
     try window.show();
@@ -5943,9 +5944,9 @@ test "dragging to another window, and with a dialog in front" {
     var t: DropTest = undefined;
     try t.start();
     defer t.end();
-    const other: *fltk.Window = try .create(200, 50, "other");
+    const other: *flitz.Window = try .create(200, 50, "other");
     defer other.destroy();
-    const c: *fltk.Input = try .create(&other.group, .init(0, 0, 200, 24), "");
+    const c: *flitz.Input = try .create(&other.group, .init(0, 0, 200, 24), "");
     try other.show();
     try t.s.headless.post(other, .{ .rect = .init(1000, 500, 200, 50) });
     try app.check();
@@ -5968,17 +5969,17 @@ test "dragging to another window, and with a dialog in front" {
 test "dropping on what is inside of groups" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
     defer window.destroy();
-    const scroll: *fltk.ScrollGroup = try .create(&window.group, .init(0, 0, 150, 100), "");
-    const first: *fltk.Input = try .create(scroll.content, .init(0, 0, 100, 24), "");
-    const far: *fltk.Input = try .create(scroll.content, .init(0, 300, 100, 24), "");
-    const tabs: *fltk.TabGroup = try .create(&window.group, .init(150, 0, 150, 100));
-    const card: *fltk.Group = try .create(&tabs.group, .init(0, 20, 150, 80), "Card");
-    const inside: *fltk.Input = try .create(card, .init(0, 0, 100, 24), "");
-    const hidden: *fltk.Group = try .create(&tabs.group, .{}, "Other");
-    _ = try fltk.Input.create(hidden, .init(0, 0, 100, 24), "");
+    const scroll: *flitz.ScrollGroup = try .create(&window.group, .init(0, 0, 150, 100), "");
+    const first: *flitz.Input = try .create(scroll.content, .init(0, 0, 100, 24), "");
+    const far: *flitz.Input = try .create(scroll.content, .init(0, 300, 100, 24), "");
+    const tabs: *flitz.TabGroup = try .create(&window.group, .init(150, 0, 150, 100));
+    const card: *flitz.Group = try .create(&tabs.group, .init(0, 20, 150, 80), "Card");
+    const inside: *flitz.Input = try .create(card, .init(0, 0, 100, 24), "");
+    const hidden: *flitz.Group = try .create(&tabs.group, .{}, "Other");
+    _ = try flitz.Input.create(hidden, .init(0, 0, 100, 24), "");
     try window.show();
     try app.check();
     try expect(app.dragOver(window, 20, 12, .text));
@@ -6009,7 +6010,7 @@ test "dropping on what is inside of groups" {
 test "dragging text in an editor" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const window, const d = try textWindow(&s, 300, 120);
     defer window.destroy();
     d.editable = true;
@@ -6020,7 +6021,7 @@ test "dragging text in an editor" {
     try app.check();
     calls = 0;
     const place = struct {
-        fn of(e: *fltk.TextDisplay, at: usize) ![2]i32 {
+        fn of(e: *flitz.TextDisplay, at: usize) ![2]i32 {
             const p = try e.placeOf(at);
             const r = e.group.widget.rect;
             const v = e.area.view;
@@ -6078,11 +6079,11 @@ test "dragging text in an editor" {
 test "dropping files on fields and choosers" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     {
-        const window: *fltk.Window = try .create(300, 60, "test");
+        const window: *flitz.Window = try .create(300, 60, "test");
         defer window.destroy();
-        const f: *fltk.FileInput = try .create(&window.group, .init(0, 0, 300, 50), "");
+        const f: *flitz.FileInput = try .create(&window.group, .init(0, 0, 300, 50), "");
         f.group.widget.setCallback(countCall, null);
         try f.setText("/old");
         try window.show();
@@ -6114,11 +6115,11 @@ test "dropping files on fields and choosers" {
 test "a target that is hidden or deactivated, and focus after a drop" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
     defer window.destroy();
-    const i: *fltk.Input = try .create(&window.group, .init(0, 0, 300, 24), "");
-    const d: *fltk.TextDisplay = try .createEditor(&window.group, .init(0, 100, 300, 100), "");
+    const i: *flitz.Input = try .create(&window.group, .init(0, 0, 300, 24), "");
+    const d: *flitz.TextDisplay = try .createEditor(&window.group, .init(0, 100, 300, 100), "");
     try window.show();
     try s.headless.post(window, .focus_in);
     try app.check();
@@ -6141,33 +6142,33 @@ test "a target that is hidden or deactivated, and focus after a drop" {
 test "every group passes on what is dragged" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
     const g = &window.group;
-    const tiled: *fltk.TiledGroup = try .create(g, .{});
-    const in_tile: *fltk.Input = try .create(&tiled.group, .{}, "");
-    try tiled.setTiles(fltk.layout.row(&.{fltk.layout.grow(in_tile)}));
-    const bar: *fltk.BarGroup = try .create(g, .init(0, 0, 150, 50), "Bar");
-    const in_bar: *fltk.Input = try .create(&bar.group, .init(0, 0, 100, 24), "");
-    const wizard: *fltk.WizardGroup = try .create(g, .init(0, 0, 150, 40));
-    const page: *fltk.Group = try .create(&wizard.group, .init(0, 0, 150, 40), "");
-    const in_page: *fltk.Input = try .create(page, .init(0, 0, 100, 24), "");
-    const pack: *fltk.PackedGroup = try .create(g, .init(0, 0, 100, 30));
-    const in_pack: *fltk.Input = try .create(&pack.group, .init(0, 0, 100, 24), "");
-    const value: *fltk.ValueInput = try .create(g, .{}, "");
-    const combo: *fltk.ComboBox = try .create(g, .{}, "");
-    try g.setLayout(fltk.layout.column(&.{
-        fltk.layout.fixed(tiled), fltk.layout.fixed(bar),   fltk.layout.fixed(wizard),
-        fltk.layout.fixed(pack),  fltk.layout.fixed(value), fltk.layout.fixed(combo),
+    const tiled: *flitz.TiledGroup = try .create(g, .{});
+    const in_tile: *flitz.Input = try .create(&tiled.group, .{}, "");
+    try tiled.setTiles(flitz.layout.row(&.{flitz.layout.grow(in_tile)}));
+    const bar: *flitz.BarGroup = try .create(g, .init(0, 0, 150, 50), "Bar");
+    const in_bar: *flitz.Input = try .create(&bar.group, .init(0, 0, 100, 24), "");
+    const wizard: *flitz.WizardGroup = try .create(g, .init(0, 0, 150, 40));
+    const page: *flitz.Group = try .create(&wizard.group, .init(0, 0, 150, 40), "");
+    const in_page: *flitz.Input = try .create(page, .init(0, 0, 100, 24), "");
+    const pack: *flitz.PackedGroup = try .create(g, .init(0, 0, 100, 30));
+    const in_pack: *flitz.Input = try .create(&pack.group, .init(0, 0, 100, 24), "");
+    const value: *flitz.ValueInput = try .create(g, .{}, "");
+    const combo: *flitz.ComboBox = try .create(g, .{}, "");
+    try g.setLayout(flitz.layout.column(&.{
+        flitz.layout.fixed(tiled), flitz.layout.fixed(bar),   flitz.layout.fixed(wizard),
+        flitz.layout.fixed(pack),  flitz.layout.fixed(value), flitz.layout.fixed(combo),
     }), .{});
     try window.show();
     try app.check();
-    for ([_]*fltk.Input{ in_tile, in_bar, in_page, in_pack, value.input, combo.input }, 0..) |input, n| {
+    for ([_]*flitz.Input{ in_tile, in_bar, in_page, in_pack, value.input, combo.input }, 0..) |input, n| {
         errdefer std.debug.print("group {d}\n", .{n});
         var x: i32 = 5;
         var y: i32 = 5;
-        var w: ?*const fltk.Widget = &input.widget;
+        var w: ?*const flitz.Widget = &input.widget;
         while (w) |v| : (w = if (v.parent) |p| &p.widget else null) if (v.parent != null) {
             x += v.rect.x;
             y += v.rect.y;
@@ -6183,13 +6184,13 @@ test "tapping alt opens and closes the menu bar" {
     var m: MenuTest = undefined;
     try m.start(.bar);
     defer m.end();
-    const input: *fltk.Input = try .create(&m.window.group, .init(0, 50, 100, 24), "");
+    const input: *flitz.Input = try .create(&m.window.group, .init(0, 50, 100, 24), "");
     try app.check();
     try expect(input.widget.takeFocus());
-    const alt: fltk.event.Modifiers = .{ .alt = true };
-    const up: fltk.platform.Incoming = .{ .key = .{ .key = .left_alt, .down = false, .modifiers = alt } };
+    const alt: flitz.event.Modifiers = .{ .alt = true };
+    const up: flitz.platform.Incoming = .{ .key = .{ .key = .left_alt, .down = false, .modifiers = alt } };
     // Something in between, so it is not a tap.
-    const between = [_]fltk.platform.Incoming{
+    const between = [_]flitz.platform.Incoming{
         .{ .key = .{ .key = .char('x'), .down = true, .modifiers = alt } },
         .{ .button = .{ .at = .{ .x = 200, .y = 150 }, .button = .left, .down = true, .time_ms = 0 } },
         .{ .wheel = .{ .at = .{ .x = 200, .y = 150 }, .dx = 0, .dy = 1 } },
@@ -6251,12 +6252,12 @@ const HintCheck = struct {
         const h: *HintCheck = @ptrCast(@alignCast(data.?));
         h.next() catch {
             h.failed = true;
-            fltk.Popup.active.?.cancel();
+            flitz.Popup.active.?.cancel();
         };
     }
     fn next(h: *HintCheck) !void {
         if (0 < h.step) h.seen[h.step - 1] = tipText();
-        if (h.step == 1) if (fltk.Tooltip.shown()) |tip| {
+        if (h.step == 1) if (flitz.Tooltip.shown()) |tip| {
             h.below = h.m.window.widget().rect.y + 24 + 20 <= tip.widget().rect.y;
         };
         const x = h.m.menu.barItem(0).x + 10;
@@ -6276,9 +6277,9 @@ test "tooltips in an open menu" {
     var m: MenuTest = undefined;
     try m.start(.bar);
     defer m.end();
-    const saved = fltk.Tooltip.delay;
-    defer fltk.Tooltip.delay = saved;
-    fltk.Tooltip.delay = 0;
+    const saved = flitz.Tooltip.delay;
+    defer flitz.Tooltip.delay = saved;
+    flitz.Tooltip.delay = 0;
     m.open.tooltip = "opens a file";
     var h: HintCheck = .{ .m = &m };
     try app.addTimeout(0.01, .{ .function = HintCheck.run, .data = &h });
@@ -6291,36 +6292,36 @@ test "tooltips in an open menu" {
     try expectEqual(null, h.seen[1]);
     try expect(h.seen[2] != null);
     try expectEqual(null, h.seen[3]);
-    try expectEqual(null, fltk.Tooltip.shown());
+    try expectEqual(null, flitz.Tooltip.shown());
     try expectEqual(1, app.windows.items.len);
 }
 
 test "dragging a scroll group with alt" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const outer: *fltk.ScrollGroup = try .create(&window.group, .init(0, 0, 200, 100), "");
+    const outer: *flitz.ScrollGroup = try .create(&window.group, .init(0, 0, 200, 100), "");
     // This has nothing to scroll itself.
-    const inner: *fltk.ScrollGroup = try .create(outer.content, .init(0, 0, 150, 300), "");
-    const button: *fltk.Button = try .create(inner.content, .init(0, 0, 50, 20), "a");
+    const inner: *flitz.ScrollGroup = try .create(outer.content, .init(0, 0, 150, 300), "");
+    const button: *flitz.Button = try .create(inner.content, .init(0, 0, 50, 20), "a");
     button.widget.setCallback(countCall, null);
     calls = 0;
     try window.show();
     try app.check();
     const Drag = struct {
-        fn go(setup: *Setup, win: *fltk.Window, m: fltk.event.Modifiers, x: i32, y: i32, to_y: i32) !void {
+        fn go(setup: *Setup, win: *flitz.Window, m: flitz.event.Modifiers, x: i32, y: i32, to_y: i32) !void {
             try setup.headless.post(win, .{ .button = .{ .at = .{ .x = x, .y = y, .modifiers = m }, .button = .left, .down = true, .time_ms = 0 } });
             try setup.headless.post(win, .{ .pointer_move = .{ .x = x, .y = to_y, .modifiers = m } });
             try app.check();
         }
-        fn end(setup: *Setup, win: *fltk.Window, x: i32, y: i32) !void {
+        fn end(setup: *Setup, win: *flitz.Window, x: i32, y: i32) !void {
             try setup.headless.post(win, .{ .button = .{ .at = .{ .x = x, .y = y }, .button = .left, .down = false, .time_ms = 0 } });
             try app.check();
         }
     };
-    const alt: fltk.event.Modifiers = .{ .alt = true };
+    const alt: flitz.event.Modifiers = .{ .alt = true };
     try Drag.go(&s, window, .{}, 100, 80, 50);
     try Drag.end(&s, window, 100, 50);
     try expectEqual(0, outer.area.y);
@@ -6354,7 +6355,7 @@ test "dragging a scroll group with alt" {
 }
 
 test "icons for kinds of files" {
-    const I = fltk.FileIcon;
+    const I = flitz.FileIcon;
     try expectEqual(&I.picture, I.find("Photo.JPG", false));
     try expectEqual(&I.archive, I.find("a.tar.gz", false));
     try expectEqual(&I.sound, I.find("a.ogg", false));
@@ -6374,7 +6375,7 @@ const scales = [_]f32{ 1, 1.1, 1.25, 4.0 / 3.0, 1.5, 1.75, 2, 2.6, 3 };
 
 test "units and pixels: there and back" {
     for (scales) |scale| {
-        const u: fltk.platform.Units = .{ .scale = scale };
+        const u: flitz.platform.Units = .{ .scale = scale };
         var v: i32 = -50;
         while (v < 3000) : (v += 1) {
             try expectEqual(v, u.placeBack(u.place(v)));
@@ -6383,8 +6384,8 @@ test "units and pixels: there and back" {
             try expectEqual(v, u.lengthBack(u.length(v)));
             if (v == 0) continue;
             // All pixels of a window are drawn, also if the user gave it any size.
-            try expect(v <= fltk.Surface.count(u.lengthBack(v), scale));
-            try expect(u.length(v) <= fltk.Surface.count(v, scale));
+            try expect(v <= flitz.Surface.count(u.lengthBack(v), scale));
+            try expect(u.length(v) <= flitz.Surface.count(v, scale));
         }
         // A pixel is within the unit that is drawn there.
         for (0..200) |i| {
@@ -6399,14 +6400,14 @@ test "units and pixels: there and back" {
 test "canvas: neighbors touch at every scale" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     for (scales) |scale| {
-        var surface: fltk.Surface = .{ .scale = scale };
+        var surface: flitz.Surface = .{ .scale = scale };
         defer surface.deinit(testing.allocator);
-        try surface.resize(testing.allocator, fltk.Surface.count(60, scale), fltk.Surface.count(9, scale));
+        try surface.resize(testing.allocator, flitz.Surface.count(60, scale), flitz.Surface.count(9, scale));
         try expectEqual(scale, surface.scale);
         @memset(surface.pixels, 0x123456);
-        var c: fltk.Canvas = .init(testing.allocator, &surface, &app.fonts);
+        var c: flitz.Canvas = .init(testing.allocator, &surface, &app.fonts);
         defer c.deinit();
         // In steps, as nested widgets do.
         try c.pushMatrix();
@@ -6439,12 +6440,12 @@ test "canvas: neighbors touch at every scale" {
 test "images on a surface with a scale" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    var surface: fltk.Surface = .{ .scale = 2 };
+    defer flitz.deinit();
+    var surface: flitz.Surface = .{ .scale = 2 };
     defer surface.deinit(testing.allocator);
     try surface.resize(testing.allocator, 8, 8);
     @memset(surface.pixels, 0xffffff);
-    var c: fltk.Canvas = .init(testing.allocator, &surface, &app.fonts);
+    var c: flitz.Canvas = .init(testing.allocator, &surface, &app.fonts);
     defer c.deinit();
     const red_and_clear = [_]u8{ 255, 0, 0, 255, 0, 255, 0, 0 };
     c.drawImage(&red_and_clear, 2, 0, 0);
@@ -6460,12 +6461,12 @@ test "images on a surface with a scale" {
     c.drawImageIn(&four, 2, .init(1, 1, 1, 1));
     try expectEqual(0x010203, surface.at(2, 2));
     try expectEqual(0x0a0b0c, surface.at(3, 3));
-    var symbol: fltk.ImageSymbol = .{ .image = .{ .width = 2, .height = 2, .rgba = @constCast(&four) }, .density = 2 };
+    var symbol: flitz.ImageSymbol = .{ .image = .{ .width = 2, .height = 2, .rgba = @constCast(&four) }, .density = 2 };
     try expectEqual(1, symbol.symbol.measure(.{ .w = 0, .h = 0 }).w);
     try symbol.symbol.draw(&c, .init(2, 2, 1, 1));
     try expectEqual(0x040506, surface.at(5, 4));
     // A picture of the same scale is copied, another one stretched.
-    var other: fltk.Surface = .{};
+    var other: flitz.Surface = .{};
     defer other.deinit(testing.allocator);
     try other.resize(testing.allocator, 2, 2);
     @memset(other.pixels, 0x445566);
@@ -6477,23 +6478,23 @@ test "images on a surface with a scale" {
 test "labels break where they were measured" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const text = "some words that need several lines, because there is little room for them";
     for (scales) |scale| for ([_]i32{ 50, 77, 100, 131 }) |width| {
-        const flags: fltk.Flags = .{ .align_wrap = true, .align_left = true, .align_top = true, .align_inside = true };
+        const flags: flitz.Flags = .{ .align_wrap = true, .align_left = true, .align_top = true, .align_inside = true };
         const size = try @import("label.zig").measureWith(.helvetica, 12, text, width, flags);
-        var surface: fltk.Surface = .{ .scale = scale };
+        var surface: flitz.Surface = .{ .scale = scale };
         defer surface.deinit(testing.allocator);
-        try surface.resize(testing.allocator, fltk.Surface.count(width + 30, scale), fltk.Surface.count(size.h + 30, scale));
+        try surface.resize(testing.allocator, flitz.Surface.count(width + 30, scale), flitz.Surface.count(size.h + 30, scale));
         @memset(surface.pixels, 0xffffff);
-        var c: fltk.Canvas = .init(testing.allocator, &surface, &app.fonts);
+        var c: flitz.Canvas = .init(testing.allocator, &surface, &app.fonts);
         defer c.deinit();
         c.font = .helvetica;
         c.size = 12;
         c.color = .black;
         try @import("label.zig").drawText(&c, text, .init(0, 0, width, size.h), flags);
         // The last line is there, and nothing below it.
-        const u: fltk.platform.Units = .{ .scale = scale };
+        const u: flitz.platform.Units = .{ .scale = scale };
         var last: u32 = 0;
         var right: usize = 0;
         for (surface.pixels, 0..) |p, i| if (p != 0xffffff) {
@@ -6509,11 +6510,11 @@ test "labels break where they were measured" {
 test "a window with a scale" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     s.headless.scale = 1.5;
-    const window: *fltk.Window = try .create(101, 60, "test");
+    const window: *flitz.Window = try .create(101, 60, "test");
     defer window.destroy();
-    const button: *fltk.Button = try .create(&window.group, .init(10, 10, 41, 25), "&Push");
+    const button: *flitz.Button = try .create(&window.group, .init(10, 10, 41, 25), "&Push");
     button.widget.setCallback(countCall, null);
     calls = 0;
     try window.show();
@@ -6558,20 +6559,20 @@ test "a window with a scale" {
 test "a shape and a terminal with a scale" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     s.headless.scale = 1.5;
-    const window: *fltk.Window = try .create(100, 101, "test");
+    const window: *flitz.Window = try .create(100, 101, "test");
     defer window.destroy();
     const Half = struct {
         var drawn: u32 = 0;
-        fn draw(c: *fltk.Canvas, size: fltk.Rectangle, _: ?*anyopaque) error{OutOfMemory}!void {
+        fn draw(c: *flitz.Canvas, size: flitz.Rectangle, _: ?*anyopaque) error{OutOfMemory}!void {
             drawn += 1;
             c.fillRect(.init(0, 0, @divTrunc(size.w, 2), size.h));
         }
     };
     Half.drawn = 0;
     window.setShape(.{ .draw = Half.draw });
-    const a: *fltk.AnsiWidget = try .create(&window.group, .init(0, 0, 100, 101), "");
+    const a: *flitz.AnsiWidget = try .create(&window.group, .init(0, 0, 100, 101), "");
     // Before it is shown, in the final scale already.
     for (0..30) |_| try a.print("line\n");
     try window.show();
@@ -6613,7 +6614,7 @@ test "a nine patch with more pixels" {
         const value: u8 = if (!on_border) 200 else if ((x == 0 or x == n - 1) and !fixed_y or (y == 0 or y == n - 1) and !fixed_x) 100 else if (x == n - 1 and y == 0) 50 else 0;
         @memset(rgba[(y * n + x) * 4 ..][0..3], value);
     };
-    var patch: fltk.NinePatch = try .init(testing.allocator, &rgba, n, n);
+    var patch: flitz.NinePatch = try .init(testing.allocator, &rgba, n, n);
     defer patch.deinit();
     try expectEqual(4, patch.insets.left);
     patch.setDensity(2);
@@ -6625,23 +6626,23 @@ test "scrolling with a scale leaves the same as drawing everything" {
     for ([_]f32{ 1, 1.25, 1.5, 2 }) |scale| {
         var s: Setup = undefined;
         try s.start();
-        defer fltk.deinit();
+        defer flitz.deinit();
         s.headless.scale = scale;
-        const window: *fltk.Window = try .create(401, 303, "test");
+        const window: *flitz.Window = try .create(401, 303, "test");
         defer window.destroy();
         const g = &window.group;
-        const b: *fltk.Browser = try .create(g, .init(3, 3, 150, 101), "");
+        const b: *flitz.Browser = try .create(g, .init(3, 3, 150, 101), "");
         var name: [40]u8 = undefined;
         for (0..60) |i| _ = try b.add(try std.fmt.bufPrint(&name, "row number {d}", .{i}));
-        const e: *fltk.TextDisplay = try .createEditor(g, .init(157, 3, 201, 101), "");
+        const e: *flitz.TextDisplay = try .createEditor(g, .init(157, 3, 201, 101), "");
         for (0..60) |i| try e.insert(try std.fmt.bufPrint(&name, "line {d} of this text, which is long\n", .{i}));
-        const scroll: *fltk.ScrollGroup = try .create(g, .init(3, 111, 151, 99), "");
-        for (0..20) |i| _ = try fltk.Button.create(scroll.content, .init(1, @intCast(i * 27), 101, 25), "Button");
-        const h: *fltk.HelpView = try .create(g, .init(157, 111, 201, 99), "");
+        const scroll: *flitz.ScrollGroup = try .create(g, .init(3, 111, 151, 99), "");
+        for (0..20) |i| _ = try flitz.Button.create(scroll.content, .init(1, @intCast(i * 27), 101, 25), "Button");
+        const h: *flitz.HelpView = try .create(g, .init(157, 111, 201, 99), "");
         const part = "<p>Some <b>words</b> in a page that is long enough to be scrolled.</p><hr>";
         const page: [12][part.len]u8 = @splat(part.*);
         try h.setText(std.mem.sliceAsBytes(&page));
-        const in: *fltk.Input = try .create(g, .init(3, 217, 151, 25), "");
+        const in: *flitz.Input = try .create(g, .init(3, 217, 151, 25), "");
         try in.setText("illicit fluffy text that is wider than this field, WWWW");
         try window.show();
         try app.check();
@@ -6660,12 +6661,12 @@ test "scrolling with a scale leaves the same as drawing everything" {
 test "old lines of a terminal stay where they belong at every scale" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     for (scales) |scale| {
         s.headless.scale = scale;
-        const window: *fltk.Window = try .create(120, 203, "test");
+        const window: *flitz.Window = try .create(120, 203, "test");
         defer window.destroy();
-        const a: *fltk.AnsiWidget = try .create(&window.group, .init(0, 0, 120, 203), "");
+        const a: *flitz.AnsiWidget = try .create(&window.group, .init(0, 0, 120, 203), "");
         try window.show();
         try app.check();
         const start = a.y;
@@ -6675,7 +6676,7 @@ test "old lines of a terminal stay where they belong at every scale" {
         // From below, the last one is red.
         var y = a.y - height;
         var red = true;
-        const u: fltk.platform.Units = .{ .scale = scale };
+        const u: flitz.platform.Units = .{ .scale = scale };
         while (height < y) : (y -= height) {
             const p = a.picture.at(@intCast(u.place(start + 5)), @intCast(@divTrunc(u.place(y) + u.place(y + height), 2)));
             try expectEqual(red, 0 < p >> 16);
@@ -6692,20 +6693,20 @@ test "old lines of a terminal stay where they belong at every scale" {
 test "browser rows with widgets" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(420, 124, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(420, 124, "test");
     defer window.destroy();
-    const b: *fltk.Browser = try .create(&window.group, .init(10, 10, 400, 104), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(10, 10, 400, 104), "");
     const plain = try b.add("text");
-    const check: *fltk.Button = try .createCheck(b.items, .{}, "check");
+    const check: *flitz.Button = try .createCheck(b.items, .{}, "check");
     check.widget.setCallback(countCall, null);
-    const line: *fltk.Group = try .create(b.items, .{}, "");
-    const input: *fltk.Input = try .create(line, .{}, "Name:");
-    const push: *fltk.Button = try .create(line, .{}, "Push");
+    const line: *flitz.Group = try .create(b.items, .{}, "");
+    const input: *flitz.Input = try .create(line, .{}, "Name:");
+    const push: *flitz.Button = try .create(line, .{}, "Push");
     push.widget.setCallback(countCall, null);
-    try line.setLayout(fltk.layout.row(&.{ fltk.layout.grow(input), fltk.layout.fixed(push) }), .{});
-    const inner: *fltk.Submenu = try .create(b.items, "more");
-    const deep: *fltk.Button = try .createCheck(&inner.group, .{}, "deep");
+    try line.setLayout(flitz.layout.row(&.{ flitz.layout.grow(input), flitz.layout.fixed(push) }), .{});
+    const inner: *flitz.Submenu = try .create(b.items, "more");
+    const deep: *flitz.Button = try .createCheck(&inner.group, .{}, "deep");
     for (0..20) |_| _ = try b.add("more text");
     calls = 0;
     try window.show();
@@ -6720,13 +6721,13 @@ test "browser rows with widgets" {
     try expect(!try b.setOpen(.init(&.{2}), true));
 
     const Place = struct {
-        fn x(w: *const fltk.Widget) i32 {
+        fn x(w: *const flitz.Widget) i32 {
             return w.rect.x + @divTrunc(w.rect.w, 2) + if (w.parent) |p| corner(&p.widget)[0] else 0;
         }
-        fn y(w: *const fltk.Widget) i32 {
+        fn y(w: *const flitz.Widget) i32 {
             return w.rect.y + @divTrunc(w.rect.h, 2) + if (w.parent) |p| corner(&p.widget)[1] else 0;
         }
-        fn corner(start: *const fltk.Widget) [2]i32 {
+        fn corner(start: *const flitz.Widget) [2]i32 {
             var at: [2]i32 = .{ 0, 0 };
             var w = start;
             while (w.parent) |p| : (w = &p.widget) {
@@ -6806,15 +6807,15 @@ test "browser rows with widgets" {
     try app.check();
     try testing.expectEqualSlices(u32, alone, window.surface.pixels);
     // Up and down stay in the column, and begin at the first widget.
-    const second: *fltk.Group = try .create(b.items, .{}, "");
-    const second_input: *fltk.Input = try .create(second, .{}, "");
-    const second_push: *fltk.Button = try .create(second, .{}, "Push");
-    try second.setLayout(fltk.layout.row(&.{ fltk.layout.grow(second_input), fltk.layout.fixed(second_push) }), .{});
+    const second: *flitz.Group = try .create(b.items, .{}, "");
+    const second_input: *flitz.Input = try .create(second, .{}, "");
+    const second_push: *flitz.Button = try .create(second, .{}, "Push");
+    try second.setLayout(flitz.layout.row(&.{ flitz.layout.grow(second_input), flitz.layout.fixed(second_push) }), .{});
     b.items.remove(&second.widget);
     try b.items.insert(&second.widget, 3);
     try app.check();
-    const up: fltk.platform.Incoming = .{ .key = .{ .key = .up, .down = true } };
-    const down: fltk.platform.Incoming = .{ .key = .{ .key = .down, .down = true } };
+    const up: flitz.platform.Incoming = .{ .key = .{ .key = .up, .down = true } };
+    const down: flitz.platform.Incoming = .{ .key = .{ .key = .down, .down = true } };
     b.setCurrent(.init(&.{2}));
     try expect(push.widget.takeFocus());
     try s.headless.post(window, down);
@@ -6841,14 +6842,14 @@ test "browser rows with widgets" {
 test "the state and the icon of a window" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var rgba: [3 * 2 * 4]u8 = @splat(255);
-    const picture: fltk.png.Image = .{ .width = 3, .height = 2, .rgba = &rgba };
+    const picture: flitz.png.Image = .{ .width = 3, .height = 2, .rgba = &rgba };
     var big: [4 * 4 * 4]u8 = @splat(255);
-    const other: fltk.png.Image = .{ .width = 4, .height = 4, .rgba = &big };
-    fltk.Window.default_icon = &picture;
-    defer fltk.Window.default_icon = null;
-    const window: *fltk.Window = try .create(100, 50, "test");
+    const other: flitz.png.Image = .{ .width = 4, .height = 4, .rgba = &big };
+    flitz.Window.default_icon = &picture;
+    defer flitz.Window.default_icon = null;
+    const window: *flitz.Window = try .create(100, 50, "test");
     defer window.destroy();
     window.setState(.maximized);
     try window.show();
@@ -6866,7 +6867,7 @@ test "the state and the icon of a window" {
     try expectEqual(.fullscreen, window.state);
     try expectEqual(640, window.surface.width);
     // One inside of another has none.
-    const inside: *fltk.Window = try .createInside(&window.group, .init(0, 0, 20, 20), "");
+    const inside: *flitz.Window = try .createInside(&window.group, .init(0, 0, 20, 20), "");
     inside.setState(.minimized);
     try expectEqual(.normal, inside.state);
 }
@@ -6885,7 +6886,7 @@ test "preferences: what is saved comes back" {
     for (&every, 0..) |*c, i| c.* = @intCast(i);
     const long = "a line that is so long that it has to be written in several pieces, \\ and \r\n with \xc3\xa4\xc3\xb6\xc3\xbc\x01\x7f in it, and more of it, and more of it, and even more of it, until the end";
     {
-        var p: fltk.Preferences = try .openFile(gpa, io, path, "example.org", "app");
+        var p: flitz.Preferences = try .openFile(gpa, io, path, "example.org", "app");
         defer p.deinit();
         try p.root.set("count", 42);
         try p.root.set("size", @as(f64, 0.1));
@@ -6919,7 +6920,7 @@ test "preferences: what is saved comes back" {
         try tmp.dir.access(io, "new/dir/app", .{});
     }
     {
-        var p: fltk.Preferences = try .openFile(gpa, io, path, "example.org", "app");
+        var p: flitz.Preferences = try .openFile(gpa, io, path, "example.org", "app");
         defer p.deinit();
         try expect(!p.root.changed);
         try expectEqual(42, p.root.get(i32, "count"));
@@ -6944,7 +6945,7 @@ test "preferences: what is saved comes back" {
         try expect(p.root.changed);
     }
     // It is not saved by itself.
-    var p: fltk.Preferences = try .openFile(gpa, io, path, "example.org", "app");
+    var p: flitz.Preferences = try .openFile(gpa, io, path, "example.org", "app");
     defer p.deinit();
     try expect(p.root.findGroup("tools/brush") != null);
 }
@@ -6961,7 +6962,7 @@ test "preferences: files of FLTK 2, and broken ones" {
     try tmp.dir.writeFile(io, .{ .sub_path = "a.prefs", .data = "; FLTK preferences file format 1.0\n; vendor: v\n; application: a\n" ++
         "\n[.]\n\n; a remark\nn:3\nname:M\\303\\274ller\\nx\\\\y\nlong:ab\\1\n+01cd\n+ef\nalone\n" ++
         "\n[./a/b]\n\nx: 7\r\n\n[./a]\n\ny:8\n[else]\nlost:1\n[./bad//name]\nlost:2\n[.]\nn:4\nend:\\" });
-    var p: fltk.Preferences = try .openFile(gpa, io, path, "v", "a");
+    var p: flitz.Preferences = try .openFile(gpa, io, path, "v", "a");
     defer p.deinit();
     try expectEqual(4, p.root.get(i32, "n"));
     try expectText("M\xc3\xbcller\nx\\y", p.root.text("name").?);
@@ -6988,7 +6989,7 @@ test "preferences: files of FLTK 2, and broken ones" {
         try tmp.dir.writeFile(io, .{ .sub_path = "b.prefs", .data = noise });
         const other = try std.fs.path.join(gpa, &.{ base, "b.prefs" });
         defer gpa.free(other);
-        var q: fltk.Preferences = try .openFile(gpa, io, other, "v", "a");
+        var q: flitz.Preferences = try .openFile(gpa, io, other, "v", "a");
         q.deinit();
     }
 }
@@ -6996,7 +6997,7 @@ test "preferences: files of FLTK 2, and broken ones" {
 test "idle callbacks take turns" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const Counter = struct {
         var order: [8]u8 = undefined;
         var n: usize = 0;
@@ -7025,7 +7026,7 @@ test "watching files" {
     if (!app.can_watch_files or !@import("builtin").link_libc) return error.SkipZigTest;
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var pipe: [2]std.c.fd_t = undefined;
     try expectEqual(0, std.c.pipe(&pipe));
     defer _ = std.c.close(pipe[0]);
@@ -7066,7 +7067,7 @@ test "watching files" {
 test "favorites in the file chooser" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var x: Fixture = try .init();
     defer x.deinit();
     const gpa = testing.allocator;
@@ -7074,12 +7075,12 @@ test "favorites in the file chooser" {
     defer gpa.free(sub);
     const path = try std.fs.path.join(gpa, &.{ x.path, "f.prefs" });
     defer gpa.free(path);
-    var prefs: fltk.Preferences = try .openFile(gpa, testing.io, path, "fltk.org", "filechooser");
+    var prefs: flitz.Preferences = try .openFile(gpa, testing.io, path, "fltk.org", "filechooser");
     defer prefs.deinit();
     try prefs.root.setText("favorite00", "/no/such/place");
     try prefs.root.setText("favorite01", "relative");
-    fltk.FileChooser.favorites = &prefs;
-    defer fltk.FileChooser.favorites = null;
+    flitz.FileChooser.favorites = &prefs;
+    defer flitz.FileChooser.favorites = null;
     {
         const window, const f = try chooserWindow(&s, .{ .directory = sub });
         defer window.destroy();
@@ -7090,7 +7091,7 @@ test "favorites in the file chooser" {
         try expect(!check.value());
         var x_at: i32 = 8;
         var y_at: i32 = 8;
-        var w: *fltk.Widget = &check.widget;
+        var w: *flitz.Widget = &check.widget;
         while (w.parent) |p| : (w = &p.widget) {
             x_at += w.rect.x;
             y_at += w.rect.y;
@@ -7101,7 +7102,7 @@ test "favorites in the file chooser" {
         try expectEqual(before + 1, items.items.len);
         try expectText(sub, prefs.root.text("favorite01").?);
         // It was saved.
-        var other: fltk.Preferences = try .openFile(gpa, testing.io, path, "fltk.org", "filechooser");
+        var other: flitz.Preferences = try .openFile(gpa, testing.io, path, "fltk.org", "filechooser");
         defer other.deinit();
         try expectText(sub, other.root.text("favorite01").?);
         try f.go(x.path);
@@ -7128,12 +7129,12 @@ test "favorites in the file chooser" {
 test "where the text cursor is" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
     defer window.destroy();
-    const inner: *fltk.Group = try .create(&window.group, .init(20, 30, 260, 160), "");
-    const input: *fltk.Input = try .create(inner, .init(10, 5, 200, 24), "");
-    const editor: *fltk.TextDisplay = try .createEditor(inner, .init(0, 40, 260, 120), "");
+    const inner: *flitz.Group = try .create(&window.group, .init(20, 30, 260, 160), "");
+    const input: *flitz.Input = try .create(inner, .init(10, 5, 200, 24), "");
+    const editor: *flitz.TextDisplay = try .createEditor(inner, .init(0, 40, 260, 120), "");
     try input.setText("abc");
     try editor.setText("one\ntwo\nthree");
     try window.show();
@@ -7166,13 +7167,13 @@ test "where the text cursor is" {
     try expectEqual(top.x + 5, s.headless.text_spot.x);
 }
 
-fn composeText(s: *Setup, window: *fltk.Window, text: []const u8, caret: usize, chosen: [2]usize) !void {
+fn composeText(s: *Setup, window: *flitz.Window, text: []const u8, caret: usize, chosen: [2]usize) !void {
     try s.headless.post(window, .{ .composing = .{ .text = text, .caret = caret, .chosen = chosen } });
     try app.check();
 }
 
 /// What comes next is typed where it was composed, and the difference is only the line below it.
-fn expectLikeTyped(s: *Setup, window: *fltk.Window, y: i32, text: []const u8) !void {
+fn expectLikeTyped(s: *Setup, window: *flitz.Window, y: i32, text: []const u8) !void {
     try composeText(s, window, text, text.len, .{ 0, 0 });
     const shown = try fieldPixels(window, y);
     defer testing.allocator.free(shown);
@@ -7183,14 +7184,14 @@ fn expectLikeTyped(s: *Setup, window: *fltk.Window, y: i32, text: []const u8) !v
 }
 
 /// Of a field that is 200 by 24.
-fn fieldPixels(window: *fltk.Window, y: i32) ![]u32 {
+fn fieldPixels(window: *flitz.Window, y: i32) ![]u32 {
     var all: std.ArrayList(u32) = .empty;
     errdefer all.deinit(testing.allocator);
     for (0..24) |row| try all.appendSlice(testing.allocator, window.surface.row(10, y + @as(i32, @intCast(row)), 200));
     return all.toOwnedSlice(testing.allocator);
 }
 
-fn differentRows(window: *fltk.Window, y: i32, other: []const u32) !usize {
+fn differentRows(window: *flitz.Window, y: i32, other: []const u32) !usize {
     const now = try fieldPixels(window, y);
     defer testing.allocator.free(now);
     var count: usize = 0;
@@ -7201,13 +7202,13 @@ fn differentRows(window: *fltk.Window, y: i32, other: []const u32) !usize {
 test "composed text is shown in a field, but not a part of it" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
     defer window.destroy();
-    const input: *fltk.Input = try .create(&window.group, .init(10, 5, 200, 24), "");
-    const other: *fltk.Input = try .create(&window.group, .init(10, 40, 200, 24), "");
-    const output: *fltk.Input = try .createOutput(&window.group, .init(10, 75, 200, 24), "");
-    for ([_]*fltk.Input{ input, other }) |i| {
+    const input: *flitz.Input = try .create(&window.group, .init(10, 5, 200, 24), "");
+    const other: *flitz.Input = try .create(&window.group, .init(10, 40, 200, 24), "");
+    const output: *flitz.Input = try .createOutput(&window.group, .init(10, 75, 200, 24), "");
+    for ([_]*flitz.Input{ input, other }) |i| {
         i.widget.when = .{ .changed = true };
         i.widget.callback = .{ .function = countCall };
     }
@@ -7229,7 +7230,7 @@ test "composed text is shown in a field, but not a part of it" {
     try expect(2 < try differentRows(window, 5, before));
     // As if it was typed, except for the line below it.
     {
-        const same: *fltk.Input = try .create(&window.group, .init(10, 110, 200, 24), "");
+        const same: *flitz.Input = try .create(&window.group, .init(10, 110, 200, 24), "");
         defer same.widget.destroy();
         try same.setText("abxyzcd");
         try composeText(&s, window, "", 0, .{ 0, 0 });
@@ -7297,7 +7298,7 @@ test "composed text is shown in a field, but not a part of it" {
     try expectEqual(3, s.headless.composing_ended);
     try s.headless.post(window, .focus_in);
     // Not if it comes to another window, or while a menu has the keys.
-    const second: *fltk.Window = try .create(100, 100, "second");
+    const second: *flitz.Window = try .create(100, 100, "second");
     try second.show();
     try composeText(&s, second, "xyz", 0, .{ 0, 0 });
     try expect(app.composedIn(&other.widget) == null);
@@ -7312,7 +7313,7 @@ test "composed text is shown in a field, but not a part of it" {
     try composeText(&s, window, "xyz", 0, .{ 0, 0 });
     try expect(app.composedIn(&output.widget) == null);
     // Nobody gets it if the widget goes away.
-    const last: *fltk.Input = try .create(&window.group, .init(10, 110, 200, 24), "");
+    const last: *flitz.Input = try .create(&window.group, .init(10, 110, 200, 24), "");
     try app.check();
     _ = last.widget.takeFocus();
     try composeText(&s, window, "xyz", 0, .{ 0, 0 });
@@ -7325,16 +7326,16 @@ test "composed text is shown in a field, but not a part of it" {
 test "what is composed gets into cells and numbers before they lose the focus" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const gpa = testing.allocator;
     var m: EditTable = .{};
     defer m.list.deinit(gpa);
     for (0..3) |i| try m.list.append(gpa, .{ .number = @intCast(2 * i) });
-    const window: *fltk.Window = try .create(320, 240, "test");
+    const window: *flitz.Window = try .create(320, 240, "test");
     defer window.destroy();
-    const t: *fltk.Table = try .create(&window.group, .init(10, 10, 300, 120), "");
-    const other: *fltk.Input = try .create(&window.group, .init(100, 200, 100, 25), "");
-    const number: *fltk.ValueInput = try .create(&window.group, .init(100, 160, 100, 25), "");
+    const t: *flitz.Table = try .create(&window.group, .init(10, 10, 300, 120), "");
+    const other: *flitz.Input = try .create(&window.group, .init(100, 200, 100, 25), "");
+    const number: *flitz.ValueInput = try .create(&window.group, .init(100, 160, 100, 25), "");
     m.table = t;
     try t.setColumns(&.{.{ .label = "Name", .width = 90, .editable = true }});
     try t.setSource(.{ .context = &m, .vtable = &.{ .rows = EditTable.rows, .cell = EditTable.cell, .edit = EditTable.edit } });
@@ -7357,7 +7358,7 @@ test "what is composed gets into cells and numbers before they lose the focus" {
     try expectEqual(42, number.value());
 
     // The callback destroys what was going to get the focus.
-    const last: *fltk.Input = try .create(&window.group, .init(210, 200, 100, 25), "");
+    const last: *flitz.Input = try .create(&window.group, .init(210, 200, 100, 25), "");
     other.widget.when = .{ .changed = true };
     other.widget.callback = .{ .function = destroyOther, .data = &last.widget };
     try composeText(&s, window, "xyz", 0, .{ 0, 0 });
@@ -7367,21 +7368,21 @@ test "what is composed gets into cells and numbers before they lose the focus" {
     try app.check();
 }
 
-fn destroyOther(_: *fltk.Widget, data: ?*anyopaque) void {
-    const w: *fltk.Widget = @ptrCast(@alignCast(data.?));
+fn destroyOther(_: *flitz.Widget, data: ?*anyopaque) void {
+    const w: *flitz.Widget = @ptrCast(@alignCast(data.?));
     w.destroy();
 }
 
-fn destroyWindowOf(w: *fltk.Widget, _: ?*anyopaque) void {
+fn destroyWindowOf(w: *flitz.Widget, _: ?*anyopaque) void {
     w.topWindow().?.destroy();
 }
 
 test "a window that goes away when composing ends" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 200, "test");
-    const input: *fltk.Input = try .create(&window.group, .init(10, 5, 200, 24), "");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
+    const input: *flitz.Input = try .create(&window.group, .init(10, 5, 200, 24), "");
     input.widget.when = .{ .changed = true };
     input.widget.callback = .{ .function = destroyWindowOf };
     try window.show();
@@ -7399,11 +7400,11 @@ test "composed text in an editor" {
     var prng: std.Random.DefaultPrng = .init(5);
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 400, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 400, "test");
     defer window.destroy();
-    const editor: *fltk.TextDisplay = try .createEditor(&window.group, .init(0, 0, 200, 150), "");
-    const other: *fltk.TextDisplay = try .createEditor(&window.group, .init(0, 200, 200, 150), "");
+    const editor: *flitz.TextDisplay = try .createEditor(&window.group, .init(0, 0, 200, 150), "");
+    const other: *flitz.TextDisplay = try .createEditor(&window.group, .init(0, 200, 200, 150), "");
     editor.setWrap(true, 0);
     other.setWrap(true, 0);
     try editor.setText("one\ntwo words\nthree");
@@ -7613,7 +7614,7 @@ test "fonts for characters that others lack" {
 test "characters that only change others" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const plain = try app.fonts.width(.helvetica, 14, "ab");
     try expectEqual(plain, try app.fonts.width(.helvetica, 14, "a\u{200d}\u{fe0f}\u{feff}b"));
     try expectEqual(0, (try app.fonts.glyphBitmap(.helvetica, 14, 0xfe0f, 0)).width);
@@ -7627,22 +7628,22 @@ test "wrapping Chinese and Japanese text" {
 fn wrapWithoutSpaces(has_fonts: bool) !void {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     if (!has_fonts) {
         app.fonts.fallback.deinit();
         app.fonts.fallback = .{ .gpa = testing.allocator, .io = testing.io, .sorted = true };
     }
     const line_break = @import("line_break.zig");
     const sentence = "これは、とても長い文章です。「改行」が必要（ひつよう）です。これは、とても長い文章です。「改行」が必要（ひつよう）です。";
-    const window: *fltk.Window = try .create(400, 500, "test");
+    const window: *flitz.Window = try .create(400, 500, "test");
     defer window.destroy();
-    const d: *fltk.TextDisplay = try .createEditor(&window.group, .init(0, 0, 150, 150), "");
+    const d: *flitz.TextDisplay = try .createEditor(&window.group, .init(0, 0, 150, 150), "");
     d.setWrap(true, 0);
     try d.setText(sentence);
-    const input: *fltk.Input = try .create(&window.group, .init(0, 160, 150, 150), "");
+    const input: *flitz.Input = try .create(&window.group, .init(0, 160, 150, 150), "");
     input.kind = .word_wrap;
     try input.setText(sentence);
-    const v: *fltk.HelpView = try .create(&window.group, .init(0, 320, 150, 150), "");
+    const v: *flitz.HelpView = try .create(&window.group, .init(0, 320, 150, 150), "");
     try v.setText("<p>before<p>" ++ sentence ++ "<b>太字</b>");
     try window.show();
     try s.headless.post(window, .focus_in);
@@ -7747,8 +7748,8 @@ fn wrapWithoutSpaces(has_fonts: bool) !void {
     for (v.lines.items) |l| if (begin < l.start) try expect(line_break.allowed(text, l.start));
 
     // Labels. Two lines of about half the width.
-    const one = try fltk.label.measureWith(.helvetica, 14, sentence, 10000, .{ .align_wrap = true });
-    const two = try fltk.label.measureWith(.helvetica, 14, sentence, @divTrunc(one.w, 2) + 30, .{ .align_wrap = true });
+    const one = try flitz.label.measureWith(.helvetica, 14, sentence, 10000, .{ .align_wrap = true });
+    const two = try flitz.label.measureWith(.helvetica, 14, sentence, @divTrunc(one.w, 2) + 30, .{ .align_wrap = true });
     try expectEqual(2 * one.h, two.h);
     try expect(two.w <= @divTrunc(one.w, 2) + 30 and @divTrunc(one.w, 2) - 30 < two.w);
 }
@@ -7756,18 +7757,18 @@ fn wrapWithoutSpaces(has_fonts: bool) !void {
 test "editing Hebrew and Arabic" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(400, 400, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(400, 400, "test");
     defer window.destroy();
-    const d: *fltk.TextDisplay = try .createEditor(&window.group, .init(0, 0, 400, 100), "");
-    const input: *fltk.Input = try .create(&window.group, .init(0, 110, 400, 25), "");
+    const d: *flitz.TextDisplay = try .createEditor(&window.group, .init(0, 0, 400, 100), "");
+    const input: *flitz.Input = try .create(&window.group, .init(0, 110, 400, 25), "");
     const text = "ab \u{5d0}\u{5d1}\u{5d2} 12 cd";
     try d.setText(text);
     try input.setText(text);
     try window.show();
     try s.headless.post(window, .focus_in);
     try app.check();
-    for ([_]*fltk.Widget{ &d.group.widget, &input.widget }) |w| {
+    for ([_]*flitz.Widget{ &d.group.widget, &input.widget }) |w| {
         try expect(w.takeFocus());
         const cursor = if (w == &input.widget) &input.cursor else &d.cursor;
         if (w == &input.widget) input.select(0, 0) else d.select(0, 0);
@@ -7845,18 +7846,18 @@ fn useTestFont() !void {
 test "drawing a part of letters that join" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     try useTestFont();
     const gpa = testing.allocator;
     // Seen, fatha, beh, lam, alef.
     const text = "\u{633}\u{64e}\u{628}\u{644}\u{627}";
     const size = 50;
-    var pictures: [3]fltk.Surface = @splat(.{});
+    var pictures: [3]flitz.Surface = @splat(.{});
     for (&pictures) |*p| try p.resize(gpa, 200, 80);
     defer for (&pictures) |*p| p.deinit(gpa);
     const wide = try app.fonts.width(.helvetica, size, text);
     for (&pictures, 0..) |*p, i| {
-        var c: fltk.Canvas = .init(gpa, p, &app.fonts);
+        var c: flitz.Canvas = .init(gpa, p, &app.fonts);
         defer c.deinit();
         c.color = .white;
         c.fillRect(.init(0, 0, 200, 80));
@@ -7890,7 +7891,7 @@ test "drawing a part of letters that join" {
 test "editing Hindi and Thai" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     try useTestFont();
     // Ka, virama, ssa, i; ta, aa; ko kai, mai tho, sara am.
     const text = "\u{915}\u{94d}\u{937}\u{93f}\u{924}\u{93e}\u{e01}\u{e49}\u{e33}";
@@ -7900,10 +7901,10 @@ test "editing Hindi and Thai" {
         try expect(0 < try app.fonts.widthAt(.helvetica, 14, text, &at));
         while (at < end) try expectEqual(0, try app.fonts.widthAt(.helvetica, 14, text, &at));
     }
-    const window: *fltk.Window = try .create(400, 200, "test");
+    const window: *flitz.Window = try .create(400, 200, "test");
     defer window.destroy();
-    const input: *fltk.Input = try .create(&window.group, .init(0, 0, 400, 30), "");
-    const d: *fltk.TextDisplay = try .createEditor(&window.group, .init(0, 40, 400, 150), "");
+    const input: *flitz.Input = try .create(&window.group, .init(0, 0, 400, 30), "");
+    const d: *flitz.TextDisplay = try .createEditor(&window.group, .init(0, 40, 400, 150), "");
     try input.setText(text);
     try d.setText(text);
     try window.show();
@@ -7932,21 +7933,21 @@ test "editing Hindi and Thai" {
 test "editing Hebrew and Arabic at random" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 300, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 300, "test");
     defer window.destroy();
-    const d: *fltk.TextDisplay = try .createEditor(&window.group, .init(0, 0, 200, 140), "");
+    const d: *flitz.TextDisplay = try .createEditor(&window.group, .init(0, 0, 200, 140), "");
     d.setWrap(true, 0);
-    const input: *fltk.Input = try .create(&window.group, .init(0, 150, 200, 140), "");
+    const input: *flitz.Input = try .create(&window.group, .init(0, 150, 200, 140), "");
     input.kind = .word_wrap;
     try window.show();
     try s.headless.post(window, .focus_in);
     try app.check();
     const typed = [_][]const u8{ "a", "b ", " ", "1", "(", ")", "\t", "\u{5d0}", "\u{5d1}", "\u{5b8}", "\u{644}", "\u{627}", "\u{628}", "\u{64e}", "\u{202b}", "\u{2069}", "\n", "\u{915}", "\u{930}\u{94d}", "\u{93f}", "\u{200d}", "\u{e01}", "\u{e49}", "\u{e33}", "\u{6f22}", "\xd7" };
-    const keys = [_]fltk.event.Key{ .left, .right, .up, .down, .home, .end, .backspace, .delete };
+    const keys = [_]flitz.event.Key{ .left, .right, .up, .down, .home, .end, .backspace, .delete };
     var prng: std.Random.DefaultPrng = .init(11);
     const random = prng.random();
-    for ([_]*fltk.Widget{ &d.group.widget, &input.widget }) |w| {
+    for ([_]*flitz.Widget{ &d.group.widget, &input.widget }) |w| {
         try expect(w.takeFocus());
         for (0..1500) |_| {
             switch (random.uintLessThan(u8, 10)) {
@@ -7958,7 +7959,7 @@ test "editing Hebrew and Arabic at random" {
         }
     }
     // To the end and back, by the arrow keys alone.
-    for ([_]*fltk.Widget{ &d.group.widget, &input.widget }) |w| {
+    for ([_]*flitz.Widget{ &d.group.widget, &input.widget }) |w| {
         const text = "abc \u{5d0}\u{5d1}\u{5d2} def\n\u{5d0}\u{5d1} abc \u{5d2}\u{5d3} \u{5d4}\u{5d5}\u{5d6}\u{5d7} \u{5d8}\u{5d9}\u{5da}\u{5db} \u{5dc}\u{5dd}\u{5de}\u{5df} \u{5e0}\u{5e1}\nx";
         try d.setText(text);
         try input.setText(text);
@@ -7984,10 +7985,10 @@ test "editing Hebrew and Arabic at random" {
 test "labels and pages from right to left" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(400, 300, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(400, 300, "test");
     defer window.destroy();
-    const v: *fltk.HelpView = try .create(&window.group, .init(0, 0, 400, 300), "");
+    const v: *flitz.HelpView = try .create(&window.group, .init(0, 0, 400, 300), "");
     try v.setText("<p>\u{5d0}\u{5d1} \u{5d2} ab cd<ul><li>\u{5d3}</ul><p dir=ltr>\u{5d0} x<p align=left>\u{5d0}<p dir=rtl>ab");
     try window.show();
     try app.check();
@@ -8005,9 +8006,9 @@ test "labels and pages from right to left" {
     try expect(300 < all[v.lines.items[4].first].x);
 
     // As wide as in any other order, and commands do not disturb it.
-    const flags: fltk.Flags = .{ .align_wrap = true };
-    const a = try fltk.label.measureWith(.helvetica, 14, "\u{5d0}\u{5d1} ab @b;\u{5d2}@n; &cd", 1000, flags);
-    const b = try fltk.label.measureWith(.helvetica, 14, "cd @b;\u{5d2}@n; ab \u{5d0}\u{5d1}", 1000, flags);
+    const flags: flitz.Flags = .{ .align_wrap = true };
+    const a = try flitz.label.measureWith(.helvetica, 14, "\u{5d0}\u{5d1} ab @b;\u{5d2}@n; &cd", 1000, flags);
+    const b = try flitz.label.measureWith(.helvetica, 14, "cd @b;\u{5d2}@n; ab \u{5d0}\u{5d1}", 1000, flags);
     try expect(@abs(a.w - b.w) <= 1 and a.h == b.h);
 }
 
@@ -8027,7 +8028,7 @@ const TestTable = struct {
     fn rows(context: *anyopaque) usize {
         return from(context).count;
     }
-    fn cell(context: *anyopaque, row: usize, column: usize) error{OutOfMemory}!fltk.Table.Cell {
+    fn cell(context: *anyopaque, row: usize, column: usize) error{OutOfMemory}!flitz.Table.Cell {
         const m = from(context);
         m.asked += 1;
         m.last_row = @max(m.last_row, row);
@@ -8039,14 +8040,14 @@ const TestTable = struct {
     fn height(context: *anyopaque, row: usize) i32 {
         return from(context).heights.?[row];
     }
-    fn source(m: *TestTable) fltk.Table.Source {
-        const even: *const fltk.Table.Source.VTable = &.{ .rows = rows, .cell = cell };
-        const uneven: *const fltk.Table.Source.VTable = &.{ .rows = rows, .cell = cell, .height = height };
+    fn source(m: *TestTable) flitz.Table.Source {
+        const even: *const flitz.Table.Source.VTable = &.{ .rows = rows, .cell = cell };
+        const uneven: *const flitz.Table.Source.VTable = &.{ .rows = rows, .cell = cell, .height = height };
         return .{ .context = m, .vtable = if (m.heights == null) even else uneven };
     }
 };
 
-fn rowsSelected(t: *const fltk.Table, buffer: []usize) []usize {
+fn rowsSelected(t: *const flitz.Table, buffer: []usize) []usize {
     var n: usize = 0;
     var it = t.nextSelected(0);
     while (it) |row| : (it = t.nextSelected(row + 1)) {
@@ -8059,13 +8060,13 @@ fn rowsSelected(t: *const fltk.Table, buffer: []usize) []usize {
 test "a table only asks for the cells that are seen" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
     defer window.destroy();
     var model: TestTable = .{ .count = 1_000_000 };
-    const t: *fltk.Table = try .create(&window.group, .init(0, 0, 300, 200), "");
+    const t: *flitz.Table = try .create(&window.group, .init(0, 0, 300, 200), "");
     t.row_height = 20;
-    var columns: [100]fltk.Table.Column = @splat(.{ .width = 100 });
+    var columns: [100]flitz.Table.Column = @splat(.{ .width = 100 });
     try t.setColumns(&columns);
     try t.setSource(model.source());
     _ = try t.group.widget.measure();
@@ -8111,11 +8112,11 @@ test "a table only asks for the cells that are seen" {
 test "colors in a table" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
     defer window.destroy();
     var model: TestTable = .{ .count = 5, .special = .{ 1, 1 } };
-    const t: *fltk.Table = try .create(&window.group, .init(0, 0, 300, 200), "");
+    const t: *flitz.Table = try .create(&window.group, .init(0, 0, 300, 200), "");
     t.row_height = 20;
     t.stripe_color = .rgb(9, 9, 9);
     try t.setColumns(&.{ .{ .width = 100 }, .{ .width = 100, .color = .rgb(7, 7, 7) } });
@@ -8125,7 +8126,7 @@ test "colors in a table" {
     try app.check();
     const v = t.area.view;
     // At the upper left corner of a cell there is no text.
-    const Look = struct { row: i32, x: i32, color: fltk.Color };
+    const Look = struct { row: i32, x: i32, color: flitz.Color };
     for ([_]Look{
         .{ .row = 0, .x = 1, .color = .white },
         .{ .row = 1, .x = 1, .color = .rgb(9, 9, 9) },
@@ -8149,11 +8150,11 @@ test "colors in a table" {
 test "selecting and copying rows of a table" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
     defer window.destroy();
     var model: TestTable = .{ .count = 100, .special = .{ 4, 0 } };
-    const t: *fltk.Table = try .create(&window.group, .init(0, 0, 300, 200), "");
+    const t: *flitz.Table = try .create(&window.group, .init(0, 0, 300, 200), "");
     t.row_height = 20;
     t.multiple = true;
     try t.setColumns(&.{ .{ .width = 100 }, .{ .width = 100 } });
@@ -8234,8 +8235,8 @@ test "selecting and copying rows of a table" {
 test "dragging the rows of a table" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(440, 260, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(440, 260, "test");
     defer window.destroy();
     var orders: Orders = .{};
     defer orders.list.deinit(testing.allocator);
@@ -8243,13 +8244,13 @@ test "dragging the rows of a table" {
     const t = orders.table;
     for (orders.list.items, "abcde") |*order, name| order.name = name;
     t.row_height = 24;
-    const field: *fltk.Input = try .create(&window.group, .init(0, 210, 440, 40), "");
+    const field: *flitz.Input = try .create(&window.group, .init(0, 210, 440, 40), "");
     field.kind = .multiline;
     t.group.widget.setCallback(countCall, null);
     const Own = struct {
         has: bool = true,
         count: usize = 0,
-        fn start(context: *anyopaque, from: *fltk.Table) !bool {
+        fn start(context: *anyopaque, from: *flitz.Table) !bool {
             const own: *@This() = @ptrCast(@alignCast(context));
             own.count += 1;
             if (!own.has) return false;
@@ -8318,18 +8319,18 @@ test "dragging the rows of a table" {
     try expectEqual(70, t.columnWidth(0));
     for (0..2) |_| try s.headless.click(window, x, y + 72);
     try app.check();
-    try expectEqual(fltk.Table.Place{ .row = 3, .column = 0 }, t.editing.?);
+    try expectEqual(flitz.Table.Place{ .row = 3, .column = 0 }, t.editing.?);
 }
 
 /// Holds the button at one place and goes to another one, without releasing it.
-fn holdTo(s: *Setup, window: *fltk.Window, from: [2]i32, to: [2]i32) !void {
+fn holdTo(s: *Setup, window: *flitz.Window, from: [2]i32, to: [2]i32) !void {
     app.current.is_click = false;
     try mouse(s, window, from[0], from[1], true);
     try moveTo(s, window, from[0] + 9, from[1]);
     try moveTo(s, window, to[0], to[1]);
 }
 
-fn labelsOf(b: *fltk.Browser, buffer: []u8) ![]const u8 {
+fn labelsOf(b: *flitz.Browser, buffer: []u8) ![]const u8 {
     var n: usize = 0;
     var it = try b.first();
     while (it) |m| : (it = try b.next(m)) {
@@ -8342,10 +8343,10 @@ fn labelsOf(b: *fltk.Browser, buffer: []u8) ![]const u8 {
 test "putting the rows of a tree elsewhere" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 300, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 300, "test");
     defer window.destroy();
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 200, 300), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 300), "");
     b.row_height = 20;
     for ([_][]const u8{ "p/a", "p/b", "q/c", "d", "e" }) |path| _ = try b.add(path);
     b.moving = .own_rows;
@@ -8365,7 +8366,7 @@ test "putting the rows of a tree elsewhere" {
     try holdTo(&s, window, .{ x, top + 110 }, .{ x, top + 2 });
     try expect(b.landing != null and b.landing.?.h == 0 and b.landing.?.y == 0);
     // There is a line.
-    const ink = fltk.Browser.default_style.get(.selection_color).pixel();
+    const ink = flitz.Browser.default_style.get(.selection_color).pixel();
     try expectEqual(ink, window.surface.at(150, @intCast(top)));
     try mouse(&s, window, x, top + 2, false);
     try expect(b.landing == null);
@@ -8412,17 +8413,17 @@ test "putting the rows of a tree elsewhere" {
     // Several, some of them inside of others. They go in the order in which they are.
     b.multiple = true;
     _ = try b.selectOnly(null);
-    for ([_]fltk.Browser.Mark{ .init(&.{0}), .init(&.{1}), .init(&.{ 1, 1 }), .init(&.{ 3, 0 }) }) |m| _ = try b.setSelected(m, true);
+    for ([_]flitz.Browser.Mark{ .init(&.{0}), .init(&.{1}), .init(&.{ 1, 1 }), .init(&.{ 3, 0 }) }) |m| _ = try b.setSelected(m, true);
     try carry(&s, window, .{ x, top + 10 }, .{ x, top + 98 }, .{});
     try expectText("0a 0e 0q 1c 1d 0b 0p ", try labelsOf(b, &buffer));
     try expectText("e", try currentLabel(b));
     try expect(try b.isSelected(.init(&.{3})) and !try b.isSelected(.init(&.{0})));
     // What the program does not accept.
     const Own = struct {
-        fn move(_: ?*anyopaque, browser: *fltk.Browser, to: fltk.Browser.Mark) !void {
+        fn move(_: ?*anyopaque, browser: *flitz.Browser, to: flitz.Browser.Mark) !void {
             try browser.moveSelected(to);
         }
-        fn accepts(_: ?*anyopaque, _: *fltk.Browser, to: fltk.Browser.Mark) bool {
+        fn accepts(_: ?*anyopaque, _: *flitz.Browser, to: flitz.Browser.Mark) bool {
             return to.level == 0;
         }
     };
@@ -8440,24 +8441,24 @@ test "putting the rows of a tree elsewhere" {
 test "moving rows with the keyboard" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(440, 300, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(440, 300, "test");
     defer window.destroy();
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 200, 90), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 90), "");
     b.row_height = 20;
     for ([_][]const u8{ "p/a", "p/b", "c", "d", "e" }) |path| _ = try b.add(path);
     try window.show();
     try s.headless.post(window, .focus_in);
     try app.check();
     try expect(b.group.widget.takeFocus());
-    const alt: fltk.event.Modifiers = .{ .alt = true };
+    const alt: flitz.event.Modifiers = .{ .alt = true };
     var buffer: [200]u8 = undefined;
     _ = try b.selectOnly(.init(&.{3}));
     // Only if the program wants it.
     try hold(&s, window, .up, alt);
     try expectText("0p 0c 0d 0e ", try labelsOf(b, &buffer));
     b.moving = .own_rows;
-    const Step = struct { fltk.event.Key, []const u8 };
+    const Step = struct { flitz.event.Key, []const u8 };
     for ([_]Step{
         .{ .up, "0p 0c 0e 0d " },
         .{ .up, "0p 0e 0c 0d " },
@@ -8498,7 +8499,7 @@ test "moving rows with the keyboard" {
 
     // Also what a program moves by itself comes into view.
     const Far = struct {
-        fn move(_: ?*anyopaque, browser: *fltk.Browser, _: fltk.Browser.Mark) !void {
+        fn move(_: ?*anyopaque, browser: *flitz.Browser, _: flitz.Browser.Mark) !void {
             browser.setCurrent(.init(&.{1}));
         }
     };
@@ -8517,7 +8518,7 @@ test "moving rows with the keyboard" {
     const t = orders.table;
     t.row_height = 24;
     const Own = struct {
-        fn move(context: *anyopaque, table: *fltk.Table, to: usize) !void {
+        fn move(context: *anyopaque, table: *flitz.Table, to: usize) !void {
             try table.moveSelected(Orders.Order, Orders.from(context).list.items, to);
         }
     };
@@ -8565,8 +8566,8 @@ test "moving rows with the keyboard" {
 test "putting the rows of a table elsewhere" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(440, 300, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(440, 300, "test");
     defer window.destroy();
     var orders: Orders = .{};
     defer orders.list.deinit(testing.allocator);
@@ -8574,12 +8575,12 @@ test "putting the rows of a table elsewhere" {
     const t = orders.table;
     t.row_height = 24;
     try t.rowsChanged();
-    const field: *fltk.Input = try .create(&window.group, .init(0, 210, 440, 24), "");
+    const field: *flitz.Input = try .create(&window.group, .init(0, 210, 440, 24), "");
     const Own = struct {
-        fn move(context: *anyopaque, table: *fltk.Table, to: usize) !void {
+        fn move(context: *anyopaque, table: *flitz.Table, to: usize) !void {
             try table.moveSelected(Orders.Order, Orders.from(context).list.items, to);
         }
-        fn drag(_: *anyopaque, table: *fltk.Table) !bool {
+        fn drag(_: *anyopaque, table: *flitz.Table) !bool {
             try app.startDrag(&table.group.widget, "dragged");
             return true;
         }
@@ -8597,7 +8598,7 @@ test "putting the rows of a table elsewhere" {
     // Down, up, and to where it was.
     try holdTo(&s, window, .{ x, y }, .{ x, y + 48 + 5 });
     try expectEqual(3, t.landing.?.to);
-    const ink = fltk.Table.default_style.get(.selection_color).pixel();
+    const ink = flitz.Table.default_style.get(.selection_color).pixel();
     try expectEqual(ink, window.surface.at(300, @intCast(t.area.view.y + 72)));
     try mouse(&s, window, x, y + 53, false);
     try Own.expectOrder(&orders, &.{ 1, 2, 0, 3 });
@@ -8682,13 +8683,13 @@ test "putting the rows of a table elsewhere" {
 test "rows of a table with different heights" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 120, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 120, "test");
     defer window.destroy();
     var heights: [50]i32 = undefined;
     for (&heights, 0..) |*h, i| h.* = if (i % 5 == 1 or i == 0) 0 else 10 + @as(i32, @intCast(i));
     var model: TestTable = .{ .count = heights.len, .heights = &heights };
-    const t: *fltk.Table = try .create(&window.group, .init(0, 0, 300, 120), "");
+    const t: *flitz.Table = try .create(&window.group, .init(0, 0, 300, 120), "");
     t.multiple = true;
     try t.setColumns(&.{.{ .width = 100 }});
     try t.setSource(model.source());
@@ -8721,17 +8722,17 @@ test "rows of a table with different heights" {
 test "sorting and resizing the columns of a table" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
     var model: TestTable = .{ .count = 100 };
-    const t: *fltk.Table = try .create(&window.group, .{}, "");
+    const t: *flitz.Table = try .create(&window.group, .{}, "");
     try t.setColumns(&.{ .{ .label = "One", .width = 100 }, .{ .label = "Two", .width = 60 } });
     try t.setSource(model.source());
     t.sorts = true;
     t.group.widget.setCallback(countCall, null);
     const size = try t.group.widget.measure();
-    try window.group.setLayout(fltk.layout.column(&.{fltk.layout.grow(t)}), .{ .border = 0 });
+    try window.group.setLayout(flitz.layout.column(&.{flitz.layout.grow(t)}), .{ .border = 0 });
     try window.show();
     try app.check();
     // It has exactly the room that it wants.
@@ -8742,11 +8743,11 @@ test "sorting and resizing the columns of a table" {
     calls = 0;
     try single(&s, window, x + 120, y, .{});
     try expectEqual(.column, t.reason);
-    try expectEqual(fltk.Table.Sorted{ .column = 1 }, t.sorted.?);
+    try expectEqual(flitz.Table.Sorted{ .column = 1 }, t.sorted.?);
     try single(&s, window, x + 120, y, .{});
-    try expectEqual(fltk.Table.Sorted{ .column = 1, .descending = true }, t.sorted.?);
+    try expectEqual(flitz.Table.Sorted{ .column = 1, .descending = true }, t.sorted.?);
     try single(&s, window, x + 20, y, .{});
-    try expectEqual(fltk.Table.Sorted{ .column = 0 }, t.sorted.?);
+    try expectEqual(flitz.Table.Sorted{ .column = 0 }, t.sorted.?);
     try expectEqual(3, calls);
     try expectEqual(null, t.current);
     // Dragging the edge.
@@ -8761,15 +8762,15 @@ test "sorting and resizing the columns of a table" {
 test "rows of a table come and go at random" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
     const gpa = testing.allocator;
     // What is selected, by row.
     var wanted: std.ArrayList(bool) = .empty;
     defer wanted.deinit(gpa);
     var model: TestTable = .{ .count = 0 };
-    const t: *fltk.Table = try .create(&window.group, .init(0, 0, 200, 100), "");
+    const t: *flitz.Table = try .create(&window.group, .init(0, 0, 200, 100), "");
     t.multiple = true;
     try t.setColumns(&.{.{ .width = 50 }});
     try t.setSource(model.source());
@@ -8813,14 +8814,14 @@ test "rows of a table come and go at random" {
 test "text that is too wide for its column in a table" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 100, "test");
     defer window.destroy();
     const Model = struct {
         fn rows(_: *anyopaque) usize {
             return 5;
         }
-        fn cell(_: *anyopaque, row: usize, _: usize) error{OutOfMemory}!fltk.Table.Cell {
+        fn cell(_: *anyopaque, row: usize, _: usize) error{OutOfMemory}!flitz.Table.Cell {
             return .{
                 .text = switch (row) {
                     0 => "1000000",
@@ -8833,7 +8834,7 @@ test "text that is too wide for its column in a table" {
             };
         }
     };
-    const t: *fltk.Table = try .create(&window.group, .init(0, 0, 300, 100), "");
+    const t: *flitz.Table = try .create(&window.group, .init(0, 0, 300, 100), "");
     t.row_height = 20;
     try t.setColumns(&.{.{ .width = 60, .alignment = .right }});
     try t.setSource(.{ .context = t, .vtable = &.{ .rows = Model.rows, .cell = Model.cell } });
@@ -8864,7 +8865,7 @@ test "text that is too wide for its column in a table" {
 test "kerning and ligatures" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     try useTestFont();
     // The units of the font.
     const Case = struct { []const u8, f32 };
@@ -8911,18 +8912,18 @@ test "kerning and ligatures" {
 test "drawing Latin text in parts" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     try useTestFont();
     const gpa = testing.allocator;
     const text = "AVffiVfiAff";
     const size = 37;
-    var whole: fltk.Surface = .{};
+    var whole: flitz.Surface = .{};
     defer whole.deinit(gpa);
     for (0..text.len + 1) |cut| {
-        var p: fltk.Surface = .{};
+        var p: flitz.Surface = .{};
         defer p.deinit(gpa);
         try p.resize(gpa, 420, 60);
-        var c: fltk.Canvas = .init(gpa, &p, &app.fonts);
+        var c: flitz.Canvas = .init(gpa, &p, &app.fonts);
         defer c.deinit();
         c.color = .white;
         c.fillRect(.init(0, 0, 420, 60));
@@ -8944,16 +8945,16 @@ test "drawing Latin text in parts" {
 test "selecting does not move letters" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     try useTestFont();
     const gpa = testing.allocator;
     const text = "AVffi VfiA";
     // What is selected looks the same here.
-    const style: fltk.Style = .{ .parent = &fltk.Style.default, .text_size = 24, .selection_color = .white, .selection_text_color = .black };
-    const window: *fltk.Window = try .create(400, 120, "test");
+    const style: flitz.Style = .{ .parent = &flitz.Style.default, .text_size = 24, .selection_color = .white, .selection_text_color = .black };
+    const window: *flitz.Window = try .create(400, 120, "test");
     defer window.destroy();
-    const input: *fltk.Input = try .create(&window.group, .init(0, 0, 400, 40), "");
-    const d: *fltk.TextDisplay = try .createEditor(&window.group, .init(0, 50, 400, 60), "");
+    const input: *flitz.Input = try .create(&window.group, .init(0, 0, 400, 40), "");
+    const d: *flitz.TextDisplay = try .createEditor(&window.group, .init(0, 50, 400, 60), "");
     input.widget.style = &style;
     d.group.widget.style = &style;
     try input.setText(text);
@@ -8962,7 +8963,7 @@ test "selecting does not move letters" {
     try app.check();
     const first = try gpa.alloc(u32, window.surface.pixels.len);
     defer gpa.free(first);
-    for ([_]*fltk.Widget{ &input.widget, &d.group.widget }) |w| {
+    for ([_]*flitz.Widget{ &input.widget, &d.group.widget }) |w| {
         _ = w.takeFocus();
         for (1..text.len + 1) |n| {
             if (w == &input.widget) {
@@ -8996,18 +8997,18 @@ test "selecting does not move letters" {
 test "the terminal does not kern" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     try useTestFont();
     const window, const a = try ansiWindow(300, 100);
     defer window.destroy();
-    const style: fltk.Style = .{ .parent = a.widget.style, .text_font = .helvetica, .text_size = 100 };
+    const style: flitz.Style = .{ .parent = a.widget.style, .text_font = .helvetica, .text_size = 100 };
     a.widget.style = &style;
     try testing.expectApproxEqAbs(96 + 97, try a.textWidth("AV"), 0.01);
 }
 
 /// A nine-patch with edges of this many pixels, in one color.
 fn flatPatch(gpa: std.mem.Allocator, edge: u32, color: [3]u8) ![]u8 {
-    var s: fltk.Surface = .{};
+    var s: flitz.Surface = .{};
     defer s.deinit(gpa);
     const side = 2 * edge + 4;
     try s.resize(gpa, side, side);
@@ -9024,13 +9025,13 @@ fn flatPatch(gpa: std.mem.Allocator, edge: u32, color: [3]u8) ![]u8 {
             .{ 0, 255, 0 };
         s.pixels[y * side + x] = @as(u32, c[0]) << 16 | @as(u32, c[1]) << 8 | c[2];
     };
-    return fltk.png.encode(gpa, &s);
+    return flitz.png.encode(gpa, &s);
 }
 
 /// All that a theme can change.
-fn stylesNow(out: *[fltk.Theme.styles.len]fltk.Style) @TypeOf(.{ fltk.Popup.box, fltk.Color.gray75.pixel(), fltk.Style.draw_boxes_inactive }) {
-    for (fltk.Theme.styles, out) |s, *o| o.* = s.style.*;
-    return .{ fltk.Popup.box, fltk.Color.gray75.pixel(), fltk.Style.draw_boxes_inactive };
+fn stylesNow(out: *[flitz.Theme.styles.len]flitz.Style) @TypeOf(.{ flitz.Popup.box, flitz.Color.gray75.pixel(), flitz.Style.draw_boxes_inactive }) {
+    for (flitz.Theme.styles, out) |s, *o| o.* = s.style.*;
+    return .{ flitz.Popup.box, flitz.Color.gray75.pixel(), flitz.Style.draw_boxes_inactive };
 }
 
 const theme_text =
@@ -9060,42 +9061,42 @@ const theme_text =
 test "a theme changes widgets that are there, and can be taken away again" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const gpa = testing.allocator;
     const normal = try flatPatch(gpa, 9, .{ 10, 200, 30 });
     defer gpa.free(normal);
     const pushed = try flatPatch(gpa, 9, .{ 200, 10, 30 });
     defer gpa.free(pushed);
-    const files = [_]fltk.Theme.File{ .{ .name = "button.png", .bytes = normal }, .{ .name = "button-pushed.png", .bytes = pushed }, .{ .name = "field.PNG", .bytes = normal } };
+    const files = [_]flitz.Theme.File{ .{ .name = "button.png", .bytes = normal }, .{ .name = "button-pushed.png", .bytes = pushed }, .{ .name = "field.PNG", .bytes = normal } };
 
-    const window: *fltk.Window = try .create(0, 0, "test");
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const hidden: *fltk.Window = try .create(0, 0, "test");
+    const hidden: *flitz.Window = try .create(0, 0, "test");
     defer hidden.destroy();
-    var buttons: [2]*fltk.Button = undefined;
-    for ([_]*fltk.Window{ window, hidden }, &buttons) |w, *b| {
+    var buttons: [2]*flitz.Button = undefined;
+    for ([_]*flitz.Window{ window, hidden }, &buttons) |w, *b| {
         b.* = try .create(&w.group, .{}, "Push");
-        try w.group.setLayout(fltk.layout.column(&.{fixed(b.*)}), .{});
+        try w.group.setLayout(flitz.layout.column(&.{fixed(b.*)}), .{});
         try w.show();
     }
     hidden.hide();
     try app.check();
-    var before: [fltk.Theme.styles.len]fltk.Style = undefined;
+    var before: [flitz.Theme.styles.len]flitz.Style = undefined;
     const others = stylesNow(&before);
     const old_size = buttons[0].widget.rect;
     const first = try gpa.dupe(u32, window.surface.pixels);
     defer gpa.free(first);
 
-    const theme: *fltk.Theme = try .parse(theme_text, &files, null);
+    const theme: *flitz.Theme = try .parse(theme_text, &files, null);
     var is_there = true;
     defer if (is_there) theme.deinit();
     // Nothing has changed yet.
-    var after: [fltk.Theme.styles.len]fltk.Style = undefined;
+    var after: [flitz.Theme.styles.len]flitz.Style = undefined;
     try testing.expectEqual(others, stylesNow(&after));
-    try testing.expectEqualSlices(fltk.Style, &before, &after);
+    try testing.expectEqualSlices(flitz.Style, &before, &after);
 
     theme.apply();
-    try expectEqual(theme, fltk.Theme.current.?);
+    try expectEqual(theme, flitz.Theme.current.?);
     try app.check();
     const button = buttons[0];
     try expect(2 * 9 + 13 <= button.widget.rect.h);
@@ -9105,35 +9106,35 @@ test "a theme changes widgets that are there, and can be taken away again" {
     try expectEqual(0xc80a1e, window.surface.at(@intCast(button.widget.rect.x + 2), @intCast(button.widget.rect.y + 2)));
     _ = button.widget.setState(false);
     // Sections that come twice are one.
-    try expectEqual(15, fltk.Input.default_style.get(.text_size));
-    try expectEqual(-1, fltk.Style.default.get(.leading));
-    try expectEqual(.engraved, fltk.Style.default.get(.label_type));
-    try expectEqual(&fltk.boxes.thin_up.symbol, fltk.Button.check_style.button_box.?);
-    try expectEqual(&fltk.boxes.none.symbol, fltk.Group.default_style.box.?);
-    try expectEqual(fltk.Style.default.button_box.?, fltk.Popup.box);
-    try expectEqual(0x406080, fltk.Color.gray75.pixel());
-    try expect(!fltk.Style.draw_boxes_inactive);
+    try expectEqual(15, flitz.Input.default_style.get(.text_size));
+    try expectEqual(-1, flitz.Style.default.get(.leading));
+    try expectEqual(.engraved, flitz.Style.default.get(.label_type));
+    try expectEqual(&flitz.boxes.thin_up.symbol, flitz.Button.check_style.button_box.?);
+    try expectEqual(&flitz.boxes.none.symbol, flitz.Group.default_style.box.?);
+    try expectEqual(flitz.Style.default.button_box.?, flitz.Popup.box);
+    try expectEqual(0x406080, flitz.Color.gray75.pixel());
+    try expect(!flitz.Style.draw_boxes_inactive);
     // One that was not shown meanwhile.
     try hidden.show();
     try app.check();
     try expectEqual(button.widget.rect, buttons[1].widget.rect);
 
     // Another one takes its place, and leaves nothing of it.
-    const other: *fltk.Theme = try .parse("[Input]\ncolor = #123456\n", &.{}, null);
+    const other: *flitz.Theme = try .parse("[Input]\ncolor = #123456\n", &.{}, null);
     var other_is_there = true;
     defer if (other_is_there) other.deinit();
     other.apply();
-    try expectEqual(&fltk.boxes.up.symbol, fltk.Popup.box);
-    try expectEqual(12, fltk.Style.default.get(.text_size));
+    try expectEqual(&flitz.boxes.up.symbol, flitz.Popup.box);
+    try expectEqual(12, flitz.Style.default.get(.text_size));
     theme.remove(); // It is not in use.
-    try expectEqual(other, fltk.Theme.current.?);
+    try expectEqual(other, flitz.Theme.current.?);
     is_there = false;
     theme.deinit();
     other_is_there = false;
     other.deinit();
-    try expectEqual(null, fltk.Theme.current);
+    try expectEqual(null, flitz.Theme.current);
     try testing.expectEqual(others, stylesNow(&after));
-    try testing.expectEqualSlices(fltk.Style, &before, &after);
+    try testing.expectEqualSlices(flitz.Style, &before, &after);
     // And it looks as before if the window has its old size.
     window.widget().resize(.init(0, 0, old_size.w + 2 * old_size.x, old_size.h + 2 * old_size.y));
     try app.check();
@@ -9144,7 +9145,7 @@ test "a theme changes widgets that are there, and can be taken away again" {
 test "layout: every kind of widget gets the size it measures in a theme" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const gpa = testing.allocator;
     const patch = try flatPatch(gpa, 7, .{ 200, 200, 200 });
     defer gpa.free(patch);
@@ -9152,14 +9153,14 @@ test "layout: every kind of widget gets the size it measures in a theme" {
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(gpa);
     try text.appendSlice(gpa, "[default]\ntext_size = 17\nlabel_size = 15\nleading = 5\ntext_font = times\n");
-    for (fltk.Theme.styles) |named| {
+    for (flitz.Theme.styles) |named| {
         // The test knows where the first widget begins.
         if (std.mem.eql(u8, named.name, "Window")) continue;
         try text.print(gpa, "[{s}]\n", .{named.name});
-        if (named.style.box) |b| if (b != &fltk.boxes.none.symbol) try text.appendSlice(gpa, "box = a.png\n");
-        if (named.style.button_box) |b| if (b != &fltk.boxes.none.symbol) try text.appendSlice(gpa, "button_box = a.png\n");
+        if (named.style.box) |b| if (b != &flitz.boxes.none.symbol) try text.appendSlice(gpa, "box = a.png\n");
+        if (named.style.button_box) |b| if (b != &flitz.boxes.none.symbol) try text.appendSlice(gpa, "button_box = a.png\n");
     }
-    const theme: *fltk.Theme = try .parse(text.items, &.{.{ .name = "a.png", .bytes = patch }}, null);
+    const theme: *flitz.Theme = try .parse(text.items, &.{.{ .name = "a.png", .bytes = patch }}, null);
     defer theme.deinit();
     const plain = try checkEveryWidget(null);
     defer gpa.free(plain);
@@ -9176,39 +9177,39 @@ test "layout: every kind of widget gets the size it measures in a theme" {
 }
 
 /// Widgets with places of their own, that nothing but the theme makes to look for theirs again.
-fn drawFixedWidgets(change: ?struct { theme: *fltk.Theme, stays: bool }) ![]u32 {
-    const window: *fltk.Window = try .create(620, 420, "test");
+fn drawFixedWidgets(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32 {
+    const window: *flitz.Window = try .create(620, 420, "test");
     defer window.destroy();
     const g = &window.group;
-    const inner: *fltk.Group = try .create(g, .init(0, 0, 620, 420), "");
-    const list: *fltk.Browser = try .create(inner, .init(10, 10, 140, 120), "");
+    const inner: *flitz.Group = try .create(g, .init(0, 0, 620, 420), "");
+    const list: *flitz.Browser = try .create(inner, .init(10, 10, 140, 120), "");
     for (0..12) |i| _ = try list.add(if (i % 2 == 0) "Even" else "Odd and longer than others");
-    const text: *fltk.TextDisplay = try .createEditor(inner, .init(160, 10, 140, 120), "");
+    const text: *flitz.TextDisplay = try .createEditor(inner, .init(160, 10, 140, 120), "");
     text.showLineNumbers(true);
     try text.buffer.setText("some words to wrap\nand\nmore\nlines\nthan\nfit\nin\nhere\n");
-    const table: *fltk.Table = try .create(inner, .init(310, 10, 140, 120), "");
+    const table: *flitz.Table = try .create(inner, .init(310, 10, 140, 120), "");
     try table.setColumns(&.{ .{ .label = "One", .width = 50 }, .{ .label = "Two", .width = 90 } });
-    const tabs: *fltk.TabGroup = try .create(inner, .init(460, 10, 150, 120));
-    const card: *fltk.Group = try .create(&tabs.group, .{}, "Card");
-    _ = try fltk.Button.create(card, .init(5, 5, 60, 25), "On it");
-    const scroll: *fltk.ScrollGroup = try .create(inner, .init(10, 140, 140, 120), "");
-    _ = try fltk.Button.create(scroll.content, .init(0, 0, 100, 300), "tall");
-    const combo: *fltk.ComboBox = try .create(inner, .init(160, 140, 140, 30), "");
+    const tabs: *flitz.TabGroup = try .create(inner, .init(460, 10, 150, 120));
+    const card: *flitz.Group = try .create(&tabs.group, .{}, "Card");
+    _ = try flitz.Button.create(card, .init(5, 5, 60, 25), "On it");
+    const scroll: *flitz.ScrollGroup = try .create(inner, .init(10, 140, 140, 120), "");
+    _ = try flitz.Button.create(scroll.content, .init(0, 0, 100, 300), "tall");
+    const combo: *flitz.ComboBox = try .create(inner, .init(160, 140, 140, 30), "");
     try combo.add("One");
-    const number: *fltk.ValueInput = try .create(inner, .init(160, 180, 140, 30), "");
+    const number: *flitz.ValueInput = try .create(inner, .init(160, 180, 140, 30), "");
     try number.setValue(12);
-    const both: *fltk.ValueSlider = try .create(.horizontal, inner, .init(160, 220, 140, 30), "");
+    const both: *flitz.ValueSlider = try .create(.horizontal, inner, .init(160, 220, 140, 30), "");
     both.slider.setValue(0.5);
-    const notes: *fltk.Input = try .create(inner, .init(310, 140, 140, 120), "");
+    const notes: *flitz.Input = try .create(inner, .init(310, 140, 140, 120), "");
     notes.kind = .word_wrap;
     try notes.setText("Some words that take more than one line of this field.");
-    const file: *fltk.FileInput = try .create(inner, .init(460, 140, 150, 45), "");
+    const file: *flitz.FileInput = try .create(inner, .init(460, 140, 150, 45), "");
     try file.input.setText("/a/b/c.txt");
-    const help: *fltk.HelpView = try .create(inner, .init(10, 270, 290, 140), "");
+    const help: *flitz.HelpView = try .create(inner, .init(10, 270, 290, 140), "");
     try help.setText("<h1>Title</h1><p>Some words that have to be wrapped in here.<ul><li>One<li>Two</ul>");
-    const terminal: *fltk.AnsiWidget = try .create(inner, .init(310, 270, 140, 140), "");
+    const terminal: *flitz.AnsiWidget = try .create(inner, .init(310, 270, 140, 140), "");
     try terminal.print("Some text\n");
-    const ok: *fltk.Button = try .create(inner, .init(460, 270, 100, 30), "OK");
+    const ok: *flitz.Button = try .create(inner, .init(460, 270, 100, 30), "OK");
     try window.show();
     _ = ok.widget.takeFocus();
     try app.check();
@@ -9229,11 +9230,11 @@ fn drawFixedWidgets(change: ?struct { theme: *fltk.Theme, stays: bool }) ![]u32 
 test "a theme reaches what is in widgets that keep their size" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const gpa = testing.allocator;
     const patch = try flatPatch(gpa, 7, .{ 200, 200, 200 });
     defer gpa.free(patch);
-    const theme: *fltk.Theme = try .parse("[default]\ntext_size = 17\nlabel_size = 15\nleading = 5\nbox = a.png\n", &.{.{ .name = "a.png", .bytes = patch }}, null);
+    const theme: *flitz.Theme = try .parse("[default]\ntext_size = 17\nlabel_size = 15\nleading = 5\nbox = a.png\n", &.{.{ .name = "a.png", .bytes = patch }}, null);
     defer theme.deinit();
     const plain = try drawFixedWidgets(null);
     defer gpa.free(plain);
@@ -9251,22 +9252,22 @@ test "a theme reaches what is in widgets that keep their size" {
 test "mistakes in themes" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const gpa = testing.allocator;
     const patch = try flatPatch(gpa, 3, .{ 1, 2, 3 });
     defer gpa.free(patch);
-    var tiny: fltk.Surface = .{};
+    var tiny: flitz.Surface = .{};
     defer tiny.deinit(gpa);
     try tiny.resize(gpa, 2, 2);
     @memset(tiny.pixels, 0);
-    const small = try fltk.png.encode(gpa, &tiny);
+    const small = try flitz.png.encode(gpa, &tiny);
     defer gpa.free(small);
-    const files = [_]fltk.Theme.File{
+    const files = [_]flitz.Theme.File{
         .{ .name = "good.png", .bytes = patch },                           .{ .name = "junk.png", .bytes = "junk" },
         .{ .name = "small.png", .bytes = small },                          .{ .name = "half.png", .bytes = patch },
         .{ .name = "half-focus.png", .bytes = patch[0 .. patch.len / 2] },
     };
-    var before: [fltk.Theme.styles.len]fltk.Style = undefined;
+    var before: [flitz.Theme.styles.len]flitz.Style = undefined;
     const others = stylesNow(&before);
     const Case = struct { []const u8, []const u8 };
     for ([_]Case{
@@ -9293,66 +9294,66 @@ test "mistakes in themes" {
         .{ "density = 0", "theme.txt:1: 0 is not from 0.25 to 16" },
         .{ "fade_inactive = maybe", "theme.txt:1: neither yes nor no: maybe" },
     }) |case| {
-        var problem: fltk.Theme.Problem = .{};
-        try testing.expectError(error.InvalidTheme, fltk.Theme.parse(case[0], &files, &problem));
+        var problem: flitz.Theme.Problem = .{};
+        try testing.expectError(error.InvalidTheme, flitz.Theme.parse(case[0], &files, &problem));
         var buffer: [300]u8 = undefined;
         try testing.expectEqualStrings(case[1], try std.fmt.bufPrint(&buffer, "{f}", .{problem}));
     }
     // More than there is room for.
     const long: [500]u8 = @splat('x');
-    var problem: fltk.Theme.Problem = .{};
-    try testing.expectError(error.InvalidTheme, fltk.Theme.parse(&long, &.{}, &problem));
+    var problem: flitz.Theme.Problem = .{};
+    try testing.expectError(error.InvalidTheme, flitz.Theme.parse(&long, &.{}, &problem));
     try expect(100 < problem.text().len);
     // Cut off anywhere, and without memory at any time.
-    const good = [_]fltk.Theme.File{ .{ .name = "button.png", .bytes = patch }, .{ .name = "field.PNG", .bytes = patch } };
-    for (0..theme_text.len) |n| if (fltk.Theme.parse(theme_text[0..n], &good, null)) |t| t.deinit() else |_| {};
+    const good = [_]flitz.Theme.File{ .{ .name = "button.png", .bytes = patch }, .{ .name = "field.PNG", .bytes = patch } };
+    for (0..theme_text.len) |n| if (flitz.Theme.parse(theme_text[0..n], &good, null)) |t| t.deinit() else |_| {};
     app.gpa = gpa;
     for (0..1000) |n| {
         var failing: std.testing.FailingAllocator = .init(gpa, .{ .fail_index = n });
         app.gpa = failing.allocator();
         defer app.gpa = gpa;
-        const t = fltk.Theme.parse(theme_text, &good, null) catch |err| {
+        const t = flitz.Theme.parse(theme_text, &good, null) catch |err| {
             try expectEqual(error.OutOfMemory, err);
             continue;
         };
         t.deinit();
         break;
     } else return error.TestUnexpectedResult;
-    var after: [fltk.Theme.styles.len]fltk.Style = undefined;
+    var after: [flitz.Theme.styles.len]flitz.Style = undefined;
     try testing.expectEqual(others, stylesNow(&after));
-    try testing.expectEqualSlices(fltk.Style, &before, &after);
+    try testing.expectEqualSlices(flitz.Style, &before, &after);
 }
 
 test "a theme in a directory" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const gpa = testing.allocator;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const patch = try flatPatch(gpa, 6, .{ 1, 2, 3 });
     defer gpa.free(patch);
     const path = ".zig-cache/tmp/" ++ tmp.sub_path;
-    var problem: fltk.Theme.Problem = .{};
-    try testing.expectError(error.InvalidTheme, fltk.Theme.load(path, &problem));
+    var problem: flitz.Theme.Problem = .{};
+    try testing.expectError(error.InvalidTheme, flitz.Theme.load(path, &problem));
     try expect(std.mem.startsWith(u8, problem.text(), "there is no theme.txt in "));
-    try testing.expectError(error.InvalidTheme, fltk.Theme.load(path ++ "/missing", &problem));
+    try testing.expectError(error.InvalidTheme, flitz.Theme.load(path ++ "/missing", &problem));
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "theme.txt", .data = "density = 2\n[default]\nbox = a.png\n" });
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "a.png", .data = patch });
-    const theme: *fltk.Theme = try .load(path, &problem);
+    const theme: *flitz.Theme = try .load(path, &problem);
     defer theme.deinit();
     theme.apply();
     // Two pixels for each unit.
-    try expectEqual(3, fltk.Style.default.get(.box).insets.left);
+    try expectEqual(3, flitz.Style.default.get(.box).insets.left);
 }
 
 /// Many rows with a check button, a field and a button that removes the row.
 const Tasks = struct {
-    browser: *fltk.Browser = undefined,
+    browser: *flitz.Browser = undefined,
     names: std.ArrayList(u32) = .empty,
     done: std.ArrayList(bool) = .empty,
     typed: std.AutoHashMapUnmanaged(u32, u8) = .empty,
-    stamp: *fltk.Widget,
+    stamp: *flitz.Widget,
     made: u32 = 0,
     filled: u32 = 0,
     reports: u32 = 0,
@@ -9368,24 +9369,24 @@ const Tasks = struct {
     fn children(context: *anyopaque, path: []const u32) ?usize {
         return if (path.len == 0) from(context).names.items.len else null;
     }
-    fn get(context: *anyopaque, _: []const u32) error{OutOfMemory}!*fltk.Widget {
+    fn get(context: *anyopaque, _: []const u32) error{OutOfMemory}!*flitz.Widget {
         return from(context).stamp;
     }
-    fn create(context: *anyopaque, g: *fltk.Group) error{OutOfMemory}!*fltk.Widget {
+    fn create(context: *anyopaque, g: *flitz.Group) error{OutOfMemory}!*flitz.Widget {
         const t = from(context);
         t.made += 1;
-        const line: *fltk.Group = try .create(g, .{}, "");
-        const check: *fltk.Button = try .createCheck(line, .{}, "");
+        const line: *flitz.Group = try .create(g, .{}, "");
+        const check: *flitz.Button = try .createCheck(line, .{}, "");
         check.widget.setCallback(checked, t);
-        const input: *fltk.Input = try .create(line, .{}, "");
+        const input: *flitz.Input = try .create(line, .{}, "");
         input.widget.when = .{ .release = true };
         input.widget.setCallback(edited, t);
-        const remove: *fltk.Button = try .create(line, .{}, "Remove");
+        const remove: *flitz.Button = try .create(line, .{}, "Remove");
         remove.widget.setCallback(removed, t);
-        try line.setLayout(fltk.layout.row(&.{ fltk.layout.fixed(check), fltk.layout.grow(input), fltk.layout.fixed(remove) }), .{ .border = 0 });
+        try line.setLayout(flitz.layout.row(&.{ flitz.layout.fixed(check), flitz.layout.grow(input), flitz.layout.fixed(remove) }), .{ .border = 0 });
         return &line.widget;
     }
-    fn fill(context: *anyopaque, path: []const u32, w: *fltk.Widget) error{OutOfMemory}!void {
+    fn fill(context: *anyopaque, path: []const u32, w: *flitz.Widget) error{OutOfMemory}!void {
         const t = from(context);
         t.filled += 1;
         const parts = w.asGroup().?.children.items;
@@ -9393,34 +9394,34 @@ const Tasks = struct {
         var buffer: [20]u8 = undefined;
         const name = t.names.items[path[0]];
         try parts[2].copyLabel(std.fmt.bufPrint(&buffer, "Remove {d}", .{name}) catch unreachable);
-        const input: *fltk.Input = @alignCast(@fieldParentPtr("widget", parts[1]));
+        const input: *flitz.Input = @alignCast(@fieldParentPtr("widget", parts[1]));
         const text: []const u8 = if (t.typed.getPtr(name)) |c| c[0..1] else "";
         if (!std.mem.eql(u8, text, input.text())) try input.setText(text);
     }
-    fn row(t: *Tasks, w: *const fltk.Widget) u32 {
+    fn row(t: *Tasks, w: *const flitz.Widget) u32 {
         return t.browser.find(w).?.path()[0];
     }
-    fn checked(w: *fltk.Widget, data: ?*anyopaque) void {
+    fn checked(w: *flitz.Widget, data: ?*anyopaque) void {
         const t = from(data);
         t.done.items[t.row(w)] = w.flags.state;
     }
-    fn edited(w: *fltk.Widget, data: ?*anyopaque) void {
+    fn edited(w: *flitz.Widget, data: ?*anyopaque) void {
         const t = from(data);
         t.reports += 1;
-        const input: *fltk.Input = @alignCast(@fieldParentPtr("widget", w));
+        const input: *flitz.Input = @alignCast(@fieldParentPtr("widget", w));
         t.typed.put(testing.allocator, t.names.items[t.row(w)], input.text()[0]) catch unreachable;
     }
-    fn removed(w: *fltk.Widget, data: ?*anyopaque) void {
+    fn removed(w: *flitz.Widget, data: ?*anyopaque) void {
         const t = from(data);
         const i = t.row(w);
         _ = t.names.orderedRemove(i);
         _ = t.done.orderedRemove(i);
         t.browser.rowsChanged();
     }
-    const vtable: fltk.Browser.Source.VTable = .{ .children = children, .item = get, .widgets = &.{ .create = create, .fill = fill } };
+    const vtable: flitz.Browser.Source.VTable = .{ .children = children, .item = get, .widgets = &.{ .create = create, .fill = fill } };
 
     /// The part of a row that is in sight.
-    fn part(t: *Tasks, name: u32, i: usize) ?*fltk.Widget {
+    fn part(t: *Tasks, name: u32, i: usize) ?*flitz.Widget {
         for (t.browser.items.children.items) |line| {
             if (!line.visible()) continue;
             const mark = t.browser.find(line) orelse continue;
@@ -9439,10 +9440,10 @@ const Tasks = struct {
 test "rows of a source with widgets that work" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(320, 220, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(320, 220, "test");
     defer window.destroy();
-    const stamp: *fltk.Item = try .create(&window.group, "row", null);
+    const stamp: *flitz.Item = try .create(&window.group, "row", null);
     defer stamp.widget.destroy();
     window.group.remove(&stamp.widget);
     var t: Tasks = .{ .stamp = &stamp.widget };
@@ -9452,7 +9453,7 @@ test "rows of a source with widgets that work" {
         try t.names.append(testing.allocator, @intCast(i));
         try t.done.append(testing.allocator, false);
     }
-    const b: *fltk.Browser = try .create(&window.group, .init(10, 10, 300, 200), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(10, 10, 300, 200), "");
     t.browser = b;
     b.source = .{ .context = &t, .vtable = &Tasks.vtable, .flat = true };
     try window.show();
@@ -9472,7 +9473,7 @@ test "rows of a source with widgets that work" {
     try expect(t.done.items[1] and !t.done.items[0] and !t.done.items[2]);
     try expectEqual(1, b.current.?.path()[0]);
     try expect(t.part(1, 0).?.takeFocus());
-    for ([_]fltk.event.Key{ .end, .page_up, .page_up, .home }) |key| try press(&s, window, key, "");
+    for ([_]flitz.event.Key{ .end, .page_up, .page_up, .home }) |key| try press(&s, window, key, "");
     try expect(t.part(1, 0).?.flags.state and !t.part(0, 0).?.flags.state);
     // One for a row that is busy, one that has just lost it.
     try expect(t.made <= shown + 2);
@@ -9509,12 +9510,12 @@ test "rows of a source with widgets that work" {
         if (400 < i) break;
         // Still in its row, out of sight.
         if (i == 2) continue;
-        const input: *fltk.Input = @alignCast(@fieldParentPtr("widget", w));
+        const input: *flitz.Input = @alignCast(@fieldParentPtr("widget", w));
         try expectText("", input.text());
     };
     try wheel(&s, window, 50, 50, -200);
     try app.check();
-    const again: *fltk.Input = @alignCast(@fieldParentPtr("widget", t.part(2, 1).?));
+    const again: *flitz.Input = @alignCast(@fieldParentPtr("widget", t.part(2, 1).?));
     try expectText("x", again.text());
 
     // A button that is held stays with its row, and works on that one.
@@ -9574,12 +9575,12 @@ test "rows of a source with widgets that work" {
     try testing.expectEqualSlices(u32, alone, window.surface.pixels);
 
     // Other styles, as from a theme, give all rows another height.
-    const old_size = fltk.Style.default.label_size;
-    fltk.Style.default.label_size = 24;
+    const old_size = flitz.Style.default.label_size;
+    flitz.Style.default.label_size = 24;
     app.restyle();
-    defer fltk.Style.default.label_size = old_size;
+    defer flitz.Style.default.label_size = old_size;
     try app.check();
-    fltk.Style.default.label_size = old_size;
+    flitz.Style.default.label_size = old_size;
     const higher = @divExact(b.area.content.h, @as(i32, @intCast(t.names.items.len)));
     try expect(high < higher);
     app.restyle();
@@ -9606,7 +9607,7 @@ test "rows of a source with widgets that work" {
 
 /// A tree whose leaves have a check button.
 const Leaves = struct {
-    folder: *fltk.Widget,
+    folder: *flitz.Widget,
     open: [3]bool = @splat(false),
     on: [3][4]bool = @splat(@splat(false)),
 
@@ -9620,21 +9621,21 @@ const Leaves = struct {
             else => null,
         };
     }
-    fn get(context: *anyopaque, path: []const u32) error{OutOfMemory}!*fltk.Widget {
+    fn get(context: *anyopaque, path: []const u32) error{OutOfMemory}!*flitz.Widget {
         const l = from(context);
         l.folder.flags.state = path.len == 1 and l.open[path[0]];
         return l.folder;
     }
-    fn flagsChanged(context: *anyopaque, path: []const u32, w: *fltk.Widget) void {
+    fn flagsChanged(context: *anyopaque, path: []const u32, w: *flitz.Widget) void {
         if (path.len == 1) from(context).open[path[0]] = w.flags.state;
     }
     fn has(_: *anyopaque, path: []const u32) bool {
         return path.len == 2;
     }
-    fn create(_: *anyopaque, g: *fltk.Group) error{OutOfMemory}!*fltk.Widget {
-        return &(try fltk.Button.createCheck(g, .{}, "Leaf")).widget;
+    fn create(_: *anyopaque, g: *flitz.Group) error{OutOfMemory}!*flitz.Widget {
+        return &(try flitz.Button.createCheck(g, .{}, "Leaf")).widget;
     }
-    fn fill(context: *anyopaque, path: []const u32, w: *fltk.Widget) error{OutOfMemory}!void {
+    fn fill(context: *anyopaque, path: []const u32, w: *flitz.Widget) error{OutOfMemory}!void {
         _ = w.setState(from(context).on[path[0]][path[1]]);
     }
 };
@@ -9642,15 +9643,15 @@ const Leaves = struct {
 test "a tree from a source with widgets in some rows" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 300, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 300, "test");
     defer window.destroy();
-    const stamp: *fltk.Item = try .create(&window.group, "Folder", null);
+    const stamp: *flitz.Item = try .create(&window.group, "Folder", null);
     defer stamp.widget.destroy();
     window.group.remove(&stamp.widget);
     var leaves: Leaves = .{ .folder = &stamp.widget };
     leaves.on[1][2] = true;
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 200, 300), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 300), "");
     b.source = .{ .context = &leaves, .vtable = &.{
         .children = Leaves.children,
         .item = Leaves.get,
@@ -9688,12 +9689,12 @@ test "a tree from a source with widgets in some rows" {
 test "the arrow keys keep what was chosen in a browser row" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 200, 200), "");
-    const check: *fltk.Button = try .createCheck(b.items, .{}, "Check");
-    const choice: *fltk.Menu = try .create(.choice, b.items, .{}, "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 200), "");
+    const check: *flitz.Button = try .createCheck(b.items, .{}, "Check");
+    const choice: *flitz.Menu = try .create(.choice, b.items, .{}, "");
     for ([_][]const u8{ "One", "Two", "Three" }) |name| _ = try choice.add(name, null, null);
     choice.setValue(2);
     try window.show();
@@ -9712,8 +9713,8 @@ const EditTable = struct {
 
     list: std.ArrayList(Row) = .empty,
     edits: u32 = 0,
-    last: fltk.Table.Place = .{ .row = 0, .column = 0 },
-    table: *fltk.Table = undefined,
+    last: flitz.Table.Place = .{ .row = 0, .column = 0 },
+    table: *flitz.Table = undefined,
     text: [40]u8 = undefined,
     then: enum { nothing, sort, remove } = .nothing,
 
@@ -9723,7 +9724,7 @@ const EditTable = struct {
     fn rows(context: *anyopaque) usize {
         return from(context).list.items.len;
     }
-    fn cell(context: *anyopaque, row: usize, column: usize) error{OutOfMemory}!fltk.Table.Cell {
+    fn cell(context: *anyopaque, row: usize, column: usize) error{OutOfMemory}!flitz.Table.Cell {
         const m = from(context);
         const r = &m.list.items[row];
         return switch (column) {
@@ -9762,7 +9763,7 @@ const EditTable = struct {
         }
         return true;
     }
-    fn callback(_: *fltk.Widget, data: ?*anyopaque) void {
+    fn callback(_: *flitz.Widget, data: ?*anyopaque) void {
         const m = from(data.?);
         calls += 1;
         if (m.table.reason == .column) std.mem.reverse(Row, m.list.items);
@@ -9775,7 +9776,7 @@ const EditTable = struct {
 test "editing the cells of a table" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const gpa = testing.allocator;
     var m: EditTable = .{};
     defer m.list.deinit(gpa);
@@ -9784,10 +9785,10 @@ test "editing the cells of a table" {
         _ = std.fmt.bufPrint(&r.name, "row{d}", .{i}) catch unreachable;
         try m.list.append(gpa, r);
     }
-    const window: *fltk.Window = try .create(320, 240, "test");
+    const window: *flitz.Window = try .create(320, 240, "test");
     defer window.destroy();
-    const t: *fltk.Table = try .create(&window.group, .init(10, 10, 300, 180), "");
-    const other: *fltk.Input = try .create(&window.group, .init(100, 200, 100, 25), "");
+    const t: *flitz.Table = try .create(&window.group, .init(10, 10, 300, 180), "");
+    const other: *flitz.Input = try .create(&window.group, .init(100, 200, 100, 25), "");
     m.table = t;
     t.row_height = 20;
     try t.setColumns(&.{
@@ -9803,14 +9804,14 @@ test "editing the cells of a table" {
     const x = t.group.widget.rect.x + t.area.view.x + 20;
     const y = t.group.widget.rect.y + t.area.view.y + 10;
     const Do = struct {
-        fn twice(setup: *Setup, w: *fltk.Window, at_x: i32, at_y: i32) !void {
+        fn twice(setup: *Setup, w: *flitz.Window, at_x: i32, at_y: i32) !void {
             for (0..2) |_| {
                 try setup.headless.click(w, at_x, at_y);
                 try app.check();
             }
         }
         /// Over all that is there, as it is selected at first.
-        fn typed(setup: *Setup, w: *fltk.Window, text: []const u8) !void {
+        fn typed(setup: *Setup, w: *flitz.Window, text: []const u8) !void {
             for (0..text.len) |i| try setup.headless.post(w, .{ .key = .{ .key = .char(text[i]), .down = true, .text = text[i .. i + 1] } });
             try app.check();
         }
@@ -9818,7 +9819,7 @@ test "editing the cells of a table" {
 
     // A double click opens the field where the cell is, and enter keeps the text.
     try Do.twice(&s, window, x, y + 20);
-    try expectEqual(fltk.Table.Place{ .row = 1, .column = 0 }, t.editing.?);
+    try expectEqual(flitz.Table.Place{ .row = 1, .column = 0 }, t.editing.?);
     const field = &t.editor.?.widget;
     try expect(app.focus() == field);
     try expect(field.rect.eql(.init(t.area.view.x, t.area.view.y + 20, 90, 20)));
@@ -9860,24 +9861,24 @@ test "editing the cells of a table" {
     try Do.typed(&s, window, "two");
     try press(&s, window, .tab, "");
     try expectText("two", m.name(2));
-    try expectEqual(fltk.Table.Place{ .row = 2, .column = 2 }, t.editing.?);
+    try expectEqual(flitz.Table.Place{ .row = 2, .column = 2 }, t.editing.?);
     // Without what is only there to be read.
     try expectText("4", t.editor.?.text());
     try press(&s, window, .tab, "");
     // Row 3 has a fixed name.
-    try expectEqual(fltk.Table.Place{ .row = 3, .column = 2 }, t.editing.?);
+    try expectEqual(flitz.Table.Place{ .row = 3, .column = 2 }, t.editing.?);
     try expectEqual(3, t.current.?);
     try hold(&s, window, .tab, .{ .shift = true });
-    try expectEqual(fltk.Table.Place{ .row = 2, .column = 2 }, t.editing.?);
+    try expectEqual(flitz.Table.Place{ .row = 2, .column = 2 }, t.editing.?);
     try press(&s, window, .down, "");
     try press(&s, window, .down, "");
-    try expectEqual(fltk.Table.Place{ .row = 4, .column = 2 }, t.editing.?);
+    try expectEqual(flitz.Table.Place{ .row = 4, .column = 2 }, t.editing.?);
 
     // Only numbers can be typed, and the program may refuse one.
     const before = m.edits;
     try Do.typed(&s, window, "7x");
     try expectText("7", t.editor.?.text());
-    for ([_]fltk.event.Key{ .enter, .tab, .down }) |key| {
+    for ([_]flitz.event.Key{ .enter, .tab, .down }) |key| {
         try press(&s, window, key, "");
         try expectEqual(4, t.editing.?.row);
         try expect(app.focus() == field);
@@ -9997,7 +9998,7 @@ const Orders = struct {
     const Order = struct { number: u32, text: u8 = 0, is_paid: bool = false, way: u8 = 0, name: u8 = 'n' };
 
     list: std.ArrayList(Order) = .empty,
-    table: *fltk.Table = undefined,
+    table: *flitz.Table = undefined,
     made: u32 = 0,
     filled: u32 = 0,
     reports: u32 = 0,
@@ -10009,7 +10010,7 @@ const Orders = struct {
     fn rows(context: *anyopaque) usize {
         return from(context).list.items.len;
     }
-    fn cell(context: *anyopaque, row: usize, column: usize) error{OutOfMemory}!fltk.Table.Cell {
+    fn cell(context: *anyopaque, row: usize, column: usize) error{OutOfMemory}!flitz.Table.Cell {
         const order = &from(context).list.items[row];
         return switch (column) {
             0 => .{ .text = (&order.name)[0..1] },
@@ -10029,33 +10030,33 @@ const Orders = struct {
     fn has(context: *anyopaque, row: usize, column: usize) bool {
         return column != 5 or from(context).list.items[row].number != 3;
     }
-    fn create(context: *anyopaque, g: *fltk.Group, column: usize) error{OutOfMemory}!*fltk.Widget {
+    fn create(context: *anyopaque, g: *flitz.Group, column: usize) error{OutOfMemory}!*flitz.Widget {
         from(context).made += 1;
         const w = switch (column) {
             1 => input: {
-                const input: *fltk.Input = try .create(g, .{}, "");
+                const input: *flitz.Input = try .create(g, .{}, "");
                 input.widget.when = .{ .release = true };
                 break :input &input.widget;
             },
-            2 => &(try fltk.Button.createCheck(g, .{}, "")).widget,
+            2 => &(try flitz.Button.createCheck(g, .{}, "")).widget,
             3 => choice: {
-                const menu: *fltk.Menu = try .create(.choice, g, .{}, "");
+                const menu: *flitz.Menu = try .create(.choice, g, .{}, "");
                 for ([_][]const u8{ "train", "ship", "bicycle" }) |name| _ = try menu.add(name, null, null);
                 break :choice &menu.group.widget;
             },
-            4 => &(try fltk.ProgressBar.create(.horizontal, g, .{}, "")).widget,
-            else => &(try fltk.Button.create(g, .{}, "Remove")).widget,
+            4 => &(try flitz.ProgressBar.create(.horizontal, g, .{}, "")).widget,
+            else => &(try flitz.Button.create(g, .{}, "Remove")).widget,
         };
         w.setCallback(used, context);
         return w;
     }
-    fn fill(context: *anyopaque, row: usize, column: usize, w: *fltk.Widget) error{OutOfMemory}!void {
+    fn fill(context: *anyopaque, row: usize, column: usize, w: *flitz.Widget) error{OutOfMemory}!void {
         const o = from(context);
         o.filled += 1;
         const order = &o.list.items[row];
         switch (column) {
             1 => {
-                const input: *fltk.Input = @alignCast(@fieldParentPtr("widget", w));
+                const input: *flitz.Input = @alignCast(@fieldParentPtr("widget", w));
                 const text: []const u8 = if (order.text == 0) "" else (&order.text)[0..1];
                 if (!std.mem.eql(u8, text, input.text())) try input.setText(text);
             },
@@ -10063,14 +10064,14 @@ const Orders = struct {
             else => {},
         }
     }
-    fn used(w: *fltk.Widget, data: ?*anyopaque) void {
+    fn used(w: *flitz.Widget, data: ?*anyopaque) void {
         const o = from(data);
         const place = o.table.placeOf(w) orelse return;
         const order = &o.list.items[place.row];
         o.reports += 1;
         switch (place.column) {
             1 => {
-                const input: *fltk.Input = @alignCast(@fieldParentPtr("widget", w));
+                const input: *flitz.Input = @alignCast(@fieldParentPtr("widget", w));
                 order.text = if (input.text().len == 0) 0 else input.text()[0];
             },
             2 => order.is_paid = w.flags.state,
@@ -10081,9 +10082,9 @@ const Orders = struct {
             else => {},
         }
     }
-    const kit: fltk.Table.Source.Widgets = .{ .create = create, .fill = fill, .has = has };
-    const vtable: fltk.Table.Source.VTable = .{ .rows = rows, .cell = cell, .edit = edit, .widgets = &kit };
-    const columns = [_]fltk.Table.Column{
+    const kit: flitz.Table.Source.Widgets = .{ .create = create, .fill = fill, .has = has };
+    const vtable: flitz.Table.Source.VTable = .{ .rows = rows, .cell = cell, .edit = edit, .widgets = &kit };
+    const columns = [_]flitz.Table.Column{
         .{ .label = "Name", .width = 40, .editable = true },
         .{ .label = "Note", .width = 60, .widgets = true },
         .{ .label = "Paid", .widgets = true, .alignment = .center },
@@ -10092,17 +10093,17 @@ const Orders = struct {
         .{ .widgets = true },
     };
 
-    fn start(o: *Orders, parent: *fltk.Group, rect: fltk.Rectangle, count: usize) !void {
+    fn start(o: *Orders, parent: *flitz.Group, rect: flitz.Rectangle, count: usize) !void {
         for (0..count) |i| try o.list.append(testing.allocator, .{ .number = @intCast(i) });
         o.table = try .create(parent, rect, "");
         try o.table.setColumns(&columns);
         try o.table.setSource(.{ .context = o, .vtable = &vtable });
     }
-    fn part(o: *Orders, number: u32, column: usize) ?*fltk.Widget {
+    fn part(o: *Orders, number: u32, column: usize) ?*flitz.Widget {
         for (o.list.items, 0..) |order, row| if (order.number == number) return o.table.widgetAt(row, column);
         return null;
     }
-    fn click(o: *Orders, s: *Setup, w: *const fltk.Widget) !void {
+    fn click(o: *Orders, s: *Setup, w: *const flitz.Widget) !void {
         const at = o.table.group.widget.rect;
         try s.headless.click(o.table.group.widget.topWindow().?, at.x + w.rect.x + @divTrunc(w.rect.w, 2), at.y + w.rect.y + @divTrunc(w.rect.h, 2));
         try app.check();
@@ -10112,8 +10113,8 @@ const Orders = struct {
 test "a table with widgets in its cells" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(440, 220, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(440, 220, "test");
     defer window.destroy();
     var o: Orders = .{};
     defer o.list.deinit(testing.allocator);
@@ -10148,7 +10149,7 @@ test "a table with widgets in its cells" {
     try expect(o.list.items[1].is_paid and !o.list.items[0].is_paid and !o.list.items[2].is_paid);
     try expectEqual(1, t.current.?);
     try expect(o.part(1, 2).?.takeFocus());
-    for ([_]fltk.event.Key{ .end, .page_up, .home }) |key| try press(&s, window, key, "");
+    for ([_]flitz.event.Key{ .end, .page_up, .home }) |key| try press(&s, window, key, "");
     try expect(app.focus() == o.part(0, 2).?);
     try expect(o.part(1, 2).?.flags.state and !o.part(0, 2).?.flags.state);
     try expect(o.made <= 5 * (shown + 2));
@@ -10160,7 +10161,7 @@ test "a table with widgets in its cells" {
     try expect(!try t.startEdit(2, 4) and try t.startEdit(2, 0));
     // Tab goes over it to the next name.
     try press(&s, window, .tab, "");
-    try expectEqual(fltk.Table.Place{ .row = 3, .column = 0 }, t.editing.?);
+    try expectEqual(flitz.Table.Place{ .row = 3, .column = 0 }, t.editing.?);
     try press(&s, window, .escape, "");
     try expectEqual(3, t.current.?);
 
@@ -10168,7 +10169,7 @@ test "a table with widgets in its cells" {
     t.chosen_column = 0;
     try press(&s, window, @fromBackingInt(' '), " ");
     try expect(app.focus() == o.part(3, 1).?);
-    try expectText(" ", @as(*fltk.Input, @alignCast(@fieldParentPtr("widget", o.part(3, 1).?))).text());
+    try expectText(" ", @as(*flitz.Input, @alignCast(@fieldParentPtr("widget", o.part(3, 1).?))).text());
     try press(&s, window, .backspace, "");
     try press(&s, window, .tab, "");
     try expect(app.focus() == o.part(3, 2).?);
@@ -10197,7 +10198,7 @@ test "a table with widgets in its cells" {
     const reports = o.reports;
     try o.list.insertSlice(testing.allocator, 0, &.{ .{ .number = 900_000 }, .{ .number = 900_001 } });
     try t.rowsInserted(0, 2);
-    try expectEqual(fltk.Table.Place{ .row = 4, .column = 1 }, t.placeOf(field).?);
+    try expectEqual(flitz.Table.Place{ .row = 4, .column = 1 }, t.placeOf(field).?);
     try app.check();
     try expect(o.part(2, 1).? == field and field.rect.y == t.area.view.y + 4 * high - t.area.y);
     try wheel(&s, window, 50, 50, 100);
@@ -10209,9 +10210,9 @@ test "a table with widgets in its cells" {
     try expectEqual('x', o.list.items[4].text);
     try wheel(&s, window, 50, 50, -200);
     try app.check();
-    const others = @as(*fltk.Input, @alignCast(@fieldParentPtr("widget", o.part(1, 1).?)));
+    const others = @as(*flitz.Input, @alignCast(@fieldParentPtr("widget", o.part(1, 1).?)));
     try expectText("", others.text());
-    try expectText("x", @as(*fltk.Input, @alignCast(@fieldParentPtr("widget", o.part(2, 1).?))).text());
+    try expectText("x", @as(*flitz.Input, @alignCast(@fieldParentPtr("widget", o.part(2, 1).?))).text());
 
     // A row may go away in its own callback.
     try o.click(&s, o.part(1, 5).?);
@@ -10307,21 +10308,21 @@ test "a table with widgets in its cells" {
     try expect(t.isSelected(4) and !t.isSelected(2) and t.current.? == 2);
 
     // A theme with larger text makes the rows higher, and back.
-    const old_size = fltk.Style.default.label_size;
-    fltk.Style.default.label_size = 30;
+    const old_size = flitz.Style.default.label_size;
+    flitz.Style.default.label_size = 30;
     app.restyle();
-    defer fltk.Style.default.label_size = old_size;
+    defer flitz.Style.default.label_size = old_size;
     try app.check();
     try expect(high * count < t.area.content.h);
-    fltk.Style.default.label_size = old_size;
+    flitz.Style.default.label_size = old_size;
     app.restyle();
     try app.check();
     try expectEqual(high * count, t.area.content.h);
 
     // Other columns, from the callback of a widget in the old ones, and no rows, and no source.
     const Change = struct {
-        fn columns(_: *fltk.Widget, data: ?*anyopaque) void {
-            const table: *fltk.Table = @ptrCast(@alignCast(data.?));
+        fn columns(_: *flitz.Widget, data: ?*anyopaque) void {
+            const table: *flitz.Table = @ptrCast(@alignCast(data.?));
             table.setColumns(Orders.columns[0..3]) catch unreachable;
         }
     };
@@ -10331,7 +10332,7 @@ test "a table with widgets in its cells" {
     last.doCallback();
     try expect(t.placeOf(last) == null and app.focus() == &t.group.widget);
     // It still calls back, so it is only destroyed after that.
-    try expect(std.mem.indexOfScalar(*fltk.Widget, t.retired.items, last) != null);
+    try expect(std.mem.indexOfScalar(*flitz.Widget, t.retired.items, last) != null);
     try app.check();
     try expect(t.widgetAt(0, 2) != null and t.pool.items.len <= 2 * (shown + 1));
     try expect(t.widgetAt(0, 2).?.takeFocus());
@@ -10358,7 +10359,7 @@ const SortTable = struct {
     fn rows(context: *anyopaque) usize {
         return from(context).list.items.len;
     }
-    fn cell(context: *anyopaque, row: usize, column: usize) error{OutOfMemory}!fltk.Table.Cell {
+    fn cell(context: *anyopaque, row: usize, column: usize) error{OutOfMemory}!flitz.Table.Cell {
         const r = from(context).list.items[row];
         return switch (column) {
             0 => .{ .text = r.name },
@@ -10378,7 +10379,7 @@ const SortTable = struct {
         from(context).edited = row;
         return true;
     }
-    fn shown(t: *const fltk.Table, wanted: []const usize) !void {
+    fn shown(t: *const flitz.Table, wanted: []const usize) !void {
         try expectEqual(wanted.len, t.count);
         for (wanted, 0..) |row, place| {
             errdefer std.debug.print("place {d}\n", .{place});
@@ -10386,15 +10387,15 @@ const SortTable = struct {
             try expectEqual(place, t.placeOfRow(row));
         }
     }
-    const even: fltk.Table.Source.VTable = .{ .rows = rows, .cell = cell, .compare = compare, .edit = edit };
-    const uneven: fltk.Table.Source.VTable = .{ .rows = rows, .cell = cell, .compare = compare, .edit = edit, .height = height };
+    const even: flitz.Table.Source.VTable = .{ .rows = rows, .cell = cell, .compare = compare, .edit = edit };
+    const uneven: flitz.Table.Source.VTable = .{ .rows = rows, .cell = cell, .compare = compare, .edit = edit, .height = height };
 };
 
 test "a table that sorts its rows" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(320, 240, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(320, 240, "test");
     defer window.destroy();
     var m: SortTable = .{};
     defer m.list.deinit(testing.allocator);
@@ -10405,7 +10406,7 @@ test "a table that sorts its rows" {
         .{ .name = "A2", .amount = "12", .rank = 0 },
         .{ .name = "c", .amount = "$ 1.25", .rank = 9 },
     });
-    const t: *fltk.Table = try .create(&window.group, .init(0, 0, 300, 200), "");
+    const t: *flitz.Table = try .create(&window.group, .init(0, 0, 300, 200), "");
     try t.setColumns(&.{
         .{ .label = "Name", .width = 90, .sort = .text, .editable = true },
         .{ .label = "Amount", .width = 90, .sort = .number },
@@ -10444,7 +10445,7 @@ test "a table that sorts its rows" {
     // One that does not sort changes nothing.
     try single(&s, window, x + 250, head, .{});
     try app.check();
-    try expectEqual(fltk.Table.Sorted{ .column = 1, .descending = true }, t.sorted.?);
+    try expectEqual(flitz.Table.Sorted{ .column = 1, .descending = true }, t.sorted.?);
     t.setSorted(.{ .column = 2 });
     try app.check();
     try SortTable.shown(t, &.{ 3, 1, 0, 2, 4 });
@@ -10481,9 +10482,9 @@ test "a table that sorts its rows" {
     try press(&s, window, @fromBackingInt('z'), "z");
     try press(&s, window, .down, "");
     try expectEqual(0, m.edited.?);
-    try expectEqual(fltk.Table.Place{ .row = 1, .column = 0 }, t.editing.?);
+    try expectEqual(flitz.Table.Place{ .row = 1, .column = 0 }, t.editing.?);
     try press(&s, window, .tab, "");
-    try expectEqual(fltk.Table.Place{ .row = 3, .column = 0 }, t.editing.?);
+    try expectEqual(flitz.Table.Place{ .row = 3, .column = 0 }, t.editing.?);
     try press(&s, window, .escape, "");
 
     // Changes are only sorted in when the program says so.
@@ -10537,8 +10538,8 @@ test "a table that sorts its rows" {
 test "widgets in the cells of a sorted table" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(440, 220, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(440, 220, "test");
     defer window.destroy();
     var o: Orders = .{};
     defer o.list.deinit(testing.allocator);
@@ -10571,26 +10572,26 @@ test "widgets in the cells of a sorted table" {
 test "a picture that moves" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
     defer window.destroy();
-    const p: *fltk.Picture = try .create(&window.group, .init(10, 10, 60, 40));
+    const p: *flitz.Picture = try .create(&window.group, .init(10, 10, 60, 40));
     const w = &p.widget;
     w.setCallback(countCall, null);
     const Do = struct {
         /// As when the time is over.
-        fn tick(picture: *fltk.Picture) !void {
+        fn tick(picture: *flitz.Picture) !void {
             picture.widget.removeTimeout();
             _ = picture.widget.handle(.timeout);
             try app.check();
         }
-        fn index(picture: *fltk.Picture) usize {
+        fn index(picture: *flitz.Picture) usize {
             return picture.moving.content.moving.frames.index;
         }
     };
-    try expectEqual(fltk.Widget.Size{ .w = 0, .h = 0 }, try w.measure());
+    try expectEqual(flitz.Widget.Size{ .w = 0, .h = 0 }, try w.measure());
     try p.setBytes(@embedFile("testdata/moving.gif"));
-    try expectEqual(fltk.Widget.Size{ .w = 24, .h = 16 }, try w.measure());
+    try expectEqual(flitz.Widget.Size{ .w = 24, .h = 16 }, try w.measure());
     try expect(!p.is_waiting);
     calls = 0;
     try window.show();
@@ -10702,7 +10703,7 @@ test "pictures that move in a page and in a preview" {
     const io = testing.io;
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(io, .{ .sub_path = "moving.gif", .data = @embedFile("testdata/moving.gif") });
@@ -10723,11 +10724,11 @@ test "pictures that move in a page and in a preview" {
     try app.check();
     try expectEqual(4, v.pictures.len);
     const Do = struct {
-        fn index(view: *fltk.HelpView, i: usize) usize {
+        fn index(view: *flitz.HelpView, i: usize) usize {
             return view.pictures[i].moving.content.moving.frames.index;
         }
         /// As when the time is over for these.
-        fn tick(view: *fltk.HelpView, which: []const usize) !void {
+        fn tick(view: *flitz.HelpView, which: []const usize) !void {
             const now = app.now();
             for (view.pictures) |*p| if (p.moving.due) |*due| {
                 due.* = now + std.time.ns_per_s;
@@ -10771,7 +10772,7 @@ test "pictures that move in a page and in a preview" {
     try expectEqual(0, v.pictures.len);
     _ = v.group.widget.handle(.timeout);
 
-    const p: *fltk.FilePreview = try .create(&window.group, .init(0, 0, 150, 150));
+    const p: *flitz.FilePreview = try .create(&window.group, .init(0, 0, 150, 150));
     const picture = try std.fs.path.join(testing.allocator, &.{ root, "moving.gif" });
     defer testing.allocator.free(picture);
     try p.setFile(picture);
@@ -10789,7 +10790,7 @@ test "pictures that move in a page and in a preview" {
 
 /// Rows with a field whose size the program knows.
 const Notes = struct {
-    stamp: *fltk.Widget,
+    stamp: *flitz.Widget,
     heights: [40]i32,
 
     fn from(context: *anyopaque) *Notes {
@@ -10798,16 +10799,16 @@ const Notes = struct {
     fn children(context: *anyopaque, path: []const u32) ?usize {
         return if (path.len == 0) from(context).heights.len else null;
     }
-    fn get(context: *anyopaque, _: []const u32) error{OutOfMemory}!*fltk.Widget {
+    fn get(context: *anyopaque, _: []const u32) error{OutOfMemory}!*flitz.Widget {
         return from(context).stamp;
     }
-    fn create(_: *anyopaque, g: *fltk.Group) error{OutOfMemory}!*fltk.Widget {
-        return &(try fltk.Input.create(g, .{}, "")).widget;
+    fn create(_: *anyopaque, g: *flitz.Group) error{OutOfMemory}!*flitz.Widget {
+        return &(try flitz.Input.create(g, .{}, "")).widget;
     }
-    fn fill(_: *anyopaque, path: []const u32, w: *fltk.Widget) error{OutOfMemory}!void {
+    fn fill(_: *anyopaque, path: []const u32, w: *flitz.Widget) error{OutOfMemory}!void {
         var buffer: [10]u8 = undefined;
         const text = std.fmt.bufPrint(&buffer, "{d}", .{path[0]}) catch unreachable;
-        const input: *fltk.Input = @alignCast(@fieldParentPtr("widget", w));
+        const input: *flitz.Input = @alignCast(@fieldParentPtr("widget", w));
         if (!std.mem.eql(u8, text, input.text())) try input.setText(text);
     }
     fn height(context: *anyopaque, path: []const u32) i32 {
@@ -10818,10 +10819,10 @@ const Notes = struct {
 test "rows of a browser with widgets of different heights" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
-    const stamp: *fltk.Item = try .create(&window.group, "row", null);
+    const stamp: *flitz.Item = try .create(&window.group, "row", null);
     defer stamp.widget.destroy();
     window.group.remove(&stamp.widget);
     var notes: Notes = .{ .stamp = &stamp.widget, .heights = undefined };
@@ -10831,7 +10832,7 @@ test "rows of a browser with widgets of different heights" {
         h.* = if (i == 2) 0 else 20 + 10 * @as(i32, @intCast(i % 4));
         sum += h.*;
     }
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 200, 200), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 200), "");
     b.source = .{ .context = &notes, .flat = true, .vtable = &.{
         .children = Notes.children,
         .item = Notes.get,
@@ -10844,7 +10845,7 @@ test "rows of a browser with widgets of different heights" {
     try app.check();
     try expectEqual(sum, b.extent.h);
     const Check = struct {
-        fn places(browser: *fltk.Browser, model: *const Notes) !void {
+        fn places(browser: *flitz.Browser, model: *const Notes) !void {
             var seen: usize = 0;
             for (browser.items.children.items) |w| {
                 if (!w.visible() or w.rect.bottom() <= 0) continue;
@@ -10889,7 +10890,7 @@ const Lines = struct {
     lines: [60]u16,
     /// Of the table.
     count: usize = 60,
-    stamp: *fltk.Widget = undefined,
+    stamp: *flitz.Widget = undefined,
     is_open: bool = true,
     filled: usize = 0,
     others_filled: usize = 0,
@@ -10903,15 +10904,15 @@ const Lines = struct {
         return l;
     }
     fn heightOf(l: *const Lines, row: usize, least: i32) !i32 {
-        const window: *fltk.Window = try .create(10, 10, "");
+        const window: *flitz.Window = try .create(10, 10, "");
         defer window.destroy();
-        const i: *fltk.Input = try .create(&window.group, .{}, "");
+        const i: *flitz.Input = try .create(&window.group, .{}, "");
         i.rows = l.lines[row];
         return @max(least, (try i.widget.measure()).h);
     }
-    fn fillInput(l: *Lines, row: usize, w: *fltk.Widget) void {
+    fn fillInput(l: *Lines, row: usize, w: *flitz.Widget) void {
         l.filled += 1;
-        const i: *fltk.Input = @alignCast(@fieldParentPtr("widget", w));
+        const i: *flitz.Input = @alignCast(@fieldParentPtr("widget", w));
         i.rows = l.lines[row];
     }
 
@@ -10922,21 +10923,21 @@ const Lines = struct {
     fn children(_: *anyopaque, path: []const u32) ?usize {
         return if (path.len == 0) 51 else if (path.len == 1 and path[0] == 0) 10 else null;
     }
-    fn item(context: *anyopaque, path: []const u32) error{OutOfMemory}!*fltk.Widget {
+    fn item(context: *anyopaque, path: []const u32) error{OutOfMemory}!*flitz.Widget {
         const l = from(context);
         l.stamp.flags.state = path.len == 1 and path[0] == 0 and l.is_open;
         return l.stamp;
     }
-    fn flagsChanged(context: *anyopaque, path: []const u32, w: *fltk.Widget) void {
+    fn flagsChanged(context: *anyopaque, path: []const u32, w: *flitz.Widget) void {
         if (path.len == 1 and path[0] == 0) from(context).is_open = w.flags.state;
     }
     fn has(_: *anyopaque, path: []const u32) bool {
         return path.len == 2 or path[0] != 0;
     }
-    fn create(_: *anyopaque, g: *fltk.Group) error{OutOfMemory}!*fltk.Widget {
-        return &(try fltk.Input.create(g, .{}, "")).widget;
+    fn create(_: *anyopaque, g: *flitz.Group) error{OutOfMemory}!*flitz.Widget {
+        return &(try flitz.Input.create(g, .{}, "")).widget;
     }
-    fn fill(context: *anyopaque, path: []const u32, w: *fltk.Widget) error{OutOfMemory}!void {
+    fn fill(context: *anyopaque, path: []const u32, w: *flitz.Widget) error{OutOfMemory}!void {
         // The same one is used for all rows, and this may do that, too.
         _ = try item(context, &.{5});
         from(context).fillInput(index(path), w);
@@ -10945,31 +10946,31 @@ const Lines = struct {
     fn rows(context: *anyopaque) usize {
         return from(context).count;
     }
-    fn cell(context: *anyopaque, row: usize, _: usize) error{OutOfMemory}!fltk.Table.Cell {
+    fn cell(context: *anyopaque, row: usize, _: usize) error{OutOfMemory}!flitz.Table.Cell {
         return .{ .text = if (from(context).lines[row] == 1) "a" else "b" };
     }
     fn hasCell(context: *anyopaque, row: usize, column: usize) bool {
         return column != 2 or from(context).lines[row] == 2;
     }
-    fn createCell(_: *anyopaque, g: *fltk.Group, _: usize) error{OutOfMemory}!*fltk.Widget {
-        return &(try fltk.Input.create(g, .{}, "")).widget;
+    fn createCell(_: *anyopaque, g: *flitz.Group, _: usize) error{OutOfMemory}!*flitz.Widget {
+        return &(try flitz.Input.create(g, .{}, "")).widget;
     }
-    fn fillCell(context: *anyopaque, row: usize, column: usize, w: *fltk.Widget) error{OutOfMemory}!void {
+    fn fillCell(context: *anyopaque, row: usize, column: usize, w: *flitz.Widget) error{OutOfMemory}!void {
         const l = from(context);
         if (column == 1) return l.fillInput(row, w);
         l.others_filled += 1;
-        const i: *fltk.Input = @alignCast(@fieldParentPtr("widget", w));
+        const i: *flitz.Input = @alignCast(@fieldParentPtr("widget", w));
         i.rows = 3;
     }
 };
 
-fn rowWidget(b: *fltk.Browser, path: []const u32) ?*fltk.Widget {
+fn rowWidget(b: *flitz.Browser, path: []const u32) ?*flitz.Widget {
     for (b.items.children.items) |w| if (w.visible()) if (b.find(w)) |m| if (std.mem.eql(u32, m.path(), path)) return w;
     return null;
 }
 
-fn setRows(w: *fltk.Widget, n: u16) void {
-    const i: *fltk.Input = @alignCast(@fieldParentPtr("widget", w));
+fn setRows(w: *flitz.Widget, n: u16) void {
+    const i: *flitz.Input = @alignCast(@fieldParentPtr("widget", w));
     i.rows = n;
     w.relayout();
 }
@@ -10977,15 +10978,15 @@ fn setRows(w: *fltk.Widget, n: u16) void {
 test "rows of a browser that are as high as their widgets" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
-    const stamp: *fltk.Item = try .create(&window.group, "row", null);
+    const stamp: *flitz.Item = try .create(&window.group, "row", null);
     defer stamp.widget.destroy();
     window.group.remove(&stamp.widget);
     var l: Lines = .start();
     l.stamp = &stamp.widget;
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 200, 200), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 200), "");
     b.source = .{ .context = &l, .vtable = &.{
         .children = Lines.children,
         .item = Lines.item,
@@ -11066,9 +11067,9 @@ test "rows of a browser that are as high as their widgets" {
     sum = 30;
     for (0..60) |i| sum += try l.heightOf(i, 30);
     try expectEqual(sum, b.extent.h);
-    const old = fltk.Input.default_style;
-    defer fltk.Input.default_style = old;
-    fltk.Input.default_style.text_size = 24;
+    const old = flitz.Input.default_style;
+    defer flitz.Input.default_style = old;
+    flitz.Input.default_style.text_size = 24;
     app.restyle();
     try app.check();
     var larger: i32 = 30;
@@ -11080,11 +11081,11 @@ test "rows of a browser that are as high as their widgets" {
 test "rows of a table that are as high as their widgets" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
     defer window.destroy();
     var l: Lines = .start();
-    const t: *fltk.Table = try .create(&window.group, .init(0, 0, 300, 200), "");
+    const t: *flitz.Table = try .create(&window.group, .init(0, 0, 300, 200), "");
     try t.setColumns(&.{ .{ .label = "Name", .width = 60, .sort = .text }, .{ .label = "Lines", .width = 100, .widgets = true }, .{ .label = "Some", .width = 100, .widgets = true } });
     try t.setSource(.{ .context = &l, .vtable = &.{
         .rows = Lines.rows,
@@ -11094,7 +11095,7 @@ test "rows of a table that are as high as their widgets" {
     try window.show();
     try app.check();
     const Check = struct {
-        fn all(table: *fltk.Table, lines: *Lines) !void {
+        fn all(table: *flitz.Table, lines: *Lines) !void {
             var three: Lines = .start();
             three.lines[0] = 3;
             const any = table.row_height orelse 0;
@@ -11192,9 +11193,9 @@ test "rows of a table that are as high as their widgets" {
         try app.check();
     }
     try expectEqual(0, l.others_filled);
-    const old = fltk.Input.default_style;
-    defer fltk.Input.default_style = old;
-    fltk.Input.default_style.text_size = 24;
+    const old = flitz.Input.default_style;
+    defer flitz.Input.default_style = old;
+    flitz.Input.default_style.text_size = 24;
     app.restyle();
     try app.check();
     try Check.all(t, &l);
@@ -11202,8 +11203,8 @@ test "rows of a table that are as high as their widgets" {
 
 /// Rows with a button that shows and hides a text below it.
 const Folds = struct {
-    browser: *fltk.Browser = undefined,
-    stamp: *fltk.Widget = undefined,
+    browser: *flitz.Browser = undefined,
+    stamp: *flitz.Widget = undefined,
     is_open: [30]bool = @splat(false),
 
     fn from(context: ?*anyopaque) *Folds {
@@ -11212,25 +11213,25 @@ const Folds = struct {
     fn children(context: *anyopaque, path: []const u32) ?usize {
         return if (path.len == 0) from(context).is_open.len else null;
     }
-    fn item(context: *anyopaque, _: []const u32) error{OutOfMemory}!*fltk.Widget {
+    fn item(context: *anyopaque, _: []const u32) error{OutOfMemory}!*flitz.Widget {
         return from(context).stamp;
     }
-    fn create(context: *anyopaque, g: *fltk.Group) error{OutOfMemory}!*fltk.Widget {
-        const card: *fltk.Group = try .create(g, .{}, "");
-        const fold: *fltk.Button = try .createCheck(card, .{}, "More");
+    fn create(context: *anyopaque, g: *flitz.Group) error{OutOfMemory}!*flitz.Widget {
+        const card: *flitz.Group = try .create(g, .{}, "");
+        const fold: *flitz.Button = try .createCheck(card, .{}, "More");
         fold.widget.setCallback(turned, context);
-        const text: *fltk.Input = try .create(card, .{}, "");
+        const text: *flitz.Input = try .create(card, .{}, "");
         text.rows = 4;
         try card.setLayout(layout.column(&.{ layout.fixed(fold), layout.fixed(text) }), .{});
         return &card.widget;
     }
-    fn fill(context: *anyopaque, path: []const u32, w: *fltk.Widget) error{OutOfMemory}!void {
+    fn fill(context: *anyopaque, path: []const u32, w: *flitz.Widget) error{OutOfMemory}!void {
         const parts = w.asGroup().?.children.items;
         const on = from(context).is_open[path[0]];
         _ = parts[0].setState(on);
         if (on) parts[1].show() else parts[1].hide();
     }
-    fn turned(w: *fltk.Widget, data: ?*anyopaque) void {
+    fn turned(w: *flitz.Widget, data: ?*anyopaque) void {
         const f = from(data);
         f.is_open[f.browser.find(w).?.path()[0]] = w.flags.state;
         const text = w.parent.?.children.items[1];
@@ -11242,10 +11243,10 @@ const Folds = struct {
 test "a row becomes higher when a part of it is shown" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 200, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
-    const stamp: *fltk.Item = try .create(&window.group, "row", null);
+    const stamp: *flitz.Item = try .create(&window.group, "row", null);
     defer stamp.widget.destroy();
     window.group.remove(&stamp.widget);
     var f: Folds = .{ .stamp = &stamp.widget };
@@ -11295,38 +11296,38 @@ fn windowsWaiting() usize {
 test "a symbol that moves, wherever it is shown" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    var symbol: fltk.ImageSymbol = try .initMoving(moving_gif);
+    defer flitz.deinit();
+    var symbol: flitz.ImageSymbol = try .initMoving(moving_gif);
     defer symbol.deinit(testing.allocator);
     const m = symbol.moving.?;
     m.repeats = .forever;
-    const other: *fltk.Window = try .create(60, 40, "other");
+    const other: *flitz.Window = try .create(60, 40, "other");
     defer other.destroy();
-    const far: *fltk.Button = try .create(&other.group, .init(4, 4, 40, 30), "");
+    const far: *flitz.Button = try .create(&other.group, .init(4, 4, 40, 30), "");
     far.widget.image = &symbol.symbol;
-    const window: *fltk.Window = try .create(200, 200, "test");
+    const window: *flitz.Window = try .create(200, 200, "test");
     defer window.destroy();
-    const button: *fltk.Button = try .create(&window.group, .init(0, 0, 40, 30), "");
+    const button: *flitz.Button = try .create(&window.group, .init(0, 0, 40, 30), "");
     button.widget.image = &symbol.symbol;
-    const tiled: fltk.TiledImage = .init(&symbol.symbol);
-    const box: *fltk.Widget = try .create(&window.group, .init(50, 50, 72, 48), "");
+    const tiled: flitz.TiledImage = .init(&symbol.symbol);
+    const box: *flitz.Widget = try .create(&window.group, .init(50, 50, 72, 48), "");
     try box.setStyle(.box, &tiled.symbol);
-    const states: fltk.StateImage = .init(&symbol.symbol, &.{});
-    const browser: *fltk.Browser = try .create(&window.group, .init(0, 110, 200, 80), "");
+    const states: flitz.StateImage = .init(&symbol.symbol, &.{});
+    const browser: *flitz.Browser = try .create(&window.group, .init(0, 110, 200, 80), "");
     (try browser.add("row")).image = &states.symbol;
     try expectEqual(0, windowsWaiting());
     try window.show();
     try other.show();
     try app.check();
     const Do = struct {
-        fn next(moving: *fltk.MovingImage) !void {
+        fn next(moving: *flitz.MovingImage) !void {
             const old = moving.content.moving.frames.index;
             while (moving.content.moving.frames.index == old) try app.wait(null);
             // The other window may be drawn a moment later.
             try app.check();
         }
         /// Everything looks as if it was all drawn just now.
-        fn compare(w: *fltk.Window, picture: *fltk.MovingImage) !void {
+        fn compare(w: *flitz.Window, picture: *flitz.MovingImage) !void {
             const at = picture.content.moving.frames.index;
             const pixels = try testing.allocator.dupe(u32, w.surface.pixels);
             defer testing.allocator.free(pixels);
@@ -11381,8 +11382,8 @@ test "a symbol that moves, wherever it is shown" {
     try Do.next(m);
 
     // One that is destroyed while it waits.
-    const short: *fltk.Window = try .create(60, 40, "short");
-    const third = fltk.Button.create(&short.group, .init(4, 4, 40, 30), "") catch |err| {
+    const short: *flitz.Window = try .create(60, 40, "short");
+    const third = flitz.Button.create(&short.group, .init(4, 4, 40, 30), "") catch |err| {
         short.destroy();
         return err;
     };
@@ -11407,10 +11408,10 @@ test "a symbol that moves, wherever it is shown" {
     // On something that is no window it only shows the frame.
     m.repeats = .forever;
     try m.restart();
-    var surface: fltk.Surface = .{};
+    var surface: flitz.Surface = .{};
     defer surface.deinit(testing.allocator);
     try surface.resize(testing.allocator, 30, 30);
-    var c: fltk.Canvas = .init(testing.allocator, &surface, &app.fonts);
+    var c: flitz.Canvas = .init(testing.allocator, &surface, &app.fonts);
     defer c.deinit();
     try symbol.symbol.draw(&c, .init(0, 0, 30, 30));
     try expect(m.due == null);
@@ -11423,14 +11424,14 @@ test "a symbol that moves, wherever it is shown" {
 test "a part of a window is drawn again later" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     for ([_]f32{ 1, 1.5, 2 }) |scale| {
-        var surface: fltk.Surface = .{ .scale = scale };
+        var surface: flitz.Surface = .{ .scale = scale };
         defer surface.deinit(testing.allocator);
-        try surface.resize(testing.allocator, fltk.Surface.count(100, scale), fltk.Surface.count(100, scale));
-        var c: fltk.Canvas = .init(testing.allocator, &surface, &app.fonts);
+        try surface.resize(testing.allocator, flitz.Surface.count(100, scale), flitz.Surface.count(100, scale));
+        var c: flitz.Canvas = .init(testing.allocator, &surface, &app.fonts);
         defer c.deinit();
-        var later: std.ArrayList(fltk.Canvas.Later) = .empty;
+        var later: std.ArrayList(flitz.Canvas.Later) = .empty;
         defer later.deinit(testing.allocator);
         try c.drawAgain(.init(0, 0, 9, 9), 5);
         c.later = &later;
@@ -11438,21 +11439,21 @@ test "a part of a window is drawn again later" {
         c.translate(10, 20);
         try c.drawAgain(.init(2, 4, 100, 6), 5);
         try expectEqual(1, later.items.len);
-        try expectEqual(fltk.Rectangle.init(12, 24, 38, 6), later.items[0].area);
+        try expectEqual(flitz.Rectangle.init(12, 24, 38, 6), later.items[0].area);
         try c.drawAgain(.init(60, 0, 9, 9), 5);
         try c.drawAgain(.init(1, 10, 2, 2), 5);
         try c.drawAgain(.init(1, 10, 2, 2), 6);
         try expectEqual(2, later.items.len);
-        try expectEqual(fltk.Rectangle.init(11, 24, 39, 8), later.items[0].area);
+        try expectEqual(flitz.Rectangle.init(11, 24, 39, 8), later.items[0].area);
         try expectEqual(6, later.items[1].at);
     }
 }
 
 test "pictures by name" {
-    const Shared = fltk.SharedImage;
+    const Shared = flitz.SharedImage;
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const io = testing.io;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -11491,9 +11492,9 @@ test "pictures by name" {
     try expectEqual(a, try Shared.get("a.png"));
 
     // All who show it see another content.
-    const window: *fltk.Window = try .create(100, 100, "test");
+    const window: *flitz.Window = try .create(100, 100, "test");
     defer window.destroy();
-    const button: *fltk.Button = try .create(&window.group, .{}, "");
+    const button: *flitz.Button = try .create(&window.group, .{}, "");
     button.widget.image = &a.symbol.symbol;
     try window.group.setLayout(layout.column(&.{layout.fixed(button)}), .{ .border = 0 });
     try window.show();
@@ -11547,10 +11548,10 @@ test "pictures by name" {
 
 // From right to left
 
-const Seen = struct { widget: *fltk.Widget, rect: fltk.Rectangle };
+const Seen = struct { widget: *flitz.Widget, rect: flitz.Rectangle };
 
 /// All that can be seen in it, except where the children stay on their places.
-fn seeAll(list: *std.ArrayList(Seen), g: *fltk.Group) !void {
+fn seeAll(list: *std.ArrayList(Seen), g: *flitz.Group) !void {
     for (g.children.items) |w| {
         if (!w.visible()) continue;
         try list.append(testing.allocator, .{ .widget = w, .rect = w.rect });
@@ -11559,7 +11560,7 @@ fn seeAll(list: *std.ArrayList(Seen), g: *fltk.Group) !void {
 }
 
 /// The last column with something dark, as firstInk() finds the first one.
-fn lastInk(window: *fltk.Window, from: u32, to: u32, top: u32, bottom: u32) ?u32 {
+fn lastInk(window: *flitz.Window, from: u32, to: u32, top: u32, bottom: u32) ?u32 {
     var x = to;
     while (from < x) {
         x -= 1;
@@ -11577,7 +11578,7 @@ fn expectNear(wanted: i32, found: i32, reach: i32) !void {
 test "from right to left every widget fits, and is the mirror of what it was" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const gpa = testing.allocator;
     const plain = try checkEveryWidget(null);
     defer gpa.free(plain);
@@ -11591,26 +11592,26 @@ test "from right to left every widget fits, and is the mirror of what it was" {
     defer gpa.free(back);
     try expectEqualSlices(u32, plain, back);
 
-    const window: *fltk.Window = try .create(0, 0, "test");
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
     const g = &window.group;
-    const button: *fltk.Button = try .create(g, .{}, "One");
-    const check: *fltk.Button = try .createCheck(g, .{}, "Two");
-    const name: *fltk.Input = try .create(g, .{}, "A name:");
-    const number: *fltk.ValueInput = try .create(g, .{}, "No:");
-    const combo: *fltk.ComboBox = try .create(g, .{}, "");
-    const both: *fltk.ValueSlider = try .create(.horizontal, g, .{}, "Both:");
-    const packed_group: *fltk.PackedGroup = try .create(g, .{});
-    try packed_group.pack(.left, try fltk.Button.create(&packed_group.group, .{}, "Left"));
-    try packed_group.pack(.right, try fltk.Button.create(&packed_group.group, .{}, "To the right"));
-    try packed_group.fill(try fltk.Button.create(&packed_group.group, .{}, ""));
-    const tabs: *fltk.TabGroup = try .create(g, .{});
-    const card: *fltk.Group = try .create(&tabs.group, .{}, "Card");
-    try card.setLayout(fltk.layout.row(&.{ fixed(try fltk.Button.create(card, .{}, "In")), grow(fltk.layout.space), fixed(try fltk.Button.create(card, .{}, "it")) }), .{});
-    const bar: *fltk.BarGroup = try .create(g, .{}, "Bar");
-    try bar.group.setLayout(fltk.layout.row(&.{ fixed(try fltk.Button.create(&bar.group, .{}, "Here")), grow(fltk.layout.space) }), .{});
-    try g.setLayout(fltk.layout.column(&.{
-        fixed(fltk.layout.row(&.{ fixed(button), grow(check), fixed(fltk.layout.gap(30, 0)) })),
+    const button: *flitz.Button = try .create(g, .{}, "One");
+    const check: *flitz.Button = try .createCheck(g, .{}, "Two");
+    const name: *flitz.Input = try .create(g, .{}, "A name:");
+    const number: *flitz.ValueInput = try .create(g, .{}, "No:");
+    const combo: *flitz.ComboBox = try .create(g, .{}, "");
+    const both: *flitz.ValueSlider = try .create(.horizontal, g, .{}, "Both:");
+    const packed_group: *flitz.PackedGroup = try .create(g, .{});
+    try packed_group.pack(.left, try flitz.Button.create(&packed_group.group, .{}, "Left"));
+    try packed_group.pack(.right, try flitz.Button.create(&packed_group.group, .{}, "To the right"));
+    try packed_group.fill(try flitz.Button.create(&packed_group.group, .{}, ""));
+    const tabs: *flitz.TabGroup = try .create(g, .{});
+    const card: *flitz.Group = try .create(&tabs.group, .{}, "Card");
+    try card.setLayout(flitz.layout.row(&.{ fixed(try flitz.Button.create(card, .{}, "In")), grow(flitz.layout.space), fixed(try flitz.Button.create(card, .{}, "it")) }), .{});
+    const bar: *flitz.BarGroup = try .create(g, .{}, "Bar");
+    try bar.group.setLayout(flitz.layout.row(&.{ fixed(try flitz.Button.create(&bar.group, .{}, "Here")), grow(flitz.layout.space) }), .{});
+    try g.setLayout(flitz.layout.column(&.{
+        fixed(flitz.layout.row(&.{ fixed(button), grow(check), fixed(flitz.layout.gap(30, 0)) })),
         fixed(name),
         fixed(number),
         fixed(combo),
@@ -11631,7 +11632,7 @@ test "from right to left every widget fits, and is the mirror of what it was" {
     try expect(size.eql(window.widget().rect));
     var moved: usize = 0;
     for (seen.items) |v| {
-        const inside: fltk.Rectangle = .sized(v.widget.parent.?.widget.rect.w, 0);
+        const inside: flitz.Rectangle = .sized(v.widget.parent.?.widget.rect.w, 0);
         try expect(v.rect.mirroredIn(inside).eql(v.widget.rect));
         moved += @intFromBool(!v.rect.eql(v.widget.rect));
     }
@@ -11658,15 +11659,15 @@ test "from right to left every widget fits, and is the mirror of what it was" {
 test "keys from right to left" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
     const g = &window.group;
-    var all: [3]*fltk.Button = undefined;
+    var all: [3]*flitz.Button = undefined;
     for (&all) |*b| b.* = try .create(g, .{}, "Button");
-    const tabs: *fltk.TabGroup = try .create(g, .{});
-    for ([_][]const u8{ "One", "Two", "Three" }) |label| _ = try fltk.Group.create(&tabs.group, .{}, label);
-    try g.setLayout(fltk.layout.column(&.{ fixed(fltk.layout.row(&.{ fixed(all[0]), fixed(all[1]), fixed(all[2]) })), fixed(tabs) }), .{});
+    const tabs: *flitz.TabGroup = try .create(g, .{});
+    for ([_][]const u8{ "One", "Two", "Three" }) |label| _ = try flitz.Group.create(&tabs.group, .{}, label);
+    try g.setLayout(flitz.layout.column(&.{ fixed(flitz.layout.row(&.{ fixed(all[0]), fixed(all[1]), fixed(all[2]) })), fixed(tabs) }), .{});
     app.setRightToLeft(true);
     try window.show();
     try s.headless.post(window, .focus_in);
@@ -11697,13 +11698,13 @@ test "keys from right to left" {
 }
 
 /// If not all of it has the same color.
-fn hasMark(window: *fltk.Window, left: u32, right: u32, top: u32, bottom: u32) bool {
+fn hasMark(window: *flitz.Window, left: u32, right: u32, top: u32, bottom: u32) bool {
     const plain = window.surface.at(@intCast(left), @intCast(top));
     for (left..right) |x| for (top..bottom) |y| if (window.surface.at(@intCast(x), @intCast(y)) != plain) return true;
     return false;
 }
 
-var turned_menu: struct { m: *MenuTest, tries: u32 = 0, panels: [3]fltk.Rectangle = @splat(.{}), arrows: [2]bool = @splat(false), points_left: bool = false } = undefined;
+var turned_menu: struct { m: *MenuTest, tries: u32 = 0, panels: [3]flitz.Rectangle = @splat(.{}), arrows: [2]bool = @splat(false), points_left: bool = false } = undefined;
 fn lookAtPanels(_: ?*anyopaque) void {
     const all = app.windows.items;
     // Until all of them have been drawn.
@@ -11741,7 +11742,7 @@ test "menus from right to left" {
     const edit = m.menu.barItem(1);
     app.setRightToLeft(true);
     try app.check();
-    const all: fltk.Rectangle = .sized(150, 24);
+    const all: flitz.Rectangle = .sized(150, 24);
     try expect(m.menu.barItem(0).eql(file.mirroredIn(all)));
     try expect(m.menu.barItem(1).eql(edit.mirroredIn(all)));
     try expectEqual(1, m.menu.barItemAt(149 - edit.x - 5, 10));
@@ -11789,9 +11790,9 @@ test "a context menu from right to left" {
     defer m.end();
     app.setRightToLeft(true);
     m.open.callback.function = closeAll;
-    const at: fltk.platform.Incoming.Pointer = .{ .x = 100, .y = 100 };
+    const at: flitz.platform.Incoming.Pointer = .{ .x = 100, .y = 100 };
     for ([_]bool{ true, false }) |down| try m.post(.{ .button = .{ .at = at, .button = .right, .down = down, .time_ms = 0 } });
-    for ([_]fltk.event.Key{ .down, .left, .enter }) |k| try m.key(k, .{});
+    for ([_]flitz.event.Key{ .down, .left, .enter }) |k| try m.key(k, .{});
     try app.check();
     try expectEqual(1, calls);
     try expectEqual(0, m.window.group.children.items.len);
@@ -11800,17 +11801,17 @@ test "a context menu from right to left" {
 test "tiles from right to left" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
-    const t: *fltk.TiledGroup = try .create(&window.group, .{});
-    var tiles: [3]*fltk.Widget = undefined;
+    const t: *flitz.TiledGroup = try .create(&window.group, .{});
+    var tiles: [3]*flitz.Widget = undefined;
     for (&tiles, [_]i32{ 100, 60, 40 }) |*w, wide| {
         w.* = try plainTile(t, .{});
         w.*.wanted = .{ .w = wide, .h = 60 };
     }
-    try t.setTiles(fltk.layout.row(&.{ fixed(tiles[0]), fixed(tiles[1]), grow(tiles[2]) }));
-    try window.group.setLayout(fltk.layout.column(&.{grow(t)}), .{ .border = 0 });
+    try t.setTiles(flitz.layout.row(&.{ fixed(tiles[0]), fixed(tiles[1]), grow(tiles[2]) }));
+    try window.group.setLayout(flitz.layout.column(&.{grow(t)}), .{ .border = 0 });
     try window.show();
     try app.check();
     // 100 | 60 | 40 becomes 80 | 90 | 30.
@@ -11836,11 +11837,11 @@ test "tiles from right to left" {
 test "the buttons of a number from right to left" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     app.setRightToLeft(true);
-    const window: *fltk.Window = try .create(200, 40, "test");
+    const window: *flitz.Window = try .create(200, 40, "test");
     defer window.destroy();
-    const n: *fltk.ValueInput = try .create(&window.group, .init(0, 0, 100, 30), "");
+    const n: *flitz.ValueInput = try .create(&window.group, .init(0, 0, 100, 30), "");
     try window.show();
     try app.check();
     const start = n.value();
@@ -11856,14 +11857,14 @@ test "the buttons of a number from right to left" {
 test "arrow keys among widgets that were placed by coordinates" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     app.setRightToLeft(true);
-    const window: *fltk.Window = try .create(200, 40, "test");
+    const window: *flitz.Window = try .create(200, 40, "test");
     defer window.destroy();
-    const a: *fltk.Button = try .create(&window.group, .init(0, 0, 60, 30), "A");
-    const b: *fltk.Button = try .create(&window.group, .init(70, 0, 60, 30), "B");
+    const a: *flitz.Button = try .create(&window.group, .init(0, 0, 60, 30), "A");
+    const b: *flitz.Button = try .create(&window.group, .init(70, 0, 60, 30), "B");
     // With two of them each is next to the other in both directions.
-    _ = try fltk.Button.create(&window.group, .init(140, 0, 60, 30), "C");
+    _ = try flitz.Button.create(&window.group, .init(140, 0, 60, 30), "C");
     try window.show();
     try s.headless.post(window, .focus_in);
     try app.check();
@@ -11875,7 +11876,7 @@ test "arrow keys among widgets that were placed by coordinates" {
 }
 
 /// How many pixels are not the mirror image, where only it matters if there is something.
-fn unlikeMirror(before: []const u32, window: *fltk.Window, r: fltk.Rectangle, background: u32) usize {
+fn unlikeMirror(before: []const u32, window: *flitz.Window, r: flitz.Rectangle, background: u32) usize {
     const wide: i32 = @intCast(window.surface.width);
     var n: usize = 0;
     var y = r.y;
@@ -11892,21 +11893,21 @@ fn unlikeMirror(before: []const u32, window: *fltk.Window, r: fltk.Rectangle, ba
 test "what is only drawn is mirrored, too" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     const gpa = testing.allocator;
-    const window: *fltk.Window = try .create(300, 330, "test");
+    const window: *flitz.Window = try .create(300, 330, "test");
     defer window.destroy();
     // Lines and boxes of a tree, without any text.
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 300, 124), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 300, 124), "");
     b.row_height = 20;
     for ([_][]const u8{ "a/b/c", "a/d", "e/f" }) |path| _ = try b.add(path);
     _ = try b.setOpen(.init(&.{0}), true);
     _ = try b.setOpen(.init(&.{ 0, 0 }), true);
     try unlabel(b.items);
-    const tabs: *fltk.TabGroup = try .create(&window.group, .init(0, 130, 300, 60));
-    for (0..3) |_| _ = try fltk.Group.create(&tabs.group, .{}, "");
-    const bar: *fltk.BarGroup = try .create(&window.group, .init(0, 200, 300, 40), "");
-    const t: *fltk.Table = try .create(&window.group, .init(0, 250, 300, 80), "");
+    const tabs: *flitz.TabGroup = try .create(&window.group, .init(0, 130, 300, 60));
+    for (0..3) |_| _ = try flitz.Group.create(&tabs.group, .{}, "");
+    const bar: *flitz.BarGroup = try .create(&window.group, .init(0, 200, 300, 40), "");
+    const t: *flitz.Table = try .create(&window.group, .init(0, 250, 300, 80), "");
     try t.setColumns(&.{ .{ .label = " ", .width = 100, .sort = .text }, .{ .label = " ", .width = 60 } });
     t.setSorted(.{ .column = 0 });
     try window.show();
@@ -11919,7 +11920,7 @@ test "what is only drawn is mirrored, too" {
     try app.check();
     try expect(view.eql(b.area.view));
     try expectEqual(0, unlikeMirror(before, window, view, 0xffffff));
-    const gray = fltk.Color.gray75.pixel();
+    const gray = flitz.Color.gray75.pixel();
     // The edges of a box are light at one side and dark at the other, and only one of the lines
     // that cross is on top.
     try expect(unlikeMirror(before, window, .init(0, 130, 300, 60), gray) < 10);
@@ -11931,15 +11932,15 @@ test "what is only drawn is mirrored, too" {
 test "the arrows of a help window from right to left" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const d: *fltk.HelpDialog = try .create();
+    defer flitz.deinit();
+    const d: *flitz.HelpDialog = try .create();
     defer d.destroy();
     try d.setText("text");
     try d.show();
     try app.check();
     const looks = struct {
         /// Without the box, whose edges differ in color.
-        fn of(dialog: *fltk.HelpDialog, b: *fltk.Button) ![]u32 {
+        fn of(dialog: *flitz.HelpDialog, b: *flitz.Button) ![]u32 {
             const r = b.widget.rect;
             var list: std.ArrayList(u32) = .empty;
             errdefer list.deinit(testing.allocator);
@@ -11974,23 +11975,23 @@ test "the arrows of a help window from right to left" {
 test "signs in buttons and closed bars from right to left" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 330, "test");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 330, "test");
     defer window.destroy();
     const g = &window.group;
-    const ok: *fltk.Button = try .createReturn(g, .init(0, 0, 300, 30), "");
-    const choice: *fltk.Menu = try .create(.choice, g, .init(0, 40, 300, 30), "");
-    const button: *fltk.Menu = try .create(.button, g, .init(0, 80, 300, 30), "");
-    const bar: *fltk.BarGroup = try .create(g, .init(0, 120, 300, 40), "");
-    const d: *fltk.TextDisplay = try .createEditor(g, .init(0, 200, 300, 100), "");
+    const ok: *flitz.Button = try .createReturn(g, .init(0, 0, 300, 30), "");
+    const choice: *flitz.Menu = try .create(.choice, g, .init(0, 40, 300, 30), "");
+    const button: *flitz.Menu = try .create(.button, g, .init(0, 80, 300, 30), "");
+    const bar: *flitz.BarGroup = try .create(g, .init(0, 120, 300, 40), "");
+    const d: *flitz.TextDisplay = try .createEditor(g, .init(0, 200, 300, 100), "");
     try d.setText("one two\n" ++ "x\n" ++ "x\n" ++ "x\n" ++ "x\n" ++ "x\n" ++ "x\n" ++ "x\n" ++ "x\n" ++ "x\n" ++ "x\n" ++ "end");
     try window.show();
     _ = bar.setOpen(false);
     try app.check();
-    const at = [_]fltk.Rectangle{ ok.widget.rect, choice.group.widget.rect, button.group.widget.rect, bar.group.widget.rect };
+    const at = [_]flitz.Rectangle{ ok.widget.rect, choice.group.widget.rect, button.group.widget.rect, bar.group.widget.rect };
     try expectEqual(at[3].h, bar.group.widget.rect.h);
     // Where each has its sign.
-    var places: [4]fltk.Rectangle = undefined;
+    var places: [4]flitz.Rectangle = undefined;
     for (at, &places) |r, *place| {
         var first: i32 = r.w;
         var last: i32 = 0;
@@ -12025,7 +12026,7 @@ test "signs in buttons and closed bars from right to left" {
     try expectEqual(7, d.cursor);
 }
 
-fn unlabel(g: *fltk.Group) !void {
+fn unlabel(g: *flitz.Group) !void {
     for (g.children.items) |w| {
         try w.copyLabel("");
         if (w.asGroup()) |inside| try unlabel(inside);
@@ -12035,11 +12036,11 @@ fn unlabel(g: *fltk.Group) !void {
 test "a tree and columns from right to left" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     app.setRightToLeft(true);
-    const window: *fltk.Window = try .create(300, 124, "test");
+    const window: *flitz.Window = try .create(300, 124, "test");
     defer window.destroy();
-    const b: *fltk.Browser = try .create(&window.group, .init(0, 0, 300, 124), "");
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 300, 124), "");
     b.row_height = 20;
     b.group.widget.setCallback(countCall, null);
     for ([_][]const u8{ "a/1", "a/2", "b\tHH\tHH", "WWWWWWWWWWWWWWWWWWWWWWWWWWWW\tHH", "d", "e", "f" }) |path| _ = try b.add(path);
@@ -12113,7 +12114,7 @@ test "a tree and columns from right to left" {
 test "the file chooser from right to left" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     var x: Fixture = try .init();
     defer x.deinit();
     app.setRightToLeft(true);
@@ -12122,7 +12123,7 @@ test "the file chooser from right to left" {
     // The icon is at the right of the row, and the name does not run into it.
     var left: i32 = 0;
     var top: i32 = 0;
-    var w: ?*fltk.Widget = &f.list.group.widget;
+    var w: ?*flitz.Widget = &f.list.group.widget;
     while (w) |v| : (w = v.parentWidget()) if (v.parent != null) {
         left += v.rect.x;
         top += v.rect.y;
@@ -12160,15 +12161,15 @@ test "the file chooser from right to left" {
 test "status bar and tooltips from right to left" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
-    const saved = fltk.Tooltip.delay;
-    defer fltk.Tooltip.delay = saved;
-    fltk.Tooltip.delay = 0;
-    const window: *fltk.Window = try .create(300, 100, "test");
+    defer flitz.deinit();
+    const saved = flitz.Tooltip.delay;
+    defer flitz.Tooltip.delay = saved;
+    flitz.Tooltip.delay = 0;
+    const window: *flitz.Window = try .create(300, 100, "test");
     defer window.destroy();
-    const button: *fltk.Button = try .create(&window.group, .init(100, 0, 100, 30), "");
+    const button: *flitz.Button = try .create(&window.group, .init(100, 0, 100, 30), "");
     button.widget.tooltip = "a tip";
-    const bar: *fltk.StatusBar = try .create(&window.group, .{});
+    const bar: *flitz.StatusBar = try .create(&window.group, .{});
     bar.widget.resize(.init(0, 60, 300, 30));
     try bar.set(.left, "ab", .{});
     app.setRightToLeft(true);
@@ -12182,15 +12183,15 @@ test "status bar and tooltips from right to left" {
     try expect(lastInk(window, 3, 297, 64, 86).? < 30);
     // It goes to the left from the mouse.
     try moveTo(&s, window, 150, 10);
-    try expectEqual(650, fltk.Tooltip.shown().?.widget().rect.right());
+    try expectEqual(650, flitz.Tooltip.shown().?.widget().rect.right());
 }
 
 test "a table from right to left" {
     var s: Setup = undefined;
     try s.start();
-    defer fltk.deinit();
+    defer flitz.deinit();
     app.setRightToLeft(true);
-    const window: *fltk.Window = try .create(440, 220, "test");
+    const window: *flitz.Window = try .create(440, 220, "test");
     defer window.destroy();
     var orders: Orders = .{};
     defer orders.list.deinit(testing.allocator);

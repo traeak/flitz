@@ -6,7 +6,7 @@
 //! A help window. Shows the file that is given, or else a page of its own.
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
 
 const page =
@@ -42,9 +42,9 @@ const page =
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
+    defer flitz.deinit();
     const args = try process.minimal.args.toSlice(process.arena.allocator());
-    const help: *fltk.HelpDialog = try .create();
+    const help: *flitz.HelpDialog = try .create();
     defer help.destroy();
     if (1 < args.len and args[1][0] != '-') {
         try help.load(args[1]);

@@ -6,21 +6,21 @@
 //! What a program can do with its window: an icon, no frame, and the whole screen.
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
-const row = fltk.layout.row;
-const column = fltk.layout.column;
-const fixed = fltk.layout.fixed;
-const grow = fltk.layout.grow;
-const State = fltk.platform.State;
+const row = flitz.layout.row;
+const column = flitz.layout.column;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
+const State = flitz.platform.State;
 
-var window: *fltk.Window = undefined;
-var shown: *fltk.Input = undefined;
+var window: *flitz.Window = undefined;
+var shown: *flitz.Input = undefined;
 var last: ?State = null;
 
 const side = 64;
 var pixels: [side * side * 4]u8 = undefined;
-const icon: fltk.png.Image = .{ .width = side, .height = side, .rgba = &pixels };
+const icon: flitz.png.Image = .{ .width = side, .height = side, .rgba = &pixels };
 
 /// A blue ring on yellow, clear outside.
 fn paintIcon() void {
@@ -34,7 +34,7 @@ fn paintIcon() void {
     };
 }
 
-fn change(_: *fltk.Widget, data: ?*anyopaque) void {
+fn change(_: *flitz.Widget, data: ?*anyopaque) void {
     const state: *const State = @ptrCast(@alignCast(data.?));
     window.setState(state.*);
 }
@@ -47,35 +47,35 @@ fn showState(_: ?*anyopaque) void {
 }
 
 /// Closes the window that the button is in.
-fn hideIt(w: *fltk.Widget, _: ?*anyopaque) void {
+fn hideIt(w: *flitz.Widget, _: ?*anyopaque) void {
     w.topWindow().?.hide();
 }
 
-var plain: *fltk.Window = undefined;
+var plain: *flitz.Window = undefined;
 
-fn openPlain(_: *fltk.Widget, _: ?*anyopaque) void {
-    plain.show() catch |err| fltk.app.fail(err);
+fn openPlain(_: *flitz.Widget, _: ?*anyopaque) void {
+    plain.show() catch |err| flitz.app.fail(err);
 }
 
 const states = [_]State{ .normal, .minimized, .maximized, .fullscreen };
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
+    defer flitz.deinit();
     paintIcon();
-    fltk.Window.default_icon = &icon;
+    flitz.Window.default_icon = &icon;
     window = try .create(0, 0, "window");
     defer window.destroy();
     const g = &window.group;
     shown = try .createOutput(g, .{}, "This window is:");
-    var buttons: [states.len]*fltk.Button = undefined;
+    var buttons: [states.len]*flitz.Button = undefined;
     for (&buttons, &states, [_][]const u8{ "&Normal", "M&inimize", "M&aximize", "&Full screen" }) |*b, *state, name| {
         b.* = try .create(g, .{}, name);
         b.*.widget.setCallback(change, @constCast(state));
     }
-    const frameless: *fltk.Button = try .create(g, .{}, "One without a f&rame");
+    const frameless: *flitz.Button = try .create(g, .{}, "One without a f&rame");
     frameless.widget.setCallback(openPlain, null);
-    const close: *fltk.Button = try .create(g, .{}, "&Close");
+    const close: *flitz.Button = try .create(g, .{}, "&Close");
     close.widget.setCallback(hideIt, null);
     try g.setLayout(column(&.{
         fixed(shown),
@@ -87,10 +87,10 @@ pub fn main(process: std.process.Init) !void {
     defer plain.destroy();
     plain.has_frame = false;
     plain.child_of = window;
-    const away: *fltk.Button = try .create(&plain.group, .init(20, 20, 160, 40), "Go away");
+    const away: *flitz.Button = try .create(&plain.group, .init(20, 20, 160, 40), "Go away");
     away.widget.setCallback(hideIt, null);
 
-    try fltk.app.addCheck(.{ .function = showState });
+    try flitz.app.addCheck(.{ .function = showState });
     showState(null);
     try common.run(window);
 }

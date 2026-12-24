@@ -6,16 +6,16 @@
 //! The same as test/hello.cxx.
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(300, 180, "hello");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 180, "hello");
     defer window.destroy();
-    const box: *fltk.Widget = try .create(&window.group, .init(20, 40, 260, 100), "Hello, World!");
-    try box.setStyle(.box, &fltk.boxes.up.symbol);
+    const box: *flitz.Widget = try .create(&window.group, .init(20, 40, 260, 100), "Hello, World!");
+    try box.setStyle(.box, &flitz.boxes.up.symbol);
     try box.setStyle(.label_font, .helvetica_bold_italic);
     try box.setStyle(.label_size, 36);
     try box.setStyle(.label_type, .shadow);

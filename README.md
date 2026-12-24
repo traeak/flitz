@@ -1,7 +1,8 @@
-# FLTK 2 in Zig
+# flitz
 
-A Zig library with the widget model and the look of FLTK 2. The C++ sources in
-the rest of this repository are what it is ported from.
+A Zig library for graphical user interfaces, with the widget model and the look of FLTK 2. It began as a port of
+[FLTK 2.0](https://github.com/traeak/fltk-2.0), whose C++ sources are there, and has since got layouts, tables, themes
+from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
     zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table
@@ -12,25 +13,25 @@ Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
     zig build -Dbackend=sdl3  # also for run-... and test
 
 Needs Zig 0.17.1, and libX11 or SDL 3.2 or newer. At run time it needs the
-Liberation or DejaVu fonts, see [Fonts](#fonts); `font_dirs` in the options of `fltk.init` adds
+Liberation or DejaVu fonts, see [Fonts](#fonts); `font_dirs` in the options of `flitz.init` adds
 places to look for them. A smallest program:
 
 ```zig
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 
 pub fn main(process: std.process.Init) !void {
-    try fltk.init(process.gpa, process.io, .{});
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(200, 100, "example");
+    try flitz.init(process.gpa, process.io, .{});
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "example");
     defer window.destroy();
-    const button: *fltk.Button = try .create(&window.group, .init(20, 20, 100, 25), "&Close");
+    const button: *flitz.Button = try .create(&window.group, .init(20, 20, 100, 25), "&Close");
     button.widget.setCallback(close, null);
     try window.show();
-    try fltk.run();
+    try flitz.run();
 }
 
-fn close(w: *fltk.Widget, _: ?*anyopaque) void {
+fn close(w: *flitz.Widget, _: ?*anyopaque) void {
     w.topWindow().?.hide();
 }
 ```
@@ -75,16 +76,16 @@ that cover the group. See examples/tiles.zig.
 ## Messages and choosers
 
 ```zig
-if (!try fltk.dialog.ask("Delete {s}?", .{name})) return;
+if (!try flitz.dialog.ask("Delete {s}?", .{name})) return;
 
-const result = try fltk.FileChooser.ask("Open", .{
+const result = try flitz.FileChooser.ask("Open", .{
     .kind = .open_many,
     .filters = &.{.{ .label = "Pictures", .pattern = "*.{png,jpg}" }},
 }) orelse return; // canceled
 defer result.deinit();
 for (result.paths) |path| try open(path);
 
-const choice = try fltk.ColorChooser.ask("Color", .{ .color = old }, .{ .alpha = true }) orelse return;
+const choice = try flitz.ColorChooser.ask("Color", .{ .color = old }, .{ .alpha = true }) orelse return;
 ```
 
 `dialog` has `message`, `alert`, `ask`, `choice`, `input` and `password`. All of
@@ -104,7 +105,7 @@ the Preferences (see below) remember them. Without that there is no check button
 can put its own first:
 
 ```zig
-fltk.FileIcon.own = &.{.{ .pattern = "*.blend", .symbol = &cube.symbol }};
+flitz.FileIcon.own = &.{.{ .pattern = "*.blend", .symbol = &cube.symbol }};
 ```
 
 The icon files of the system, which FLTK 2 could load, are not used.
@@ -115,7 +116,7 @@ mouse, as `show_colormap` did. The label of a context menu is a title above its 
 ## Bars
 
 ```zig
-const work: *fltk.PackedGroup = try .create(&window.group, .{});
+const work: *flitz.PackedGroup = try .create(&window.group, .{});
 try work.pack(.top, menu_bar);
 try work.pack(.left, tools); // a BarGroup, which the user can close
 try work.pack(.bottom, status);
@@ -139,7 +140,7 @@ FLTK 2 a ScrollGroup does not follow the focus; `reveal` scrolls to a widget.
 ## Text display and editor
 
 ```zig
-const editor: *fltk.TextDisplay = try .createEditor(&window.group, .{}, "");
+const editor: *flitz.TextDisplay = try .createEditor(&window.group, .{}, "");
 try editor.setBuffer(&buffer); // optional, to share a TextBuffer
 editor.setHighlighter(.{ .function = colorLine }, &styles);
 editor.setWrap(true, 0);
@@ -208,7 +209,7 @@ directory with a file `theme.txt` and the images next to it:
 part of the program, as from `@embedFile`. `apply()` uses it, and can be called at any time to change
 between themes: open windows are measured and drawn again. `remove()` and `deinit()` go back to the look
 from before. A theme with a mistake changes nothing, and `problem` tells the line. Call `deinit()` before
-`fltk.deinit()`.
+`flitz.deinit()`.
 
 - The sections are `default`, which is for everything that has nothing of its own, and the kinds of widgets:
   `Button` is `Button.default_style`, `Button.check` is `Button.check_style`, and `Item` is what is in
@@ -233,7 +234,7 @@ themes, which are in examples/themes; `zig build run-theme -- path` shows anothe
 of the text, and a field to find something:
 
 ```zig
-const help: *fltk.HelpDialog = try .create();
+const help: *flitz.HelpDialog = try .create();
 defer help.destroy();
 try help.load("doc/index.html#start"); // or help.setText(html)
 try help.show();
@@ -265,7 +266,7 @@ so src/digits.zig must stay under this license. See examples/terminal.zig.
 
 ## Pictures
 
-`fltk.image.decode` reads PNG, GIF and JPEG (baseline and progressive, also CMYK), as
+`flitz.image.decode` reads PNG, GIF and JPEG (baseline and progressive, also CMYK), as
 do `ImageSymbol.init`, HelpView and the preview of the file chooser. What a file is
 follows from its content and not from its name. Photos are turned upright as their Exif
 data says. GIF and JPEG files that are damaged or cut off show as much as could be read.
@@ -274,13 +275,13 @@ Pictures with more than 40 million pixels are refused. Nine-patches are PNG only
 `Picture` is a widget that shows such a file, smaller if there is less room, and plays a GIF that moves:
 
 ```zig
-const picture: *fltk.Picture = try .create(&window.group, .{});
+const picture: *flitz.Picture = try .create(&window.group, .{});
 try picture.setBytes(@embedFile("moving.gif"));
 ```
 
 `pause`, `play`, `step` and `restart` control it, and `moving.repeats` says how often if not as the file does. It calls back
 at the end. It reads one frame at a time, so long ones need no more memory, and it only wakes the program while it
-can be seen. HelpView and the preview of the file chooser play them, too. For widgets of your own `fltk.MovingImage` knows the
+can be seen. HelpView and the preview of the file chooser play them, too. For widgets of your own `flitz.MovingImage` knows the
 frames and when they are due. See examples/moving.zig.
 
 Any other widget can have a moving picture as its `image` or box. `ImageSymbol.init` stays at the first frame, and
@@ -290,8 +291,8 @@ show the same symbol show the same frame. Symbols of your own that change with t
 `SharedImage` has pictures by name, so that a file is read once however many widgets show it:
 
 ```zig
-fltk.SharedImage.directory = "/usr/share/myprogram"; // For names that do not begin at the root.
-const logo: *fltk.SharedImage = try .get("logo.png");
+flitz.SharedImage.directory = "/usr/share/myprogram"; // For names that do not begin at the root.
+const logo: *flitz.SharedImage = try .get("logo.png");
 button.widget.image = &logo.symbol.symbol;
 ...
 logo.release(); // After the button is gone.
@@ -304,7 +305,7 @@ HelpView and the choosers read their pictures by themselves.
 The mouse pointer can be a picture, too. `x` and `y` are the pixel that points, and `density` is as in `ImageSymbol`:
 
 ```zig
-const brush: fltk.CursorPicture = .{ .image = image, .x = 3, .y = 28 };
+const brush: flitz.CursorPicture = .{ .image = image, .x = 3, .y = 28 };
 canvas.setCursor(.{ .picture = &brush });
 ```
 
@@ -320,10 +321,10 @@ A `GpuView` is a widget whose picture the program draws itself, for instance in 
 other, and `natural` is the size that it asks for:
 
 ```zig
-const view: *fltk.GpuView = try .create(&window.group, .{}, "No graphics card");
+const view: *flitz.GpuView = try .create(&window.group, .{}, "No graphics card");
 view.setProgram(.{ .context = &scene, .draw = draw, .close = close });
 
-fn draw(context: *anyopaque, _: *fltk.GpuView, target: fltk.GpuView.Target) fltk.app.Error!void {
+fn draw(context: *anyopaque, _: *flitz.GpuView, target: flitz.GpuView.Target) flitz.app.Error!void {
     switch (target.on) {
         // SDL 3: SDL_BeginGPURenderPass(t.commands, ... t.texture ...) and so on.
         .texture => |t| ...,
@@ -343,7 +344,7 @@ fn draw(context: *anyopaque, _: *fltk.GpuView, target: fltk.GpuView.Target) fltk
   the program waits until it is drawn. The view can be cut off and covered like any widget.
 - With X11 the program gets a window of its own, without any copies. Other widgets cannot be on top of it, but
   menus and tooltips can. It is cut off by a `ScrollGroup`, but not by the header of a `Table` or `Browser` that it is in.
-- The toolkit does not need Vulkan or OpenGL, and has no declarations for them. `fltk.backend` tells which backend was built.
+- The toolkit does not need Vulkan or OpenGL, and has no declarations for them. `flitz.backend` tells which backend was built.
 - If there is nothing to draw with, `is_unavailable` is set and the view shows its label.
 
 `zig build run-gpu` only fills the view with a color. `zig build run-cube` has a cube that spins and can be turned with the mouse:
@@ -358,9 +359,9 @@ asks a `source` for them. Other widgets in its `items` work as they do elsewhere
 Group with a layout puts several of them into one row:
 
 ```zig
-const line: *fltk.Group = try .create(browser.items, .{}, "");
-const done: *fltk.Button = try .createCheck(line, .{}, "Water the plants");
-const remove: *fltk.Button = try .create(line, .{}, "Remove");
+const line: *flitz.Group = try .create(browser.items, .{}, "");
+const done: *flitz.Button = try .createCheck(line, .{}, "Water the plants");
+const remove: *flitz.Button = try .create(line, .{}, "Remove");
 try line.setLayout(row(&.{ grow(done), fixed(remove) }), .{});
 ```
 
@@ -374,12 +375,12 @@ as many as can be seen, and fills them again for other rows when the user scroll
 than 10. What the user is busy with stays in its row until that is done:
 
 ```zig
-fn create(_: *anyopaque, group: *fltk.Group) error{OutOfMemory}!*fltk.Widget {
-    const done: *fltk.Button = try .createCheck(group, .{}, "");
+fn create(_: *anyopaque, group: *flitz.Group) error{OutOfMemory}!*flitz.Widget {
+    const done: *flitz.Button = try .createCheck(group, .{}, "");
     done.widget.setCallback(changed, null); // Uses browser.find(widget).
     return &done.widget;
 }
-fn fill(_: *anyopaque, path: []const u32, w: *fltk.Widget) error{OutOfMemory}!void {
+fn fill(_: *anyopaque, path: []const u32, w: *flitz.Widget) error{OutOfMemory}!void {
     w.setLabel(tasks[path[0]].name);
     _ = w.setState(tasks[path[0]].done);
 }
@@ -399,7 +400,7 @@ cell only when that has to be drawn, so a million rows cost no more to draw than
 
 ```zig
 fn rows(context: *anyopaque) usize { ... }
-fn cell(context: *anyopaque, row: usize, column: usize) error{OutOfMemory}!fltk.Table.Cell {
+fn cell(context: *anyopaque, row: usize, column: usize) error{OutOfMemory}!flitz.Table.Cell {
     return .{ .text = ..., .text_color = if (is_late) .red else null };
 }
 ...
@@ -457,12 +458,12 @@ what is in a certain row. As in a `Browser` there are only as many as can be see
 stays in its row:
 
 ```zig
-fn create(_: *anyopaque, group: *fltk.Group, column: usize) error{OutOfMemory}!*fltk.Widget {
-    const paid: *fltk.Button = try .createCheck(group, .{}, "");
+fn create(_: *anyopaque, group: *flitz.Group, column: usize) error{OutOfMemory}!*flitz.Widget {
+    const paid: *flitz.Button = try .createCheck(group, .{}, "");
     paid.widget.setCallback(changed, null); // Uses table.placeOf(widget).
     return &paid.widget;
 }
-fn fill(_: *anyopaque, row: usize, column: usize, w: *fltk.Widget) error{OutOfMemory}!void {
+fn fill(_: *anyopaque, row: usize, column: usize, w: *flitz.Widget) error{OutOfMemory}!void {
     _ = w.setState(orders[row].paid);
 }
 ```
@@ -486,7 +487,7 @@ See examples/table.zig.
 `window.setState` makes a window minimized, maximized, fullscreen or normal again, and
 `window.state` is what it is now, also if the user did that. `has_frame = false` leaves out the
 title bar and the edges. `Window.default_icon` is the icon of all windows and `window.setIcon` that
-of one. The `class` in the options of `fltk.init` should be the name of the program's
+of one. The `class` in the options of `flitz.init` should be the name of the program's
 .desktop file, or else some desktops show another icon and do not group its windows. See
 examples/window.zig.
 
@@ -495,7 +496,7 @@ examples/window.zig.
 What a program remembers from one time to the next:
 
 ```zig
-var prefs: fltk.Preferences = try .openUser(gpa, io, "example.org", "painter");
+var prefs: flitz.Preferences = try .openUser(gpa, io, "example.org", "painter");
 defer prefs.deinit();
 const brush = try prefs.root.group("tools/brush");
 const size = brush.get(i32, "size") orelse 5;
@@ -560,7 +561,7 @@ where the font wants them, see "Letters that change with their neighbors".
 
 ## Widgets from right to left
 
-`fltk.init(gpa, io, .{ .right_to_left = true })` or `fltk.app.setRightToLeft(true)` is for programs in Hebrew,
+`flitz.init(gpa, io, .{ .right_to_left = true })` or `flitz.app.setRightToLeft(true)` is for programs in Hebrew,
 Arabic and other languages that are read that way. It is for the whole program and all its windows, and can be
 changed at any time. The example `right_to_left` has a button for it, and all others take `--rtl`.
 
@@ -684,7 +685,7 @@ would go, the rows scroll near the edges, and the escape key ends it. This works
 browser.moving = .own_rows; // The rows in browser.items, also from one parent into another.
 
 table.moving = .{ .context = &data, .move = move };
-fn move(_: *anyopaque, table: *fltk.Table, to: usize) fltk.app.Error!void {
+fn move(_: *anyopaque, table: *flitz.Table, to: usize) flitz.app.Error!void {
     try table.moveSelected(Order, orders.items, to);
 }
 ```
@@ -716,7 +717,7 @@ need nothing special: text and shapes are drawn with all pixels, also at scales
 like 1.25. What comes in pixels is stretched, unless it says that it has more of them:
 
 ```zig
-var symbol: fltk.ImageSymbol = .{ .image = image, .density = 2 }; // 64 pixels fill 32 units
+var symbol: flitz.ImageSymbol = .{ .image = image, .density = 2 }; // 64 pixels fill 32 units
 patch.setDensity(2); // a NinePatch
 ```
 
@@ -737,7 +738,7 @@ src/platform.zig is all that a backend has to implement: fifteen functions, some
 ones for the scale, shapes, states such as fullscreen, icons, input methods, dragging to other programs and the graphics card, plus a call to `app.dispatch` for each
 event and to `app.dragOver`, `app.dragLeave` and `app.dropped` for what comes from them. There are X11 (src/X11.zig), SDL 3
 (src/Sdl3.zig) and one without a screen (src/Headless.zig) for tests and
-pictures. Others can be passed to `fltk.init` without changing the library. One that can wait for
+pictures. Others can be passed to `flitz.init` without changing the library. One that can wait for
 files too sets `waits_for_files`, takes them from `app.listFiles` and calls `app.filesReady`.
 
 `zig build -Dbackend=x11|sdl3|none` chooses. The default is x11 on Linux and BSD,
@@ -754,7 +755,7 @@ and none elsewhere. What to know about SDL 3:
 
 The X11 backend knows separate monitors if libXinerama is there, and otherwise takes them as one.
 It ignores X errors in the whole process, as they are normal when
-other programs go away. Set your own handler after `fltk.init` to see them.
+other programs go away. Set your own handler after `flitz.init` to see them.
 
 ## Not there yet
 
@@ -783,3 +784,9 @@ Left out on purpose: SystemMenuBar, which only does something on macOS and is
 called a proof of concept in its own source; forms and GLUT compatibility, the OpenGL widgets (see
 [GpuView](#drawing-with-the-graphics-card) instead), old X11 features,
 plugins, and the themes of FLTK 2, which are compiled code or .scheme files; [Themes](#themes) are something else.
+
+## License
+
+The FLTK License, which is the GNU LGPL version 2 with exceptions, for instance for static linking: see [COPYING](COPYING).
+Much of this is derived from FLTK 2.0, copyright 1998-2011 by Bill Spitzak and others.
+src/nine_patch_scale.zig is under the MIT license, see src/nine_patch_scale.LICENSE.

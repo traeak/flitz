@@ -8,7 +8,7 @@ const std = @import("std");
 const Backend = enum {
     x11,
     sdl3,
-    /// Programs have to pass one to fltk.init.
+    /// Programs have to pass one to flitz.init.
     none,
 };
 
@@ -23,16 +23,16 @@ pub fn build(b: *std.Build) void {
         };
     const options = b.addOptions();
     options.addOption(Backend, "backend", backend);
-    const fltk = b.addModule("fltk", .{
+    const flitz = b.addModule("flitz", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = if (backend != .none) true else null,
     });
-    fltk.addOptions("build_options", options);
+    flitz.addOptions("build_options", options);
     switch (backend) {
-        .x11 => fltk.linkSystemLibrary("X11", .{ .use_pkg_config = .no }),
-        .sdl3 => fltk.linkSystemLibrary("SDL3", .{
+        .x11 => flitz.linkSystemLibrary("X11", .{ .use_pkg_config = .no }),
+        .sdl3 => flitz.linkSystemLibrary("SDL3", .{
             .use_pkg_config = if (target.result.os.tag == .linux) .no else .yes,
         }),
         .none => {},
@@ -45,7 +45,7 @@ pub fn build(b: *std.Build) void {
                 .root_source_file = b.path(b.fmt("examples/{s}.zig", .{name})),
                 .target = target,
                 .optimize = optimize,
-                .imports = &.{.{ .name = "fltk", .module = fltk }},
+                .imports = &.{.{ .name = "flitz", .module = flitz }},
             }),
         });
         b.installArtifact(exe);
@@ -70,7 +70,7 @@ pub fn build(b: *std.Build) void {
                 .root_source_file = b.path("examples/cube.zig"),
                 .target = target,
                 .optimize = optimize,
-                .imports = &.{ .{ .name = "fltk", .module = fltk }, .{ .name = "c", .module = headers.createModule() } },
+                .imports = &.{ .{ .name = "flitz", .module = flitz }, .{ .name = "c", .module = headers.createModule() } },
             }),
         });
         b.step("cube", "Build the cube example, which needs the headers of Vulkan or SDL 3").dependOn(&b.addInstallArtifact(cube, .{}).step);
@@ -79,6 +79,6 @@ pub fn build(b: *std.Build) void {
         b.step("run-cube", "Run the cube example").dependOn(&run.step);
     }
 
-    const tests = b.addTest(.{ .root_module = fltk });
+    const tests = b.addTest(.{ .root_module = flitz });
     b.step("test", "Run the tests; they need no display").dependOn(&b.addRunArtifact(tests).step);
 }

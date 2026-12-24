@@ -6,7 +6,7 @@
 //! Lets the user choose a file, several of them, a directory, or a name to save
 //! something as. ask() opens a window for that and waits.
 //!
-//!     const result = try fltk.FileChooser.ask("Open", .{
+//!     const result = try flitz.FileChooser.ask("Open", .{
 //!         .filters = &.{.{ .label = "Pictures", .pattern = "*.{png,jpg}" }},
 //!     }) orelse return;
 //!     defer result.deinit();

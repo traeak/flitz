@@ -6,19 +6,19 @@
 //! Draws the cube with SDL's GPU functions.
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const c = @import("c");
 const Renderer = @This();
 
 /// Those that there are shaders for. On Windows this needs a driver for Vulkan, as Direct3D has other ones.
 pub const shader_formats = c.SDL_GPU_SHADERFORMAT_SPIRV | c.SDL_GPU_SHADERFORMAT_MSL;
 
-const Error = fltk.app.Error;
+const Error = flitz.app.Error;
 
 device: ?*c.SDL_GPUDevice = null,
 pipeline: ?*c.SDL_GPUGraphicsPipeline = null,
 
-pub fn draw(r: *Renderer, _: *fltk.GpuView, target: fltk.GpuView.Target, turned: [4]f32) Error!void {
+pub fn draw(r: *Renderer, _: *flitz.GpuView, target: flitz.GpuView.Target, turned: [4]f32) Error!void {
     const t = switch (target.on) {
         .texture => |t| t,
         .window => return,

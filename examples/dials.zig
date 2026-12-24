@@ -6,53 +6,53 @@
 //! Dials, wheels, a clock, more kinds of buttons, and pages.
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
-const row = fltk.layout.row;
-const column = fltk.layout.column;
-const fixed = fltk.layout.fixed;
-const grow = fltk.layout.grow;
-const space = fltk.layout.space;
+const row = flitz.layout.row;
+const column = flitz.layout.column;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
+const space = flitz.layout.space;
 
-var dials: [3]*fltk.Dial = undefined;
-var wheel: *fltk.ThumbWheel = undefined;
-var slider: *fltk.ValueSlider = undefined;
-var shown: *fltk.ValueOutput = undefined;
-var pages: *fltk.WizardGroup = undefined;
-var back: *fltk.Button = undefined;
-var forward: *fltk.Button = undefined;
+var dials: [3]*flitz.Dial = undefined;
+var wheel: *flitz.ThumbWheel = undefined;
+var slider: *flitz.ValueSlider = undefined;
+var shown: *flitz.ValueOutput = undefined;
+var pages: *flitz.WizardGroup = undefined;
+var back: *flitz.Button = undefined;
+var forward: *flitz.Button = undefined;
 
 fn show(value: f64) void {
     for (dials) |d| d.setValue(value);
     wheel.setValue(value);
-    slider.setValue(value) catch |err| fltk.app.fail(err);
+    slider.setValue(value) catch |err| flitz.app.fail(err);
     shown.setValue(value);
 }
-fn turned(w: *fltk.Widget, _: ?*anyopaque) void {
-    show(@as(*fltk.Dial, @alignCast(@fieldParentPtr("widget", w))).value());
+fn turned(w: *flitz.Widget, _: ?*anyopaque) void {
+    show(@as(*flitz.Dial, @alignCast(@fieldParentPtr("widget", w))).value());
 }
-fn rolled(_: *fltk.Widget, _: ?*anyopaque) void {
+fn rolled(_: *flitz.Widget, _: ?*anyopaque) void {
     show(wheel.value());
 }
-fn slid(_: *fltk.Widget, _: ?*anyopaque) void {
+fn slid(_: *flitz.Widget, _: ?*anyopaque) void {
     show(slider.value());
 }
-fn more(_: *fltk.Widget, _: ?*anyopaque) void {
+fn more(_: *flitz.Widget, _: ?*anyopaque) void {
     show(@min(100, shown.value() + 1));
 }
-fn light(w: *fltk.Widget, _: ?*anyopaque) void {
+fn light(w: *flitz.Widget, _: ?*anyopaque) void {
     for (dials) |d| if (w.flags.state) d.widget.activate() else d.widget.deactivate();
 }
-fn look(w: *fltk.Widget, _: ?*anyopaque) void {
-    const m: *fltk.Menu = @alignCast(@fieldParentPtr("group", w.asGroup().?));
-    const color: fltk.Color = ([_]fltk.Color{ .gray60, .red, .windows_blue })[m.value() orelse 0];
+fn look(w: *flitz.Widget, _: ?*anyopaque) void {
+    const m: *flitz.Menu = @alignCast(@fieldParentPtr("group", w.asGroup().?));
+    const color: flitz.Color = ([_]flitz.Color{ .gray60, .red, .windows_blue })[m.value() orelse 0];
     for (dials) |d| {
-        d.widget.setStyle(.selection_color, color) catch |err| fltk.app.fail(err);
+        d.widget.setStyle(.selection_color, color) catch |err| flitz.app.fail(err);
         d.widget.redraw();
     }
 }
 
-fn step(_: *fltk.Widget, data: ?*anyopaque) void {
+fn step(_: *flitz.Widget, data: ?*anyopaque) void {
     if (data == null) pages.next() else pages.previous();
     const i = pages.value().?;
     if (0 < i) back.widget.activate() else back.widget.deactivate();
@@ -61,17 +61,17 @@ fn step(_: *fltk.Widget, data: ?*anyopaque) void {
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "dials");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "dials");
     defer window.destroy();
     const g = &window.group;
 
-    for (&dials, [_]fltk.Dial.Look{ .knob, .line, .fill }) |*d, kind| {
+    for (&dials, [_]flitz.Dial.Look{ .knob, .line, .fill }) |*d, kind| {
         d.* = try .create(kind, g, .{}, @tagName(kind));
         d.*.setRange(0, 100, 1);
         d.*.widget.setCallback(turned, null);
     }
-    const clock: *fltk.Clock = try .create(g, .{}, "");
+    const clock: *flitz.Clock = try .create(g, .{}, "");
     // Always the same picture.
     const args = try process.minimal.args.toSlice(process.arena.allocator());
     for (args) |arg| if (std.mem.eql(u8, arg, "--png")) clock.setTime(.{ .hour = 10, .minute = 8, .second = 42 });
@@ -79,7 +79,7 @@ pub fn main(process: std.process.Init) !void {
     wheel = try .create(.horizontal, g, .{}, "");
     wheel.setRange(0, 100, 0.5);
     wheel.widget.setCallback(rolled, null);
-    const upright: *fltk.ThumbWheel = try .create(.vertical, g, .{}, "");
+    const upright: *flitz.ThumbWheel = try .create(.vertical, g, .{}, "");
     upright.setRange(-std.math.inf(f64), std.math.inf(f64), 1);
     slider = try .create(.horizontal, g, .{}, "&Value:");
     try slider.setRange(0, 100, 0.5);
@@ -87,21 +87,21 @@ pub fn main(process: std.process.Init) !void {
     shown = try .create(g, .{}, "Shown:");
     shown.setRange(0, 100, 0.5);
 
-    const on: *fltk.Button = try .createLight(g, .{}, "&Active");
+    const on: *flitz.Button = try .createLight(g, .{}, "&Active");
     _ = on.widget.setState(true);
     on.widget.setCallback(light, null);
-    const flat: *fltk.Button = try .createHighlight(g, .{}, "&Flat");
-    const again: *fltk.Button = try .createRepeat(g, .{}, "&More");
+    const flat: *flitz.Button = try .createHighlight(g, .{}, "&Flat");
+    const again: *flitz.Button = try .createRepeat(g, .{}, "&More");
     again.widget.setCallback(more, null);
-    const colors: *fltk.Menu = try .create(.cycle, g, .{}, "&Color:");
+    const colors: *flitz.Menu = try .create(.cycle, g, .{}, "&Color:");
     for ([_][]const u8{ "Gray", "Red", "Blue" }) |name| _ = try colors.add(name, null, null);
     colors.widget().setCallback(look, null);
 
     pages = try .create(g, .{});
-    try pages.group.widget.setStyle(.box, &fltk.boxes.engraved.symbol);
+    try pages.group.widget.setStyle(.box, &flitz.boxes.engraved.symbol);
     for ([_][]const u8{ "This is the first page.", "The second one\nhas two lines.", "And this is the last." }) |text| {
-        const page: *fltk.Group = try .create(&pages.group, .{}, "");
-        try page.setLayout(column(&.{grow(try fltk.Widget.createLabel(page, text))}), .{ .border = 8 });
+        const page: *flitz.Group = try .create(&pages.group, .{}, "");
+        try page.setLayout(column(&.{grow(try flitz.Widget.createLabel(page, text))}), .{ .border = 8 });
     }
     back = try .create(g, .{}, "&Back");
     back.widget.setCallback(step, @constCast(&{}));

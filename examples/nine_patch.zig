@@ -7,7 +7,7 @@
 //! background that repeats.
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
 
 const size = 26;
@@ -73,46 +73,46 @@ fn paintBackground() [(period + 6) * (period + 6) * 4]u8 {
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
+    defer flitz.deinit();
     const gpa = process.gpa;
 
-    var normal: fltk.NinePatch = try .init(gpa, &paint(.{ 150, 200, 255 }, .{ 60, 120, 210 }), size, size);
+    var normal: flitz.NinePatch = try .init(gpa, &paint(.{ 150, 200, 255 }, .{ 60, 120, 210 }), size, size);
     defer normal.deinit();
-    var pushed: fltk.NinePatch = try .init(gpa, &paint(.{ 40, 90, 170 }, .{ 90, 150, 230 }), size, size);
+    var pushed: flitz.NinePatch = try .init(gpa, &paint(.{ 40, 90, 170 }, .{ 90, 150, 230 }), size, size);
     defer pushed.deinit();
-    var highlight: fltk.NinePatch = try .init(gpa, &paint(.{ 190, 225, 255 }, .{ 90, 150, 235 }), size, size);
+    var highlight: flitz.NinePatch = try .init(gpa, &paint(.{ 190, 225, 255 }, .{ 90, 150, 235 }), size, size);
     defer highlight.deinit();
-    var inactive: fltk.NinePatch = try .init(gpa, &paint(.{ 220, 220, 220 }, .{ 180, 180, 180 }), size, size);
+    var inactive: flitz.NinePatch = try .init(gpa, &paint(.{ 220, 220, 220 }, .{ 180, 180, 180 }), size, size);
     defer inactive.deinit();
-    const box: fltk.NinePatchBox = .init(.{
+    const box: flitz.NinePatchBox = .init(.{
         .normal = &normal,
         .pushed = &pushed,
         .highlight = &highlight,
         .inactive = &inactive,
     });
 
-    var weave: fltk.NinePatch = try .init(gpa, &paintBackground(), period + 6, period + 6);
+    var weave: flitz.NinePatch = try .init(gpa, &paintBackground(), period + 6, period + 6);
     defer weave.deinit();
-    const background: fltk.NinePatchBox = .init(.{ .normal = &weave });
+    const background: flitz.NinePatchBox = .init(.{ .normal = &weave });
 
-    const window: *fltk.Window = try .create(400, 200, "nine patch");
+    const window: *flitz.Window = try .create(400, 200, "nine patch");
     defer window.destroy();
     try window.widget().setStyle(.box, &background.symbol);
     window.group.resizable = .all;
     // For every button at once.
-    const saved = fltk.Button.default_style;
-    defer fltk.Button.default_style = saved;
-    fltk.Button.default_style.button_box = &box.symbol;
+    const saved = flitz.Button.default_style;
+    defer flitz.Button.default_style = saved;
+    flitz.Button.default_style.button_box = &box.symbol;
 
     const g = &window.group;
-    _ = try fltk.Button.create(g, .init(20, 20, 80, 30), "Small");
-    _ = try fltk.Button.create(g, .init(120, 20, 260, 30), "Wide");
-    const on = try fltk.Button.create(g, .init(20, 70, 120, 110), "On");
+    _ = try flitz.Button.create(g, .init(20, 20, 80, 30), "Small");
+    _ = try flitz.Button.create(g, .init(120, 20, 260, 30), "Wide");
+    const on = try flitz.Button.create(g, .init(20, 70, 120, 110), "On");
     on.widget.type = .toggle;
     _ = on.widget.setState(true);
-    const off = try fltk.Button.create(g, .init(160, 70, 120, 110), "Inactive");
+    const off = try flitz.Button.create(g, .init(160, 70, 120, 110), "Inactive");
     off.widget.deactivate();
-    _ = try fltk.Button.create(g, .init(300, 70, 80, 110), "@b@s+2;Tall\nand\nbold");
-    _ = try fltk.Button.create(g, .init(290, 185, 12, 10), "");
+    _ = try flitz.Button.create(g, .init(300, 70, 80, 110), "@b@s+2;Tall\nand\nbold");
+    _ = try flitz.Button.create(g, .init(290, 185, 12, 10), "");
     try common.run(window);
 }

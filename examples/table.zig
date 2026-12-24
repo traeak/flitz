@@ -9,11 +9,11 @@
 //! and those of the second one to other places in it.
 
 const std = @import("std");
-const fltk = @import("fltk");
+const flitz = @import("flitz");
 const common = @import("common.zig");
-const column = fltk.layout.column;
-const fixed = fltk.layout.fixed;
-const grow = fltk.layout.grow;
+const column = flitz.layout.column;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
 
 const Planet = struct { name: []const u8, kilometers: u32, moons: u16, degrees: i16 };
 
@@ -36,7 +36,7 @@ const Planets = struct {
         const p: *Planets = @ptrCast(@alignCast(context));
         return p.list.len;
     }
-    fn cell(context: *anyopaque, row: usize, i: usize) error{OutOfMemory}!fltk.Table.Cell {
+    fn cell(context: *anyopaque, row: usize, i: usize) error{OutOfMemory}!flitz.Table.Cell {
         const p: *Planets = @ptrCast(@alignCast(context));
         const v = p.list[row];
         return switch (i) {
@@ -64,14 +64,14 @@ const Planets = struct {
         }
         return true;
     }
-    const vtable: fltk.Table.Source.VTable = .{ .rows = rows, .cell = cell, .edit = edit };
+    const vtable: flitz.Table.Source.VTable = .{ .rows = rows, .cell = cell, .edit = edit };
 };
 
 var planets: Planets = .{};
 
 /// The rows of the second table, with widgets that belong to whatever row is in sight.
 const Downloads = struct {
-    table: *fltk.Table,
+    table: *flitz.Table,
     list: std.ArrayList(File) = .empty,
     text: [40]u8 = undefined,
 
@@ -92,7 +92,7 @@ const Downloads = struct {
     fn rows(context: *anyopaque) usize {
         return from(context).list.items.len;
     }
-    fn cell(context: *anyopaque, row: usize, i: usize) error{OutOfMemory}!fltk.Table.Cell {
+    fn cell(context: *anyopaque, row: usize, i: usize) error{OutOfMemory}!flitz.Table.Cell {
         const d = from(context);
         const file = d.list.items[row];
         // What a widget shows is only told for sorting and copying.
@@ -102,55 +102,55 @@ const Downloads = struct {
             else => "",
         } };
     }
-    fn create(context: *anyopaque, group: *fltk.Group, i: usize) error{OutOfMemory}!*fltk.Widget {
+    fn create(context: *anyopaque, group: *flitz.Group, i: usize) error{OutOfMemory}!*flitz.Widget {
         switch (i) {
             0 => {
-                const wanted: *fltk.Button = try .createCheck(group, .{}, "");
+                const wanted: *flitz.Button = try .createCheck(group, .{}, "");
                 wanted.widget.setCallback(want, context);
                 return &wanted.widget;
             },
-            2 => return &(try fltk.ProgressBar.create(.horizontal, group, .{}, "")).widget,
+            2 => return &(try flitz.ProgressBar.create(.horizontal, group, .{}, "")).widget,
             3 => {
-                const speed: *fltk.Menu = try .create(.choice, group, .{}, "");
+                const speed: *flitz.Menu = try .create(.choice, group, .{}, "");
                 for ([_][]const u8{ "slow", "normal", "fast" }) |name| _ = try speed.add(name, null, .{ .function = chooseSpeed, .data = context });
                 return &speed.group.widget;
             },
             else => {
-                const button: *fltk.Button = try .create(group, .{}, "Remove");
+                const button: *flitz.Button = try .create(group, .{}, "Remove");
                 button.widget.setCallback(remove, context);
                 return &button.widget;
             },
         }
     }
-    fn fill(context: *anyopaque, row: usize, i: usize, w: *fltk.Widget) error{OutOfMemory}!void {
+    fn fill(context: *anyopaque, row: usize, i: usize, w: *flitz.Widget) error{OutOfMemory}!void {
         const file = from(context).list.items[row];
         switch (i) {
             0 => _ = w.setState(file.is_wanted),
-            2 => @as(*fltk.ProgressBar, @alignCast(@fieldParentPtr("widget", w))).setValue(@floatFromInt(file.done())),
-            3 => @as(*fltk.Menu, @alignCast(@fieldParentPtr("group", w.asGroup().?))).setValue(file.speed),
+            2 => @as(*flitz.ProgressBar, @alignCast(@fieldParentPtr("widget", w))).setValue(@floatFromInt(file.done())),
+            3 => @as(*flitz.Menu, @alignCast(@fieldParentPtr("group", w.asGroup().?))).setValue(file.speed),
             else => {},
         }
     }
-    fn want(w: *fltk.Widget, data: ?*anyopaque) void {
+    fn want(w: *flitz.Widget, data: ?*anyopaque) void {
         const d = from(data);
         d.list.items[d.table.placeOf(w).?.row].is_wanted = w.flags.state;
     }
-    fn chooseSpeed(item: *fltk.Widget, data: ?*anyopaque) void {
+    fn chooseSpeed(item: *flitz.Widget, data: ?*anyopaque) void {
         const d = from(data);
         d.list.items[d.table.placeOf(item).?.row].speed = @intCast(item.parent.?.find(item).?);
     }
-    fn remove(w: *fltk.Widget, data: ?*anyopaque) void {
+    fn remove(w: *flitz.Widget, data: ?*anyopaque) void {
         const d = from(data);
         const row = d.table.placeOf(w).?.row;
         _ = d.list.orderedRemove(row);
         d.table.rowsRemoved(row, 1) catch |err| std.debug.panic("{t}", .{err});
     }
     /// The user put the selected rows in front of this one.
-    fn move(context: *anyopaque, table: *fltk.Table, to: usize) fltk.app.Error!void {
+    fn move(context: *anyopaque, table: *flitz.Table, to: usize) flitz.app.Error!void {
         try table.moveSelected(File, from(context).list.items, to);
     }
-    const widgets: fltk.Table.Source.Widgets = .{ .create = create, .fill = fill };
-    const vtable: fltk.Table.Source.VTable = .{ .rows = rows, .cell = cell, .widgets = &widgets };
+    const widgets: flitz.Table.Source.Widgets = .{ .create = create, .fill = fill };
+    const vtable: flitz.Table.Source.VTable = .{ .rows = rows, .cell = cell, .widgets = &widgets };
 };
 
 /// Makes up its cells.
@@ -160,7 +160,7 @@ const Numbers = struct {
     fn rows(_: *anyopaque) usize {
         return 1_000_000;
     }
-    fn cell(context: *anyopaque, row: usize, i: usize) error{OutOfMemory}!fltk.Table.Cell {
+    fn cell(context: *anyopaque, row: usize, i: usize) error{OutOfMemory}!flitz.Table.Cell {
         const n: *Numbers = @ptrCast(@alignCast(context));
         const x: u64 = row + 1;
         return switch (i) {
@@ -179,25 +179,25 @@ const Numbers = struct {
         while (d * d <= x) : (d += 1) if (x % d == 0) return false;
         return true;
     }
-    const vtable: fltk.Table.Source.VTable = .{ .rows = rows, .cell = cell };
+    const vtable: flitz.Table.Source.VTable = .{ .rows = rows, .cell = cell };
 };
 
 /// The selected rows can be dragged to other programs, such as a spreadsheet.
-fn dragText(_: *anyopaque, table: *fltk.Table) fltk.app.Error!bool {
-    const text = try table.selectedText(fltk.app.gpa);
-    defer fltk.app.gpa.free(text);
+fn dragText(_: *anyopaque, table: *flitz.Table) flitz.app.Error!bool {
+    const text = try table.selectedText(flitz.app.gpa);
+    defer flitz.app.gpa.free(text);
     if (text.len == 0) return false;
-    try fltk.app.startDrag(&table.group.widget, text);
+    try flitz.app.startDrag(&table.group.widget, text);
     return true;
 }
 
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
-    defer fltk.deinit();
-    const window: *fltk.Window = try .create(0, 0, "table");
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "table");
     defer window.destroy();
 
-    const first: *fltk.Table = try .create(&window.group, .{}, "");
+    const first: *flitz.Table = try .create(&window.group, .{}, "");
     try first.setColumns(&.{
         .{ .label = "Planet", .width = 90, .grow = 1, .color = .rgb(235, 235, 245), .sort = .text },
         .{ .label = "Diameter", .width = 90, .alignment = .right, .editable = true, .accepts = .integer, .sort = .number },
@@ -226,7 +226,7 @@ pub fn main(process: std.process.Init) !void {
     try middle.setSource(.{ .context = &downloads, .vtable = &Downloads.vtable });
 
     var numbers: Numbers = .{};
-    const second: *fltk.Table = try .create(&window.group, .{}, "");
+    const second: *flitz.Table = try .create(&window.group, .{}, "");
     try second.setColumns(&.{
         .{ .label = "Number", .width = 80, .alignment = .right, .sort = .number },
         .{ .label = "Square", .width = 100, .grow = 1, .alignment = .right, .sort = .number },
