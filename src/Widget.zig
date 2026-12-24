@@ -635,7 +635,13 @@ pub fn send(w: *Widget, e: Event) bool {
         .push => {
             // Inactive widgets swallow clicks.
             if (!w.takesEvents()) return !w.flags.output and !w.flags.invisible;
-            if (!w.handle(.push)) return false;
+            var pushing: app.Pushing = .{ .widget = w, .next = app.pushes };
+            app.pushes = &pushing;
+            const used = w.handle(.push);
+            app.pushes = pushing.next;
+            // It is gone.
+            if (pushing.widget == null) return true;
+            if (!used) return false;
             if (app.current.buttons != 0 and !w.containsOptional(app.pushed())) {
                 app.setPushed(w);
                 if (w.flags.click_to_focus) _ = w.takeFocus();

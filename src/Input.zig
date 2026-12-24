@@ -43,12 +43,15 @@ pub const Accepts = enum {
     anything,
     integer,
     number,
+    /// See Date.parse().
+    date,
 
     pub fn allows(a: Accepts, new: []const u8) bool {
         const characters = switch (a) {
             .anything => return true,
             .integer => "+-0123456789",
             .number => "+-.0123456789eE",
+            .date => "0123456789-./ ",
         };
         return std.mem.indexOfNone(u8, new, characters) == null;
     }

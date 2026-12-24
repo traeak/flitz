@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -171,6 +171,28 @@ right of its room, for in front of a field.
 There is no AlignGroup, as labels line up in a `column`; no InvisibleBox, as a plain
 `Widget` or `layout.space` does the same; and no Adjuster, which FLTK 2 calls
 deprecated.
+
+## Dates
+
+`Calendar` shows a month, and `DateInput` is a field with an arrow that opens one. FLTK 2 has neither:
+
+```zig
+const d: *flitz.DateInput = try .create(&window.group, .{}, "&From:");
+try d.setValue(.today());
+d.limits = .{ .minimum = .today(), .accepts = isWorkday }; // Others are gray, and cannot be chosen.
+if (d.value()) |date| ...; // Null while the text is no date, or not within the limits.
+```
+
+- The arrow keys go to other days, home and end to the ends of the month, page up and down to other months, and with shift to
+  other years. The wheel also turns the pages, and a click on the name of the month goes back to today.
+- `Date.format` is for all fields: 2026-12-24, 24.12.2026 or 12/24/2026. The first one can always be typed, too.
+- `Calendar.first_day`, `month_names` and `day_names` are for other countries and languages. The language of the system is not
+  asked. `shows_weeks` adds the numbers of the weeks, by the rules of ISO.
+- `Calendar.ask` opens one at any widget and waits.
+- `Date` can count days and months, for the years from 1 to 9999. Like the clock, `Date.today` is in UTC on Windows and
+  without a C library.
+
+See examples/dates.zig.
 
 ## Nine patch images
 
@@ -807,7 +829,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   ValueSlider, Slider, Scrollbar, Dial, ThumbWheel, Clock, Picture, GpuView, ProgressBar, ComboBox,
   PackedGroup, BarGroup, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, Label, and the choosers above.
+  HelpView, FileInput, AnsiWidget, ColorMap, Calendar, DateInput, Label, and the choosers above.
 - Images other than PNG, GIF and JPEG, such as BMP and XPM.
 - The choosers of the system, such as the one of Windows.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

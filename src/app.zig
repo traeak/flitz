@@ -593,6 +593,10 @@ pub fn focus() ?*Widget {
     return focus_widget;
 }
 /// The widget that got the last push; it also gets the drags and the release.
+/// The widgets that a push is sent to right now, from the innermost one outwards. Any of them may be destroyed by that.
+pub const Pushing = struct { widget: ?*Widget, next: ?*Pushing };
+pub var pushes: ?*Pushing = null;
+
 pub fn pushed() ?*Widget {
     return pushed_widget;
 }
@@ -713,6 +717,10 @@ pub fn exitingModal() bool {
 
 /// Forgets a widget that is going away or was hidden.
 pub fn forget(w: *Widget) void {
+    var pushing = pushes;
+    while (pushing) |p| : (pushing = p.next) if (w.containsOptional(p.widget)) {
+        p.widget = null;
+    };
     Tooltip.forget(w);
     @import("row_lists.zig").forget(w);
     if (w.containsOptional(composed_in)) {

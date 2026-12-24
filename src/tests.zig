@@ -1373,6 +1373,8 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     const help: *flitz.HelpView = try .create(g, .{}, "");
     help.rows = 4;
     const colors: *flitz.ColorMap = try .create(g, .{}, "");
+    const calendar: *flitz.Calendar = try .create(g, .{}, "");
+    const date: *flitz.DateInput = try .create(g, .{}, "Date:");
     const table: *flitz.Table = try .create(g, .{}, "");
     try table.setColumns(&.{ .{ .label = "One", .width = 50 }, .{ .label = "Two", .width = 60 } });
     table.rows = 3;
@@ -1384,6 +1386,8 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
     const cells = [_]flitz.layout.Cell{
         fixed(colors),
+        fixed(calendar),
+        fixed(date),
         fixed(table),
         fixed(orders.table),
         fixed(belongs),
@@ -5330,6 +5334,391 @@ fn answerColors(_: ?*anyopaque) void {
     }
 }
 
+fn day(year: i32, month: i32, number: i32) flitz.Date {
+    return flitz.Date.init(year, month, number).?;
+}
+
+/// The middle of a cell. The rows begin with that of the title, and the columns at the left.
+fn calendarCell(k: *const flitz.Calendar, column: i32, row: i32) [2]i32 {
+    const w = &k.widget;
+    const r = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
+    const columns: i32 = if (k.shows_weeks) 8 else 7;
+    return .{ w.rect.x + r.x + @divTrunc(r.w * (2 * column + 1), 2 * columns), w.rect.y + r.y + @divTrunc(r.h * (2 * row + 1), 16) };
+}
+
+test "a widget that is destroyed when it is pushed" {
+    for ([_]bool{ false, true }) |whole_group| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        const window: *flitz.Window = try .create(300, 300, "test");
+        defer window.destroy();
+        const inner: *flitz.Group = try .create(&window.group, .init(0, 0, 300, 300), "");
+        const m: *flitz.ColorMap = try .create(inner, .init(0, 0, 120, 300), "");
+        const Own = struct {
+            fn destroyIt(_: *flitz.Widget, data: ?*anyopaque) void {
+                @as(*flitz.Widget, @ptrCast(@alignCast(data.?))).destroy();
+            }
+        };
+        m.widget.setCallback(Own.destroyIt, if (whole_group) &inner.widget else &m.widget);
+        try window.show();
+        try app.check();
+        try mouse(&s, window, 50, 50, true);
+        try expectEqual(@as(usize, if (whole_group) 0 else 1), window.group.children.items.len);
+        if (!whole_group) try expectEqual(0, inner.children.items.len);
+        try mouse(&s, window, 50, 50, false);
+    }
+}
+
+test "choosing a day in a calendar" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const k: *flitz.Calendar = try .create(&window.group, .{}, "");
+    k.today = day(2026, 12, 24);
+    k.widget.setCallback(countCall, null);
+    k.setDate(day(2026, 12, 24));
+    try window.group.setLayout(flitz.layout.column(&.{fixed(k)}), .{ .border = 0 });
+    calls = 0;
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    // The first of December is a Tuesday, so the 24th is in the fourth week.
+    const ink = flitz.Calendar.default_style.get(.selection_color).pixel();
+    const at = calendarCell(k, 3, 5);
+    try expectEqual(ink, window.surface.at(@intCast(at[0] - 9), @intCast(at[1] - 5)));
+    const next = calendarCell(k, 4, 5);
+    try expect(ink != window.surface.at(@intCast(next[0] - 9), @intCast(next[1] - 5)));
+    try s.headless.click(window, next[0], next[1]);
+    try app.check();
+    try expectEqual(day(2026, 12, 25), k.date.?);
+    try expectEqual(1, calls);
+    // Dragging tells at the end. The page only changes then, too.
+    const january = calendarCell(k, 5, 6);
+    try holdTo(&s, window, next, january);
+    try expectEqual(day(2027, 1, 2), k.date.?);
+    try expectEqual(12, k.page.month);
+    try expectEqual(1, calls);
+    try mouse(&s, window, january[0], january[1], false);
+    try expectEqual(2, calls);
+    try expectEqual(1, k.page.month);
+    try expectEqual(2027, k.page.year);
+
+    // The arrows, the title and the wheel turn the pages, and choose nothing.
+    for ([_]i32{ 0, 1, 5, 6, 6, 3 }, [_]flitz.Date{ day(2026, 1, 1), day(2025, 12, 1), day(2026, 1, 1), day(2027, 1, 1), day(2028, 1, 1), day(2026, 12, 1) }) |column, page| {
+        const p = calendarCell(k, column, 0);
+        try holdTo(&s, window, p, at);
+        try mouse(&s, window, at[0], at[1], false);
+        try expectEqual(page.year, k.page.year);
+        try expectEqual(page.month, k.page.month);
+    }
+    try wheel(&s, window, at[0], at[1], 1);
+    try expectEqual(1, k.page.month);
+    try wheel(&s, window, at[0], at[1], -1);
+    try expectEqual(12, k.page.month);
+    try expectEqual(day(2027, 1, 2), k.date.?);
+    try expectEqual(2, calls);
+
+    // The keys.
+    k.setDate(null);
+    for ([_]flitz.event.Key{ .right, .right, .down, .up, .left, .home, .left, .end, .page_down, .page_down, .page_up }, [_][3]i32{
+        .{ 2026, 12, 24 }, .{ 2026, 12, 25 }, .{ 2027, 1, 1 },   .{ 2026, 12, 25 }, .{ 2026, 12, 24 }, .{ 2026, 12, 1 },
+        .{ 2026, 11, 30 }, .{ 2026, 11, 30 }, .{ 2026, 12, 30 }, .{ 2027, 1, 30 },  .{ 2026, 12, 30 },
+    }) |key, wanted| {
+        try hold(&s, window, key, .{});
+        try expectEqual(day(wanted[0], wanted[1], wanted[2]), k.date.?);
+        try expectEqual(k.date.?.month, k.page.month);
+    }
+    // Not for that which stayed where it was.
+    try expectEqual(2 + 10, calls);
+    try hold(&s, window, .page_down, .{ .shift = true });
+    try expectEqual(day(2027, 12, 30), k.date.?);
+
+    // The ends of time.
+    k.setDate(day(9999, 12, 31));
+    try app.check();
+    for ([_]flitz.event.Key{ .right, .down, .page_down }) |key| try hold(&s, window, key, .{});
+    const end = calendarCell(k, 6, 0);
+    try s.headless.click(window, end[0], end[1]);
+    try app.check();
+    try expectEqual(day(9999, 12, 31), k.date.?);
+    k.setDate(day(1, 1, 1));
+    try app.check();
+    for ([_]flitz.event.Key{ .left, .up, .page_up }) |key| try hold(&s, window, key, .{});
+    try expectEqual(day(1, 1, 1), k.date.?);
+    // Any size works.
+    for ([_][2]i32{ .{ 1, 1 }, .{ 9, 40 }, .{ 500, 300 } }) |size| {
+        k.widget.resize(.init(0, 0, size[0], size[1]));
+        try s.headless.click(window, 5, 5);
+        try app.check();
+    }
+}
+
+test "days that cannot be chosen, and other weeks" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const k: *flitz.Calendar = try .create(&window.group, .{}, "");
+    k.today = day(2026, 12, 24);
+    const Own = struct {
+        fn isWorkday(_: ?*anyopaque, d: flitz.Date) bool {
+            return d.weekday() != .saturday and d.weekday() != .sunday;
+        }
+        fn none(_: ?*anyopaque, _: flitz.Date) bool {
+            return false;
+        }
+    };
+    k.limits = .{ .minimum = day(2026, 12, 3), .maximum = day(2027, 1, 20), .accepts = Own.isWorkday };
+    k.setDate(day(2026, 12, 18));
+    try window.group.setLayout(flitz.layout.column(&.{fixed(k)}), .{ .border = 0 });
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    _ = k.widget.takeFocus();
+    // Over the weekend, and to the ends.
+    for ([_]flitz.event.Key{ .right, .left, .end, .home, .left, .up, .page_up, .page_down, .page_down, .page_down, .right, .down }, [_][3]i32{
+        .{ 2026, 12, 21 }, .{ 2026, 12, 18 }, .{ 2026, 12, 31 }, .{ 2026, 12, 3 }, .{ 2026, 12, 3 }, .{ 2026, 12, 3 },
+        .{ 2026, 12, 3 },  .{ 2027, 1, 4 },   .{ 2027, 1, 20 },  .{ 2027, 1, 20 }, .{ 2027, 1, 20 }, .{ 2027, 1, 20 },
+    }, 0..) |key, wanted, i| {
+        errdefer std.debug.print("key {d}\n", .{i});
+        try hold(&s, window, key, .{});
+        try expectEqual(day(wanted[0], wanted[1], wanted[2]), k.date.?);
+    }
+    // A Saturday, and a day after the last one.
+    for ([_][2]i32{ .{ 5, 3 }, .{ 3, 5 } }) |cell| {
+        const p = calendarCell(k, cell[0], cell[1]);
+        try s.headless.click(window, p[0], p[1]);
+        try app.check();
+        try expectEqual(day(2027, 1, 20), k.date.?);
+    }
+    // From outside of the limits any key goes to where they end.
+    for ([_]flitz.event.Key{ .right, .left, .page_down }) |key| {
+        k.setDate(day(2027, 3, 1));
+        try hold(&s, window, key, .{});
+        try expectEqual(day(2027, 1, 20), k.date.?);
+    }
+    k.limits = .{ .accepts = Own.none };
+    k.setDate(null);
+    for ([_]flitz.event.Key{ .right, .page_up }) |key| try hold(&s, window, key, .{});
+    try expectEqual(null, k.date);
+
+    // Weeks from Sunday, with their numbers at the side, and from right to left.
+    k.limits = .{};
+    flitz.Calendar.first_day = .sunday;
+    defer flitz.Calendar.first_day = .monday;
+    k.shows_weeks = true;
+    k.setDate(day(2026, 12, 24));
+    window.group.widget.relayout();
+    k.widget.redraw();
+    try app.check();
+    var p = calendarCell(k, 1, 2);
+    try s.headless.click(window, p[0], p[1]);
+    try app.check();
+    try expectEqual(day(2026, 11, 29), k.date.?);
+    p = calendarCell(k, 0, 2);
+    try s.headless.click(window, p[0], p[1]);
+    try app.check();
+    try expectEqual(day(2026, 11, 29), k.date.?);
+    k.setDate(day(2026, 12, 24));
+    app.setRightToLeft(true);
+    defer app.setRightToLeft(false);
+    try app.check();
+    p = calendarCell(k, 6, 2);
+    try s.headless.click(window, p[0], p[1]);
+    try app.check();
+    try expectEqual(day(2026, 11, 29), k.date.?);
+    try hold(&s, window, .left, .{});
+    try expectEqual(day(2026, 11, 30), k.date.?);
+    p = calendarCell(k, 7, 0);
+    try s.headless.click(window, p[0], p[1]);
+    try app.check();
+    try expectEqual(2025, k.page.year);
+}
+
+var asked_below: struct { s: *Setup, window: *flitz.Window, moves: bool } = undefined;
+fn answerBelowMouse(_: ?*anyopaque) void {
+    const a = asked_below;
+    const popup = app.windows.items[0].widget().rect;
+    const own = a.window.widget().rect;
+    var at: flitz.platform.Incoming.Pointer = .{ .x = app.current.x_root - popup.x, .y = app.current.y_root - popup.y };
+    std.debug.assert(popup.contains(own.x + 100, own.y + 120));
+    if (a.moves) at.x += 1;
+    a.s.headless.post(app.windows.items[0], .{ .pointer_move = at }) catch unreachable;
+    a.s.headless.post(a.window, .{ .key = .{ .key = .enter, .down = true } }) catch unreachable;
+}
+
+test "a calendar that opens below the mouse" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
+    defer window.destroy();
+    const b: *flitz.Button = try .create(&window.group, .init(20, 10, 80, 25), "");
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try moveTo(&s, window, 100, 120);
+    // Only a mouse that moves chooses another day.
+    for ([_]bool{ false, true }) |moves| {
+        asked_below = .{ .s = &s, .window = window, .moves = moves };
+        try app.addTimeout(0, .{ .function = answerBelowMouse });
+        const got = try flitz.Calendar.ask(&b.widget, .sized(80, 25), day(2026, 12, 31), .{});
+        try expectEqual(!moves, got.?.eql(day(2026, 12, 31)));
+    }
+    // The enter key does not take one that cannot be chosen.
+    asked_below = .{ .s = &s, .window = window, .moves = false };
+    try app.addTimeout(0, .{ .function = answerBelowMouse });
+    try expectEqual(null, try flitz.Calendar.ask(&b.widget, .sized(80, 25), day(2026, 12, 31), .{ .maximum = day(2026, 12, 30) }));
+}
+
+var date_asked: struct {
+    s: *Setup,
+    window: *flitz.Window,
+    input: *flitz.DateInput,
+    how: enum { click, hold, turn, escape, keys, outside, close, gone, refused },
+    seen: bool,
+} = undefined;
+fn answerDate(_: ?*anyopaque) void {
+    const a = &date_asked;
+    const popup = app.windows.items[0];
+    a.seen = popup.kind == .popup and a.s.headless.grabbed;
+    const k: *flitz.Calendar = @alignCast(@fieldParentPtr("widget", popup.group.children.items[0]));
+    const post = struct {
+        fn post(w: *flitz.Window, incoming: flitz.platform.Incoming) void {
+            date_asked.s.headless.post(w, incoming) catch unreachable;
+        }
+        fn click(w: *flitz.Window, p: [2]i32) void {
+            const at: flitz.platform.Incoming.Pointer = .{ .x = p[0], .y = p[1] };
+            post(w, .{ .pointer_move = at });
+            for ([_]bool{ true, false }) |down| post(w, .{ .button = .{ .at = at, .button = .left, .down = down, .time_ms = 0 } });
+        }
+        fn key(which: flitz.event.Key) void {
+            post(date_asked.window, .{ .key = .{ .key = which, .down = true } });
+        }
+    };
+    switch (a.how) {
+        // After the end of the click that opened it.
+        .click => {
+            post.post(a.window, .{ .button = .{ .at = .{ .x = 160, .y = 22 }, .button = .left, .down = false, .time_ms = 0 } });
+            // Else that would come at the same time.
+            app.addTimeout(0.01, .{ .function = struct {
+                fn later(_: ?*anyopaque) void {
+                    const now = app.windows.items[0];
+                    if (now.kind == .popup) post.click(now, calendarCell(@alignCast(@fieldParentPtr("widget", now.group.children.items[0])), 0, 5));
+                }
+            }.later }) catch unreachable;
+        },
+        // Over a day while the button that opened it is still down, and released there.
+        .hold => {
+            const p = calendarCell(k, 0, 5);
+            const at: flitz.platform.Incoming.Pointer = .{ .x = p[0], .y = p[1] };
+            post.post(popup, .{ .pointer_move = at });
+            post.post(popup, .{ .button = .{ .at = at, .button = .left, .down = false, .time_ms = 0 } });
+        },
+        .turn => {
+            post.click(popup, calendarCell(k, 5, 0));
+            post.click(popup, calendarCell(k, 3, 1));
+            post.click(popup, calendarCell(k, 0, 5));
+        },
+        .outside => post.click(a.window, .{ -500, -500 }),
+        .keys => {
+            post.key(.right);
+            post.key(.enter);
+        },
+        .escape => {
+            post.key(.right);
+            post.key(.escape);
+        },
+        .refused => {
+            post.click(popup, calendarCell(k, 0, 5));
+            post.key(.escape);
+        },
+        .close => a.window.hide(),
+        .gone => a.input.group.widget.destroy(),
+    }
+}
+
+test "a field for a date" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 100, "test");
+    defer window.destroy();
+    const d: *flitz.DateInput = try .create(&window.group, .init(50, 10, 120, 24), "");
+    d.group.widget.setCallback(countCall, null);
+    const other: *flitz.Input = try .create(&window.group, .init(50, 50, 120, 24), "");
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    _ = d.input.widget.takeFocus();
+    calls = 0;
+    // Each time that there is another one.
+    for ("2026-12-x24") |c| try press(&s, window, @fromBackingInt(@as(u32, c)), &.{c});
+    try expectText("2026-12-24", d.input.text());
+    try expectEqual(day(2026, 12, 24), d.value().?);
+    try expectEqual(2, calls);
+    try press(&s, window, .backspace, "");
+    try press(&s, window, .backspace, "");
+    try expectEqual(null, d.value());
+    try expectEqual(4, calls);
+    // Only when the user is done.
+    d.group.widget.when = .{ .release = true };
+    for ("24") |c| try press(&s, window, @fromBackingInt(@as(u32, c)), &.{c});
+    try expectEqual(4, calls);
+    try expect(other.widget.takeFocus());
+    try expectEqual(5, calls);
+    d.group.widget.when = .{ .changed = true };
+    // Out of the limits it is none.
+    d.limits.maximum = day(2026, 12, 23);
+    try expectEqual(null, d.value());
+    d.limits = .{};
+    flitz.Date.format = .day_first;
+    defer flitz.Date.format = .iso;
+    try d.setValue(day(2026, 12, 24));
+    try expectText("24.12.2026", d.input.text());
+    try expectEqual(5, calls);
+    try d.setValue(null);
+    try expectText("", d.input.text());
+
+    inline for (.{ .click, .hold, .turn, .keys, .escape, .outside, .refused, .close, .gone }) |how| {
+        errdefer std.debug.print("{s}\n", .{@tagName(how)});
+        try window.show();
+        try s.headless.post(window, .focus_in);
+        try app.check();
+        // The first day of its week is the 21st, and with the next month the 18th of January.
+        try d.setValue(day(2026, 12, 24));
+        d.limits = if (how == .refused) .{ .minimum = day(2026, 12, 22) } else .{};
+        date_asked = .{ .s = &s, .window = window, .input = d, .how = how, .seen = false };
+        calls = 0;
+        try app.addTimeout(0, .{ .function = answerDate });
+        if (how == .keys) {
+            _ = d.input.widget.takeFocus();
+            try press(&s, window, .down, "");
+        } else {
+            app.current.is_click = false;
+            try mouse(&s, window, 160, 22, true);
+            if (how != .hold and how != .gone and how != .click) try mouse(&s, window, 160, 22, false);
+        }
+        try expect(date_asked.seen);
+        try expect(!s.headless.grabbed);
+        try expectEqual(null, app.modal());
+        if (how == .gone) break;
+        const wanted = switch (@as(@TypeOf(date_asked.how), how)) {
+            .click, .hold => day(2026, 12, 21),
+            .turn => day(2027, 1, 18),
+            .keys => day(2026, 12, 25),
+            else => day(2026, 12, 24),
+        };
+        try expectEqual(wanted, d.value().?);
+        try expectEqual(@as(u32, if (wanted.eql(day(2026, 12, 24))) 0 else 1), calls);
+        try expectEqual(@as(usize, if (how == .close) 0 else 1), app.windows.items.len);
+    }
+    try app.check();
+}
+
 test "asking for a color of the color map" {
     var s: Setup = undefined;
     try s.start();
@@ -6158,13 +6547,15 @@ test "every group passes on what is dragged" {
     const in_pack: *flitz.Input = try .create(&pack.group, .init(0, 0, 100, 24), "");
     const value: *flitz.ValueInput = try .create(g, .{}, "");
     const combo: *flitz.ComboBox = try .create(g, .{}, "");
+    const date: *flitz.DateInput = try .create(g, .{}, "");
     try g.setLayout(flitz.layout.column(&.{
         flitz.layout.fixed(tiled), flitz.layout.fixed(bar),   flitz.layout.fixed(wizard),
         flitz.layout.fixed(pack),  flitz.layout.fixed(value), flitz.layout.fixed(combo),
+        flitz.layout.fixed(date),
     }), .{});
     try window.show();
     try app.check();
-    for ([_]*flitz.Input{ in_tile, in_bar, in_page, in_pack, value.input, combo.input }, 0..) |input, n| {
+    for ([_]*flitz.Input{ in_tile, in_bar, in_page, in_pack, value.input, combo.input, date.input }, 0..) |input, n| {
         errdefer std.debug.print("group {d}\n", .{n});
         var x: i32 = 5;
         var y: i32 = 5;

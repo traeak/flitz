@@ -342,6 +342,7 @@ const Kind = struct { []const u8, type };
 const kinds = [_]Kind{
     .{ "AnsiWidget", @import("AnsiWidget.zig") },   .{ "BarGroup", @import("BarGroup.zig") },
     .{ "Browser", @import("Browser.zig") },         .{ "Button", @import("Button.zig") },
+    .{ "Calendar", @import("Calendar.zig") },       .{ "DateInput", @import("DateInput.zig") },
     .{ "Clock", @import("Clock.zig") },             .{ "ColorChooser", @import("ColorChooser.zig") },
     .{ "ColorMap", @import("ColorMap.zig") },       .{ "ComboBox", @import("ComboBox.zig") },
     .{ "Dial", @import("Dial.zig") },               .{ "dialog", @import("dialog.zig") },
