@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -693,14 +693,42 @@ fn move(_: *anyopaque, table: *flitz.Table, to: usize) flitz.app.Error!void {
 - `moveSelected` changes the list and keeps the same rows selected. A program whose rows are not in a list puts them
   in front of the row `to` by itself, and then calls `table.rowsMoved(to)`.
 - A browser with a source needs a `move` that does all of that. The mark has the path that the first row gets, as if
-  the others were still there. Then call `rowsChanged` and `setCurrent`. `accepts` can refuse places in any browser.
+  the others were still there. Then call `rowsChanged` and `setCurrent`. `accepts` can refuse places, also in a table.
 - In a tree the middle of a parent puts rows into it, and a frame shows that. Below the last row of a parent, the mouse farther
   to the outside puts them after the parent.
 - Alt with the up and down keys moves the selected rows, too. In a tree, alt with the left key takes them out of their parent,
   and with the right key puts them into the one before them.
 - With `multiple` a row must be selected before it can be moved.
 - Rows of a table stay where they are while `sorted` is set.
-- With both `moving` and `dragging`, the rows are dragged when the mouse leaves the widget.
+- With both `moving` and `dragging`, the rows are dragged when the mouse leaves the widget, or the window if another
+  list in there receives rows.
+
+### Rows from one list to another
+
+A `Browser` or `Table` with `receiving` takes rows that the user drags out of another one in the same window, if that has
+`moving`. The line then shows in the other list, which also scrolls near its edges:
+
+```zig
+one.moving = .own_rows; // Browsers, with rows in `items`.
+other.receiving = .own_rows;
+
+table.receiving = .{ .context = &data, .receive = receive, .accepts = accepts };
+fn accepts(_: *anyopaque, _: *flitz.Table, other: flitz.RowList, _: usize) bool {
+    return other == .table; // Not from browsers, which have no `other.table`.
+}
+fn receive(_: *anyopaque, table: *flitz.Table, other: flitz.RowList, to: usize) flitz.app.Error!void {
+    try table.takeSelected(Order, gpa, &paid, other.table, &open, to);
+}
+```
+
+- `takeSelected` moves them from one list to the other, and selects them there. For anything else, such as from a table into a
+  browser, `receive` has to do all that itself; `other` tells what kind it is.
+- `accepts` can refuse lists or places. A program that has several kinds of rows needs it.
+- Both lists call back with the reason `selected`, first the one that has lost the rows. There is no call to `move`.
+- Rows can be dragged out of a sorted table, in the order in which it shows them, but not into one.
+- The lists must be in the same window. For others there are `dragging` and dropping. This also has no keys yet.
+
+See examples/two_lists.zig.
 
 With SDL 3 nothing can be dragged out of the program, as SDL has no way to do that, and:
 

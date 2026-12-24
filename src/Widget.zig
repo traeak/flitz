@@ -679,7 +679,7 @@ pub fn send(w: *Widget, e: Event) bool {
 }
 
 /// Makes the coordinates of the event relative to this widget.
-fn placeMouse(w: *const Widget) void {
+pub fn placeMouse(w: *const Widget) void {
     var x = app.current.x_root - w.rect.x;
     var y = app.current.y_root - w.rect.y;
     var parent = w.parent;

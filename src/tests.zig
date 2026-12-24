@@ -8563,6 +8563,550 @@ test "moving rows with the keyboard" {
     for (numbers, orders.list.items[5..7]) |wanted, order| try expectEqual(wanted, order.number);
 }
 
+test "moving rows from one browser to another" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(420, 300, "test");
+    defer window.destroy();
+    const a: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 200), "");
+    // Within another group.
+    const inner: *flitz.Group = try .create(&window.group, .init(210, 10, 210, 200), "");
+    const b: *flitz.Browser = try .create(inner, .init(10, 0, 200, 200), "");
+    const field: *flitz.Input = try .create(&window.group, .init(0, 270, 420, 24), "");
+    for ([_]*flitz.Browser{ a, b }) |list| {
+        list.row_height = 20;
+        list.multiple = true;
+        list.moving = .own_rows;
+        list.group.widget.when = .{ .release = true };
+        list.group.widget.setCallback(countCall, null);
+    }
+    for ([_][]const u8{ "p/x", "p/y", "c", "d", "e" }) |path| _ = try a.add(path);
+    for ([_][]const u8{ "1", "2", "q/3" }) |path| _ = try b.add(path);
+    _ = try a.setOpen(.init(&.{0}), true);
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    var buffer: [200]u8 = undefined;
+    const top = a.area.view.y;
+    const x = 100;
+    const bx = 320;
+    const by = 10 + b.area.view.y;
+
+    // Not unless it receives them.
+    _ = try a.selectOnly(.init(&.{1}));
+    try holdTo(&s, window, .{ x, top + 70 }, .{ bx, by + 18 });
+    try expect(a.landing == null and b.landing == null);
+    try mouse(&s, window, bx, by + 18, false);
+    try expectText("01 02 0q ", try labelsOf(b, &buffer));
+
+    // Two that are not together. The line is only in the other one.
+    b.receiving = .own_rows;
+    _ = try a.selectOnly(.init(&.{ 0, 1 }));
+    _ = try a.setSelected(.init(&.{2}), true);
+    _ = try b.selectOnly(.init(&.{0}));
+    calls = 0;
+    try holdTo(&s, window, .{ x, top + 90 }, .{ x, top + 2 });
+    try expect(a.landing != null);
+    try moveTo(&s, window, bx, by + 18);
+    try expect(a.landing == null);
+    try expectEqual(20, b.landing.?.y);
+    const ink = flitz.Browser.default_style.get(.selection_color).pixel();
+    try expectEqual(ink, window.surface.at(bx + 50, @intCast(by + 20)));
+    // Back, and there again.
+    try moveTo(&s, window, x, top + 2);
+    try expect(a.landing != null and b.landing == null);
+    try expect(ink != window.surface.at(bx + 50, @intCast(by + 20)));
+    try moveTo(&s, window, bx, by + 18);
+    try expectEqual(0, calls);
+    try mouse(&s, window, bx, by + 18, false);
+    try expectText("0p 1x 0c 0e ", try labelsOf(a, &buffer));
+    try expectText("01 0y 0d 02 0q ", try labelsOf(b, &buffer));
+    try expectText("y", try currentLabel(b));
+    try expect(a.current == null and b.landing == null);
+    try expect(try b.isSelected(.init(&.{1})) and try b.isSelected(.init(&.{2})) and !try b.isSelected(.init(&.{0})));
+    try expect(b.group.widget.containsOptional(app.focus()));
+    try expectEqual(2, calls);
+
+    // Into a parent that was closed, with all that is in it.
+    _ = try a.selectOnly(.init(&.{0}));
+    try carry(&s, window, .{ x, top + 10 }, .{ bx, by + 90 }, .{});
+    try expectText("0c 0e ", try labelsOf(a, &buffer));
+    try expectText("01 0y 0d 02 0q 13 1p 2x ", try labelsOf(b, &buffer));
+    // There is no way back, as the first one receives nothing.
+    _ = try b.selectOnly(.init(&.{0}));
+    try carry(&s, window, .{ bx, by + 10 }, .{ x, top + 10 }, .{});
+    try expectText("0c 0e ", try labelsOf(a, &buffer));
+
+    // Only one can be selected.
+    a.receiving = .own_rows;
+    a.multiple = false;
+    _ = try b.selectOnly(.init(&.{0}));
+    _ = try b.setSelected(.init(&.{1}), true);
+    try carry(&s, window, .{ bx, by + 10 }, .{ x, top + 150 }, .{});
+    try expectText("0c 0e 01 0y ", try labelsOf(a, &buffer));
+    try expectText("1", try currentLabel(a));
+    a.multiple = true;
+
+    // The escape key, and beside both.
+    _ = try a.selectOnly(.init(&.{0}));
+    try expect(a.group.widget.takeFocus());
+    try holdTo(&s, window, .{ x, top + 10 }, .{ bx, by + 2 });
+    try expect(b.landing != null);
+    try press(&s, window, .escape, "");
+    try expect(b.landing == null);
+    try moveTo(&s, window, bx, by + 18);
+    try expect(b.landing == null);
+    try mouse(&s, window, bx, by + 18, false);
+    try holdTo(&s, window, .{ x, top + 10 }, .{ bx, by + 2 });
+    try moveTo(&s, window, bx, 240);
+    try expect(b.landing == null);
+    try mouse(&s, window, bx, 240, false);
+    try expectText("0c 0e 01 0y ", try labelsOf(a, &buffer));
+
+    // Dragging out only begins outside of the window, unless nothing else receives rows.
+    const Own = struct {
+        var refused: u32 = 0;
+        var drags: u32 = 0;
+        fn drag(_: *anyopaque, browser: *flitz.Browser) !bool {
+            drags += 1;
+            try app.startDrag(&browser.group.widget, "dragged");
+            return true;
+        }
+        fn accepts(_: ?*anyopaque, browser: *flitz.Browser, other: flitz.RowList, to: flitz.Browser.Mark) bool {
+            if (other.browser == browser or to.level == 0) return true;
+            refused += 1;
+            return false;
+        }
+        fn receive(_: ?*anyopaque, browser: *flitz.Browser, other: flitz.RowList, to: flitz.Browser.Mark) !void {
+            try browser.takeSelected(other.browser, to);
+        }
+        fn destroyOther(_: *flitz.Widget, data: ?*anyopaque) void {
+            const other: *flitz.Browser = @ptrCast(@alignCast(data.?));
+            other.group.widget.destroy();
+        }
+    };
+    a.dragging = .{ .context = a, .start = Own.drag };
+    try holdTo(&s, window, .{ x, top + 10 }, .{ x, 280 });
+    try expectText("", field.text());
+    try expectEqual(0, Own.drags);
+    try moveTo(&s, window, bx, by + 2);
+    try expect(b.landing != null);
+    try moveTo(&s, window, bx, -20);
+    try expectEqual(1, Own.drags);
+    try expect(b.landing == null);
+    try mouse(&s, window, bx, -20, false);
+    b.receiving = null;
+    try carry(&s, window, .{ x, top + 10 }, .{ x, 280 }, .{});
+    try expectText("dragged", field.text());
+    a.dragging = null;
+
+    // Not where the program does not want them.
+    b.receiving = .{ .receive = Own.receive, .accepts = Own.accepts };
+    try holdTo(&s, window, .{ x, top + 10 }, .{ bx, by + 70 });
+    try expect(b.landing == null and 0 < Own.refused);
+    try mouse(&s, window, bx, by + 70, false);
+    try expectText("0c 0e 01 0y ", try labelsOf(a, &buffer));
+
+    // Hidden, or gone, while the rows are over it.
+    try holdTo(&s, window, .{ x, top + 10 }, .{ bx, by + 2 });
+    inner.widget.hide();
+    try moveTo(&s, window, bx, by + 3);
+    try expect(b.landing == null);
+    inner.widget.show();
+    try moveTo(&s, window, bx, by + 2);
+    try expect(b.landing != null);
+    a.group.widget.hide();
+    try expect(b.landing == null);
+    try mouse(&s, window, bx, by + 2, false);
+    a.group.widget.show();
+    try expectText("0c 0e 01 0y ", try labelsOf(a, &buffer));
+
+    // The callback of either may destroy the other one.
+    a.group.widget.when = .{ .changed = true };
+    b.group.widget.when = .{ .changed = true };
+    b.receiving = .own_rows;
+    try app.check();
+    const c: *flitz.Browser = try .create(&window.group, .init(0, 205, 200, 60), "");
+    c.row_height = 20;
+    c.receiving = .own_rows;
+    window.group.widget.redraw();
+    try app.check();
+    calls = 0;
+    a.group.widget.setCallback(Own.destroyOther, c);
+    _ = try a.selectOnly(.init(&.{0}));
+    try carry(&s, window, .{ x, top + 10 }, .{ x, 220 }, .{});
+    try expectText("0e 01 0y ", try labelsOf(a, &buffer));
+    a.group.widget.setCallback(countCall, null);
+    b.group.widget.setCallback(Own.destroyOther, a);
+    _ = try a.selectOnly(.init(&.{0}));
+    try carry(&s, window, .{ x, top + 10 }, .{ bx, by + 2 }, .{});
+    try expectEqual(1, calls);
+    try expectText("e", try currentLabel(b));
+}
+
+test "rows between three lists that all receive them" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(600, 200, "test");
+    defer window.destroy();
+    var lists: [3]*flitz.Browser = undefined;
+    for (&lists, 0..) |*list, i| {
+        list.* = try .create(&window.group, .init(@intCast(200 * i), 0, 200, 200), "");
+        list.*.row_height = 20;
+        list.*.moving = .own_rows;
+        list.*.receiving = .own_rows;
+        list.*.group.widget.when = .{ .release = true };
+    }
+    const a, const b, const c = lists;
+    for ([_][]const u8{ "1", "2", "3" }) |label| _ = try a.add(label);
+    for (0..40) |_| _ = try b.add("b");
+    _ = try c.add("c");
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    var buffer: [200]u8 = undefined;
+    const top = a.area.view.y;
+
+    // Within one that also receives.
+    try holdTo(&s, window, .{ 100, top + 10 }, .{ 100, top + 38 });
+    try expect(a.landing != null);
+    try mouse(&s, window, 100, top + 38, false);
+    try expectText("02 01 03 ", try labelsOf(a, &buffer));
+
+    // From one straight to the next.
+    try holdTo(&s, window, .{ 100, top + 10 }, .{ 300, top + 2 });
+    try expect(b.landing != null and c.landing == null);
+    try moveTo(&s, window, 500, top + 2);
+    try expect(b.landing == null and c.landing != null);
+
+    // Near the edge the other one scrolls.
+    const near_end = b.area.view.bottom() - 3;
+    try moveTo(&s, window, 300, near_end);
+    for (0..400) |_| {
+        if (b.area.y == b.area.content.h - b.area.view.h) break;
+        try app.wait(0.06);
+    } else return error.TestUnexpectedResult;
+    try expectEqual(0, a.area.y);
+    try mouse(&s, window, 300, near_end, false);
+    try expectText("01 03 ", try labelsOf(a, &buffer));
+    try expectText("2", b.items.children.items[40].label);
+
+    // Hidden while its rows are over itself.
+    try holdTo(&s, window, .{ 100, top + 10 }, .{ 100, top + 38 });
+    try expect(a.landing != null);
+    a.group.widget.hide();
+    try expect(a.landing == null);
+    try mouse(&s, window, 100, top + 38, false);
+    a.group.widget.show();
+    try app.check();
+    try expectText("01 03 ", try labelsOf(a, &buffer));
+
+    // It destroys itself in its callback. The other one still calls back, and destroys something as well.
+    const Own = struct {
+        var told: u32 = 0;
+        fn destroySelf(w: *flitz.Widget, _: ?*anyopaque) void {
+            told += 1;
+            w.destroy();
+        }
+        fn destroyOther(_: *flitz.Widget, data: ?*anyopaque) void {
+            told += 10;
+            const other: *flitz.Browser = @ptrCast(@alignCast(data.?));
+            other.group.widget.destroy();
+        }
+    };
+    a.group.widget.setCallback(Own.destroySelf, null);
+    c.group.widget.setCallback(Own.destroyOther, b);
+    try carry(&s, window, .{ 100, top + 10 }, .{ 500, top + 2 }, .{});
+    try expectEqual(11, Own.told);
+    try expectText("01 0c ", try labelsOf(c, &buffer));
+}
+
+test "moving rows between a browser and a table" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(640, 300, "test");
+    defer window.destroy();
+    var orders: Orders = .{};
+    defer orders.list.deinit(testing.allocator);
+    try orders.start(&window.group, .init(0, 0, 430, 300), 4);
+    for (orders.list.items, "dacb") |*order, name| order.name = name;
+    const t = orders.table;
+    const b: *flitz.Browser = try .create(&window.group, .init(440, 0, 200, 300), "");
+    const Own = struct {
+        var refuses: bool = false;
+        fn move(context: *anyopaque, table: *flitz.Table, to: usize) !void {
+            try table.moveSelected(Orders.Order, Orders.from(context).list.items, to);
+        }
+        fn accepts(_: *anyopaque, _: *flitz.Table, to: usize) bool {
+            return !refuses or to != 2;
+        }
+        fn toTable(context: *anyopaque, table: *flitz.Table, other: flitz.RowList, to: usize) !void {
+            const list = &Orders.from(context).list;
+            const from = other.browser;
+            const item = (try from.currentItem()).?;
+            list.insert(testing.allocator, to, .{ .number = 9, .name = item.label[0] }) catch return error.OutOfMemory;
+            try table.rowsInserted(to, 1);
+            _ = table.selectOnly(to);
+            _ = try from.selectOnly(null);
+            item.destroy();
+            from.rowsChanged();
+        }
+        fn toBrowser(context: ?*anyopaque, browser: *flitz.Browser, other: flitz.RowList, to: flitz.Browser.Mark) !void {
+            const list = &Orders.from(context).list;
+            const row = other.table.nextSelected(0).?;
+            const order = list.orderedRemove(row);
+            try other.table.rowsRemoved(row, 1);
+            const item = try browser.add(&.{order.name});
+            try browser.items.insert(item, to.indexes[0]);
+            browser.rowsChanged();
+            _ = try browser.selectOnly(browser.find(item));
+        }
+        fn names(o: *const Orders, buffer: []u8) []const u8 {
+            for (o.list.items, buffer[0..o.list.items.len]) |order, *c| c.* = order.name;
+            return buffer[0..o.list.items.len];
+        }
+    };
+    t.row_height = 24;
+    t.moving = .{ .context = &orders, .move = Own.move, .accepts = Own.accepts };
+    t.receiving = .{ .context = &orders, .receive = Own.toTable };
+    b.row_height = 24;
+    b.moving = .own_rows;
+    b.receiving = .{ .context = &orders, .receive = Own.toBrowser };
+    for ([_][]const u8{ "x", "y" }) |label| _ = try b.add(label);
+    for ([_]*flitz.Widget{ &t.group.widget, &b.group.widget }) |w| {
+        w.when = .{ .release = true };
+        w.setCallback(countCall, null);
+    }
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    var buffer: [100]u8 = undefined;
+    const x = t.area.view.x + 8;
+    const y = t.area.view.y + 12;
+    const bx = 540;
+    const by = b.area.view.y + 12;
+
+    // A browser with its own rows only takes those of browsers.
+    const receiving = b.receiving;
+    b.receiving = .own_rows;
+    try holdTo(&s, window, .{ x, y }, .{ bx, by + 5 });
+    try expect(b.landing == null);
+    try mouse(&s, window, bx, by + 5, false);
+    try expectEqual(4, t.count);
+    b.receiving = receiving;
+
+    calls = 0;
+    try carry(&s, window, .{ x, y + 24 }, .{ bx, by + 5 }, .{});
+    try expectText("dcb", Own.names(&orders, &buffer));
+    try expectText("0x 0a 0y ", try labelsOf(b, &buffer));
+    try expectText("a", try currentLabel(b));
+    try expectEqual(2, calls);
+    try app.check();
+    calls = 0;
+    try carry(&s, window, .{ bx, by }, .{ x, y + 5 }, .{});
+    try expectText("dxcb", Own.names(&orders, &buffer));
+    try expectText("0a 0y ", try labelsOf(b, &buffer));
+    try expectEqual(1, t.current.?);
+    try expectEqual(2, calls);
+    try app.check();
+
+    // Within the table the program can refuse places, too, for the mouse and the keys.
+    Own.refuses = true;
+    try holdTo(&s, window, .{ x, y + 72 }, .{ x, y + 24 + 5 });
+    try expect(t.landing == null);
+    try moveTo(&s, window, x, y - 5);
+    try expect(t.landing != null);
+    try mouse(&s, window, x, y - 5, false);
+    try expectText("bdxc", Own.names(&orders, &buffer));
+    _ = t.selectOnly(3);
+    try expect(t.group.widget.takeFocus());
+    try hold(&s, window, .up, .{ .alt = true });
+    try expectText("bdxc", Own.names(&orders, &buffer));
+    Own.refuses = false;
+    try hold(&s, window, .up, .{ .alt = true });
+    try expectText("bdcx", Own.names(&orders, &buffer));
+}
+
+test "rows of a sorted table go to another one as they are shown" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(880, 300, "test");
+    defer window.destroy();
+    var one: Orders = .{};
+    defer one.list.deinit(testing.allocator);
+    try one.start(&window.group, .init(0, 0, 430, 300), 4);
+    var two: Orders = .{};
+    defer two.list.deinit(testing.allocator);
+    try two.start(&window.group, .init(440, 0, 430, 300), 1);
+    for (one.list.items, "dacb") |*order, name| order.name = name;
+    const a = one.table;
+    a.multiple = true;
+    try a.setColumns(&.{.{ .label = "Name", .width = 90, .sort = .text }});
+    a.setSorted(.{ .column = 0 });
+    try window.show();
+    try app.check();
+    try expectEqual(1, a.rowAt(0));
+    // "d", "c" and "b" in the list.
+    for ([_]usize{ 0, 2, 3 }) |row| _ = a.setSelected(row, true);
+    try two.table.takeSelected(Orders.Order, testing.allocator, &two.list, a, &one.list, 0);
+    for ("bcdn", two.list.items) |name, order| try expectEqual(name, order.name);
+    try expectEqual(1, one.list.items.len);
+    try expectEqual('a', one.list.items[0].name);
+}
+
+test "a list goes away while rows are over it" {
+    for ([_]bool{ false, true }) |first| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        const window: *flitz.Window = try .create(420, 200, "test");
+        defer window.destroy();
+        const a: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 200), "");
+        const b: *flitz.Browser = try .create(&window.group, .init(210, 0, 200, 200), "");
+        for ([_]*flitz.Browser{ a, b }) |list| {
+            list.row_height = 20;
+            list.moving = .own_rows;
+            list.receiving = .own_rows;
+            for ([_][]const u8{ "1", "2" }) |label| _ = try list.add(label);
+        }
+        try window.show();
+        try app.check();
+        try holdTo(&s, window, .{ 100, 10 }, .{ 310, 10 });
+        try expect(b.landing != null);
+        const gone, const other = if (first) .{ a, b } else .{ b, a };
+        gone.group.widget.destroy();
+        try expect(other.landing == null);
+        try moveTo(&s, window, 310, 12);
+        try mouse(&s, window, 310, 12, false);
+        var buffer: [50]u8 = undefined;
+        try expectText("01 02 ", try labelsOf(other, &buffer));
+    }
+}
+
+test "moving rows from one table to another" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(880, 300, "test");
+    defer window.destroy();
+    var one: Orders = .{};
+    defer one.list.deinit(testing.allocator);
+    try one.start(&window.group, .init(0, 0, 430, 300), 6);
+    var two: Orders = .{};
+    defer two.list.deinit(testing.allocator);
+    try two.start(&window.group, .init(440, 0, 430, 300), 40);
+    for (two.list.items) |*order| order.number += 100;
+    const Own = struct {
+        fn move(context: *anyopaque, table: *flitz.Table, to: usize) !void {
+            try table.moveSelected(Orders.Order, Orders.from(context).list.items, to);
+        }
+        fn receive(context: *anyopaque, table: *flitz.Table, other: flitz.RowList, to: usize) !void {
+            const list = Orders.from(other.table.source.?.context);
+            try table.takeSelected(Orders.Order, testing.allocator, &Orders.from(context).list, other.table, &list.list, to);
+        }
+        fn notFirst(_: *anyopaque, _: *flitz.Table, _: flitz.RowList, to: usize) bool {
+            return 0 < to;
+        }
+        fn expectOrder(o: *const Orders, wanted: []const u32) !void {
+            for (wanted, o.list.items[0..wanted.len]) |number, order| try expectEqual(number, order.number);
+        }
+    };
+    const a = one.table;
+    const b = two.table;
+    for ([_]*Orders{ &one, &two }) |o| {
+        o.table.row_height = 24;
+        o.table.multiple = true;
+        o.table.moving = .{ .context = o, .move = Own.move };
+        o.table.receiving = .{ .context = o, .receive = Own.receive };
+        o.table.group.widget.when = .{ .release = true };
+        o.table.group.widget.setCallback(countCall, null);
+        try o.table.rowsChanged();
+    }
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    const x = a.area.view.x + 8;
+    const y = a.area.view.y + 12;
+    const bx = 440 + x;
+
+    // Three, two of them together.
+    calls = 0;
+    _ = a.selectOnly(1);
+    for ([_]usize{ 2, 4 }) |row| _ = a.setSelected(row, true);
+    a.setCurrent(4);
+    try holdTo(&s, window, .{ x, y + 24 }, .{ bx, y + 24 + 5 });
+    try expectEqual(2, b.landing.?.to);
+    try expect(a.landing == null);
+    try mouse(&s, window, bx, y + 24 + 5, false);
+    try Own.expectOrder(&one, &.{ 0, 3, 5 });
+    try Own.expectOrder(&two, &.{ 100, 101, 1, 2, 4, 102 });
+    try expectEqual(3, a.count);
+    try expectEqual(43, b.count);
+    try expect(b.isSelected(2) and b.isSelected(3) and b.isSelected(4) and !b.isSelected(1) and !b.isSelected(5));
+    try expectEqual(2, b.current.?);
+    try expect(a.nextSelected(0) == null);
+    try expectEqual(2, calls);
+    try app.check();
+
+    // It scrolls the other one, to the end.
+    _ = a.selectOnly(0);
+    const near_end = b.area.view.bottom() - 3;
+    try holdTo(&s, window, .{ x, y }, .{ bx, near_end });
+    for (0..400) |_| {
+        if (b.area.y == b.area.content.h - b.area.view.h) break;
+        try app.wait(0.06);
+    } else return error.TestUnexpectedResult;
+    try expectEqual(0, a.area.y);
+    try expectEqual(43, b.landing.?.to);
+    try mouse(&s, window, bx, near_end, false);
+    try expectEqual(0, two.list.items[43].number);
+
+    // All that are left, and from a table that has none to one that has.
+    _ = a.selectOnly(0);
+    _ = a.setSelected(1, true);
+    b.area.scrollTo(0, 0);
+    try app.check();
+    try carry(&s, window, .{ x, y }, .{ bx, y - 5 }, .{});
+    try expectEqual(0, a.count);
+    try Own.expectOrder(&two, &.{ 3, 5, 100 });
+    _ = b.selectOnly(1);
+    try carry(&s, window, .{ bx, y + 24 }, .{ x, y + 100 }, .{});
+    try Own.expectOrder(&one, &.{5});
+    try Own.expectOrder(&two, &.{ 3, 100 });
+
+    // Out of a sorted one, but not into it, nor where the program does not want them.
+    b.setSorted(.{ .column = 0 });
+    try app.check();
+    _ = b.selectOnly(0);
+    const place = b.placeOfRow(0);
+    try expectEqual(0, place);
+    try holdTo(&s, window, .{ bx, y }, .{ bx, y + 53 });
+    try expect(b.landing == null);
+    try moveTo(&s, window, x, y + 5);
+    try mouse(&s, window, x, y + 5, false);
+    try Own.expectOrder(&one, &.{ 5, 3 });
+    try app.check();
+    _ = a.selectOnly(0);
+    try holdTo(&s, window, .{ x, y }, .{ bx, y + 5 });
+    try expect(b.landing == null);
+    try mouse(&s, window, bx, y + 5, false);
+    try Own.expectOrder(&one, &.{ 5, 3 });
+    b.setSorted(null);
+    b.receiving.?.accepts = Own.notFirst;
+    try app.check();
+    try holdTo(&s, window, .{ x, y }, .{ bx, y - 5 });
+    try expect(b.landing == null);
+    try moveTo(&s, window, bx, y + 5);
+    try expectEqual(1, b.landing.?.to);
+    try mouse(&s, window, bx, y + 5, false);
+    try Own.expectOrder(&one, &.{3});
+    try Own.expectOrder(&two, &.{ 100, 5, 101 });
+}
+
 test "putting the rows of a table elsewhere" {
     var s: Setup = undefined;
     try s.start();

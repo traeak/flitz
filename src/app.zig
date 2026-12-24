@@ -714,6 +714,7 @@ pub fn exitingModal() bool {
 /// Forgets a widget that is going away or was hidden.
 pub fn forget(w: *Widget) void {
     Tooltip.forget(w);
+    @import("row_lists.zig").forget(w);
     if (w.containsOptional(composed_in)) {
         const from = composed_in.?;
         composed_in = null;

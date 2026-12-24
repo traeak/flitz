@@ -31,6 +31,8 @@ const boxes = @import("boxes.zig");
 const item_widgets = @import("items.zig");
 const label_text = @import("label.zig");
 const walk = @import("walk.zig");
+const row_lists = @import("row_lists.zig");
+const RowList = row_lists.RowList;
 const Rectangle = @import("geometry.zig").Rectangle;
 const Browser = @This();
 
@@ -126,6 +128,8 @@ dragging: ?Dragging = null,
 /// `multiple`. The escape key ends it. If there is `dragging`, too, that begins when the mouse leaves the browser.
 /// Alt with the arrow keys moves them, too: left out of their parent, and right into the one before them.
 moving: ?Moving = null,
+/// If set the user can drag rows of other lists here, if those have `moving`. They need not be in the same parent.
+receiving: ?Receiving = null,
 /// Lines between the rows of a tree.
 shows_lines: bool = true,
 /// How much it should have room for, see Widget.measure: characters across, and
@@ -209,6 +213,25 @@ pub const Moving = struct {
     }
 };
 
+/// For rows that come from another list in the same window.
+pub const Receiving = struct {
+    context: ?*anyopaque = null,
+    /// Takes the selected rows out of the other list, and puts them where the mark is, as with Moving. Then they should be
+    /// the selected ones here. takeSelected() does all that. Must not destroy one of the lists.
+    receive: *const fn (?*anyopaque, *Browser, RowList, Mark) app.Error!void,
+    /// If the rows may go there. Null is for everywhere, and from everywhere.
+    accepts: ?*const fn (?*anyopaque, *Browser, RowList, Mark) bool = null,
+
+    /// For the rows in "items", from another browser that has its rows there.
+    pub const own_rows: Receiving = .{ .receive = receiveOwn, .accepts = isOwn };
+    fn receiveOwn(_: ?*anyopaque, b: *Browser, other: RowList, to: Mark) app.Error!void {
+        try b.takeSelected(other.browser, to);
+    }
+    fn isOwn(_: ?*anyopaque, b: *Browser, other: RowList, _: Mark) bool {
+        return other == .browser and other.browser.source == null and b.source == null;
+    }
+};
+
 /// Where rows would go: a line this far from the top, or a frame around a parent of this height.
 const Landing = struct { to: Mark, y: i32, h: i32 = 0 };
 
@@ -234,6 +257,11 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8) Error!*Browser
     b.area.mirrors = true;
     try parent.add(w);
     return b;
+}
+
+/// Null if it is something else.
+pub fn fromWidget(w: *Widget) ?*Browser {
+    return if (w.vtable == &vtable) from(w) else null;
 }
 
 fn from(w: *Widget) *Browser {
@@ -712,6 +740,34 @@ pub fn moveSelected(b: *Browser, to: Mark) Error!void {
     if (b.current) |m| try b.reveal(m);
 }
 
+/// Moves the selected rows of another browser here, both with rows in "items". They are the selected ones then, or the
+/// first of them if only one can be. Opens the parent they are in.
+pub fn takeSelected(b: *Browser, other: *Browser, to: Mark) Error!void {
+    std.debug.assert(b != other and b.source == null and other.source == null);
+    var moved: std.ArrayList(*Widget) = .empty;
+    defer moved.deinit(app.gpa);
+    var it = try other.nextMoved(null);
+    while (it) |m| : (it = try other.nextMoved(m)) try moved.append(app.gpa, try other.item(m));
+    if (moved.items.len == 0) return;
+    const parent = if (to.level == 0) b.items else (try b.item(.init(to.path()[0..to.level]))).asGroup().?;
+    const at = @min(to.indexes[to.level], parent.children.items.len);
+    // Either all of them are moved or none.
+    try parent.children.ensureUnusedCapacity(app.gpa, moved.items.len);
+    _ = try other.selectOnly(null);
+    _ = try b.selectOnly(null);
+    for (moved.items, at..) |w, i| try parent.insert(w, i);
+    if (parent != b.items) parent.widget.flags.state = true;
+    for ([_]*Browser{ b, other }) |list| {
+        list.first_visible = null;
+        list.rowsChanged();
+    }
+    if (b.multiple) for (moved.items) |w| if (b.find(w)) |m| {
+        _ = try b.setSelected(m, true);
+    };
+    b.setCurrent(b.find(moved.items[0]));
+    if (b.current) |m| try b.reveal(m);
+}
+
 fn exists(b: *const Browser, m: *const Mark) bool {
     for (m.path(), 0..) |i, level| if ((b.rowsOf().children(m.path()[0..level]) orelse 0) <= i) return false;
     return true;
@@ -1047,7 +1103,7 @@ fn tellAndFinish(b: *Browser, reason: Reason) void {
 }
 
 /// At the end of a click, or after a key. Do nothing after it.
-fn finish(b: *Browser) void {
+pub fn finish(b: *Browser) void {
     const w = &b.group.widget;
     if (!w.when.release or !(w.flags.changed or w.when.not_changed)) return;
     w.flags.changed = false;
@@ -1123,13 +1179,16 @@ fn handleEvent(b: *Browser, e: Event) Error!bool {
         .timeout => {
             b.scrolls = false;
             if (b.push == .move) {
-                b.area.scrollBy(0, @as(f64, @floatFromInt(b.area.edgeAtMouse())) * @ceil(b.area.vertical_bar.slider.number.line() / 2));
+                if (!row_lists.scroll()) b.scrollLines(b.area.edgeAtMouse());
                 try b.moveOn();
             }
             return true;
         },
         .key => return b.handleKey(),
-        .show, .hide, .activate, .deactivate => return Group.handleWidget(w, e),
+        .show, .hide, .activate, .deactivate => {
+            if ((e == .hide or e == .deactivate) and b.push == .move) b.stopMoving();
+            return Group.handleWidget(w, e);
+        },
         else => return Widget.handleDefault(w, e),
     }
 }
@@ -1209,25 +1268,77 @@ fn dragOut(b: *Browser) bool {
     return true;
 }
 
-fn setLanding(b: *Browser, landing: ?Landing) void {
+fn stopMoving(b: *Browser) void {
+    b.push = .stopped;
+    b.setLanding(null);
+    row_lists.leave();
+}
+
+// These are for row_lists.zig.
+
+pub fn setLanding(b: *Browser, landing: ?Landing) void {
     if (landing == null and b.landing == null) return;
     if (landing) |new| if (b.landing) |old| if (new.to.eql(&old.to) and new.y == old.y and new.h == old.h) return;
     b.landing = landing;
     b.group.widget.redraw();
 }
 
+/// Half a line for each.
+pub fn scrollLines(b: *Browser, n: i32) void {
+    b.area.scrollBy(0, @as(f64, @floatFromInt(n)) * @ceil(b.area.vertical_bar.slider.number.line() / 2));
+}
+
+/// Shows where rows of the other list would go.
+pub fn landFrom(b: *Browser, other: RowList) Error!void {
+    const l = try b.placeAtMouse();
+    b.setLanding(if (l != null and b.acceptsFrom(other, l.?.to)) l else null);
+}
+
+fn acceptsFrom(b: *Browser, other: RowList, to: Mark) bool {
+    const r = b.receiving orelse return false;
+    const accepts = r.accepts orelse return true;
+    return accepts(r.context, b, other, to);
+}
+
+/// They are dropped there. False if they cannot go there.
+pub fn receiveFrom(b: *Browser, other: RowList) app.Error!bool {
+    const l = b.landing orelse return false;
+    b.setLanding(null);
+    const r = b.receiving orelse return false;
+    // The rows may have changed since then.
+    if (0 < l.to.level and !b.exists(&.init(l.to.path()[0..l.to.level]))) return false;
+    try r.receive(r.context, b, other, l.to);
+    return true;
+}
+
+pub fn rowsWereMoved(b: *Browser) void {
+    b.tellAndFinish(.selected);
+}
+
 /// The mouse is elsewhere while rows are moved, or the browser has scrolled.
 fn moveOn(b: *Browser) Error!void {
     const w = &b.group.widget;
-    if (!Widget.eventInside(.sized(w.rect.w, w.rect.h)) and b.dragOut()) return;
-    b.setLanding(try b.landingAtMouse());
-    if (b.scrolls or b.area.edgeAtMouse() == 0) return;
+    const offered = row_lists.offer(.{ .browser = b }) catch |err| failed: {
+        app.fail(err);
+        break :failed false;
+    };
+    if (offered) b.setLanding(null) else {
+        if (row_lists.isOutside(w) and b.dragOut()) return;
+        b.setLanding(try b.landingAtMouse());
+    }
+    if (b.scrolls or (row_lists.edgeAtMouse() orelse b.area.edgeAtMouse()) == 0) return;
     try w.addTimeout(0.05);
     b.scrolls = true;
 }
 
 /// Null beside the browser, where the rows would stay as they are, and where they cannot go.
 fn landingAtMouse(b: *Browser) Error!?Landing {
+    const l = try b.placeAtMouse() orelse return null;
+    return if (try b.canMoveTo(l.to)) l else null;
+}
+
+/// Null beside the browser.
+fn placeAtMouse(b: *Browser) Error!?Landing {
     const w = &b.group.widget;
     if (app.current.x < 0 or w.rect.w <= app.current.x) return null;
     const rows = b.rowsOf();
@@ -1262,7 +1373,7 @@ fn landingAtMouse(b: *Browser) Error!?Landing {
             }
         }
     }
-    return if (try b.canMoveTo(l.to)) l else null;
+    return l;
 }
 
 /// Sets moved_count, and returns the first and the last of them.
@@ -1344,10 +1455,12 @@ fn released(b: *Browser) Error!void {
     b.group.widget.redraw();
     if (was == .column_edge) return b.setEdgeCursor();
     if (was == .move or was == .stopped) {
-        const landing = b.landing;
-        b.setLanding(null);
         app.current.is_click = false;
         app.current.clicks = 0;
+        if (was == .move and row_lists.give(.{ .browser = b })) return;
+        row_lists.leave();
+        const landing = b.landing;
+        b.setLanding(null);
         // The rows may have changed since then.
         if (landing) |l| if (b.moving) |moving| if (l.to.level == 0 or b.exists(&.init(l.to.path()[0..l.to.level]))) {
             moving.move(moving.context, b, l.to) catch |err| app.fail(err);
@@ -1386,8 +1499,7 @@ fn handleKey(b: *Browser) Error!bool {
     const m = app.current.modifiers;
     const key = app.current.key;
     if (b.push == .move and key == .escape) {
-        b.push = .stopped;
-        b.setLanding(null);
+        b.stopMoving();
         return true;
     }
     if (key.character()) |c| {

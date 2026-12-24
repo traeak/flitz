@@ -32,6 +32,8 @@ const boxes = @import("boxes.zig");
 const files = @import("files.zig");
 const label_text = @import("label.zig");
 const walk = @import("walk.zig");
+const row_lists = @import("row_lists.zig");
+const RowList = row_lists.RowList;
 const Table = @This();
 
 const Error = Widget.Error;
@@ -166,6 +168,19 @@ pub const Moving = struct {
     /// number now, or at the end if it is the number of rows. moveSelected() does that for a list.
     /// Must not destroy the table.
     move: *const fn (*anyopaque, *Table, usize) app.Error!void,
+    /// If the rows may go there. Null is for everywhere.
+    accepts: ?*const fn (*anyopaque, *Table, usize) bool = null,
+};
+
+/// For rows that come from another list in the same window.
+pub const Receiving = struct {
+    context: *anyopaque,
+    /// Takes the selected rows out of the other list, and puts them in front of the row that has this number, or at the end.
+    /// Then they should be the selected ones here. takeSelected() does all that for lists of the same kind of
+    /// items. Must not destroy one of the lists.
+    receive: *const fn (*anyopaque, *Table, RowList, usize) app.Error!void,
+    /// If the rows may go there. Null is for everywhere, and from everywhere.
+    accepts: ?*const fn (*anyopaque, *Table, RowList, usize) bool = null,
 };
 
 group: Group,
@@ -184,6 +199,8 @@ dragging: ?Dragging = null,
 /// with `dragging` a row must be selected before that if there is `multiple`. The escape key ends it. If there
 /// is `dragging`, too, that begins when the mouse leaves the table. Alt with the up and down keys moves them, too. Rows cannot be moved while "sorted" is set.
 moving: ?Moving = null,
+/// If set the user can drag rows of other lists here, if those have `moving`. Not while "sorted" is set here.
+receiving: ?Receiving = null,
 /// Behind every second row.
 stripe_color: ?Color = null,
 /// If the program sorts the rows itself. A click on a header changes "sorted" and shows an arrow there. The
@@ -285,6 +302,11 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8) Error!*Table {
     t.area.mirrors = true;
     try parent.add(w);
     return t;
+}
+
+/// Null if it is something else.
+pub fn fromWidget(w: *Widget) ?*Table {
+    return if (w.vtable == &vtable) from(w) else null;
 }
 
 fn from(w: *Widget) *Table {
@@ -430,6 +452,49 @@ pub fn moveSelected(t: *Table, comptime T: type, list: []T, to: usize) Error!voi
     defer app.gpa.free(old);
     for (old, numbers) |v, n| list[n] = v;
     try t.renumber(numbers);
+}
+
+/// Moves the selected rows of another table in front of this one, or to the end. These are the lists that both take their rows
+/// from, with one item for each row. They go in the order in which they are shown, also if the other table is sorted. The rows are the selected ones here then, or the first of them if only one can be.
+pub fn takeSelected(t: *Table, comptime T: type, gpa: std.mem.Allocator, list: *std.ArrayList(T), other: *Table, other_list: *std.ArrayList(T), to: usize) Error!void {
+    std.debug.assert(t != other and list.items.len == t.count and other_list.items.len == other.count);
+    const n = if (other.multiple) other.selection.count() else @intFromBool(other.nextSelected(0) != null);
+    if (n == 0) return;
+    const at = @min(to, t.count);
+    const new = try list.addManyAt(gpa, at, n);
+    var place: usize = 0;
+    for (new) |*v| {
+        while (!other.isSelected(other.rowAt(place))) place += 1;
+        v.* = other_list.items[other.rowAt(place)];
+        place += 1;
+    }
+    // It may only fail to make widgets for them, when it has them already.
+    var result = t.rowsInserted(at, n);
+    if (t.count != list.items.len) {
+        list.replaceRangeAssumeCapacity(at, n, &.{});
+        return result;
+    }
+    _ = t.selectOnly(at);
+    if (t.multiple) for (at + 1..at + n) |i| {
+        _ = t.setSelected(i, true);
+    };
+    t.reveal(at);
+    // From the end, so that the others keep their numbers. Several at once if they are together.
+    var end = other.count;
+    while (0 < end) {
+        var start = end;
+        while (0 < start and other.isSelected(start - 1)) start -= 1;
+        if (start == end) {
+            end -= 1;
+            continue;
+        }
+        other_list.replaceRangeAssumeCapacity(start, end - start, &.{});
+        other.rowsRemoved(start, end - start) catch |err| {
+            result = err;
+        };
+        end = start;
+    }
+    return result;
 }
 
 /// Call this after the program has done the same by itself. The same rows as before stay selected.
@@ -1437,7 +1502,7 @@ fn tell(t: *Table, reason: Reason) void {
 }
 
 /// At the end of a click, or after a key. Do nothing after it.
-fn finish(t: *Table) void {
+pub fn finish(t: *Table) void {
     const w = &t.group.widget;
     if (!w.when.release or !(w.flags.changed or w.when.not_changed)) return;
     w.flags.changed = false;
@@ -1505,10 +1570,12 @@ fn handleEvent(t: *Table, e: Event) app.Error!bool {
                 return true;
             }
             if (was == .move or was == .stopped) {
-                const landing = t.landing;
-                t.setLanding(null);
                 app.current.is_click = false;
                 app.current.clicks = 0;
+                if (was == .move and row_lists.give(.{ .table = t })) return true;
+                row_lists.leave();
+                const landing = t.landing;
+                t.setLanding(null);
                 if (landing) |l| if (t.moving) |moving| try moving.move(moving.context, t, @min(l.to, t.count));
                 t.finish();
                 return true;
@@ -1532,14 +1599,17 @@ fn handleEvent(t: *Table, e: Event) app.Error!bool {
         .timeout => {
             t.scrolls = false;
             if (t.push == .move) {
-                t.area.scrollBy(0, @floatFromInt(t.area.edgeAtMouse() * @divTrunc(t.lineHeight() + 1, 2)));
+                if (!row_lists.scroll()) t.scrollLines(t.area.edgeAtMouse());
                 try t.moveOn();
             }
             return true;
         },
         .key => return t.handleKey(),
         .show, .hide, .activate, .deactivate => {
-            if (e == .hide or e == .deactivate) try t.leaveEditor();
+            if (e == .hide or e == .deactivate) {
+                try t.leaveEditor();
+                if (t.push == .move) t.stopMoving();
+            }
             return Group.handleWidget(w, e);
         },
         else => return Widget.handleDefault(w, e),
@@ -1585,7 +1655,7 @@ fn dragged(t: *Table) app.Error!void {
     if (t.push == .hold) {
         if (app.current.is_click or t.current == null) return;
         t.push = .select;
-        if (t.moving != null and t.sorted == null and t.nextSelected(0) != null) {
+        if (t.moving != null and t.nextSelected(0) != null and (t.sorted == null or row_lists.hasOther(&t.group.widget))) {
             t.push = .move;
         } else if (try t.dragOut()) return;
     }
@@ -1613,24 +1683,77 @@ fn dragOut(t: *Table) app.Error!bool {
     return true;
 }
 
-fn setLanding(t: *Table, landing: @FieldType(Table, "landing")) void {
+fn stopMoving(t: *Table) void {
+    t.push = .stopped;
+    t.setLanding(null);
+    row_lists.leave();
+}
+
+// These are for row_lists.zig.
+
+pub fn setLanding(t: *Table, landing: @FieldType(Table, "landing")) void {
     if (std.meta.eql(t.landing, landing)) return;
     t.landing = landing;
     t.group.widget.redraw();
 }
 
+/// Half a line for each.
+pub fn scrollLines(t: *Table, n: i32) void {
+    t.area.scrollBy(0, @floatFromInt(n * @divTrunc(t.lineHeight() + 1, 2)));
+}
+
+/// Shows where rows of the other list would go.
+pub fn landFrom(t: *Table, other: RowList) app.Error!void {
+    const l = if (t.sorted == null) t.placeAtMouse() else null;
+    t.setLanding(if (l != null and t.acceptsFrom(other, l.?.to)) l else null);
+}
+
+fn acceptsFrom(t: *Table, other: RowList, to: usize) bool {
+    const r = t.receiving orelse return false;
+    const accepts = r.accepts orelse return true;
+    return accepts(r.context, t, other, to);
+}
+
+/// They are dropped there. False if they cannot go there.
+pub fn receiveFrom(t: *Table, other: RowList) app.Error!bool {
+    const l = t.landing orelse return false;
+    t.setLanding(null);
+    const r = t.receiving orelse return false;
+    try r.receive(r.context, t, other, @min(l.to, t.count));
+    return true;
+}
+
+pub fn rowsWereMoved(t: *Table) void {
+    t.tellAndFinish();
+}
+
 /// The mouse is elsewhere while rows are moved, or the table has scrolled.
 fn moveOn(t: *Table) app.Error!void {
     const w = &t.group.widget;
-    if (!Widget.eventInside(.sized(w.rect.w, w.rect.h)) and try t.dragOut()) return;
-    t.setLanding(t.landingAtMouse());
-    if (t.scrolls or t.area.edgeAtMouse() == 0) return;
+    if (try row_lists.offer(.{ .table = t })) t.setLanding(null) else {
+        if (row_lists.isOutside(w) and try t.dragOut()) return;
+        t.setLanding(t.landingAtMouse());
+    }
+    if (t.scrolls or (row_lists.edgeAtMouse() orelse t.area.edgeAtMouse()) == 0) return;
     try w.addTimeout(0.05);
     t.scrolls = true;
 }
 
 /// Null beside the table, and where the rows would stay as they are.
-fn landingAtMouse(t: *const Table) @FieldType(Table, "landing") {
+fn landingAtMouse(t: *Table) @FieldType(Table, "landing") {
+    if (t.sorted != null) return null;
+    const l = t.placeAtMouse() orelse return null;
+    return if (t.canMoveTo(l.to)) l else null;
+}
+
+fn canMoveTo(t: *Table, to: usize) bool {
+    if (!t.changesOrder(to)) return false;
+    const accepts = t.moving.?.accepts orelse return true;
+    return accepts(t.moving.?.context, t, to);
+}
+
+/// Null beside the table.
+fn placeAtMouse(t: *const Table) @FieldType(Table, "landing") {
     const w = &t.group.widget;
     if (app.current.x < 0 or w.rect.w <= app.current.x) return null;
     const y = std.math.clamp(app.current.y - t.area.view.y, 0, @max(0, t.area.view.h - 1)) + t.area.y;
@@ -1642,7 +1765,7 @@ fn landingAtMouse(t: *const Table) @FieldType(Table, "landing") {
         to = m.indexes[0] + @as(usize, @intFromBool(after));
         line = if (after) m.y + h else m.y;
     }
-    return if (t.changesOrder(to)) .{ .to = to, .y = line } else null;
+    return .{ .to = to, .y = line };
 }
 
 /// False if this is between the selected rows, or beside them, and these are all.
@@ -1671,7 +1794,7 @@ fn moveByKey(t: *Table, back: bool) app.Error!bool {
         to = @min(to + 1, t.count);
     }
     // At the end they stay there, instead of moving the focus to other widgets.
-    if (!t.changesOrder(to)) return true;
+    if (!t.canMoveTo(to)) return true;
     try moving.move(moving.context, t, to);
     if (t.current) |row| t.reveal(row);
     return true;
@@ -1680,8 +1803,7 @@ fn moveByKey(t: *Table, back: bool) app.Error!bool {
 fn handleKey(t: *Table) app.Error!bool {
     const w = &t.group.widget;
     if (t.push == .move and app.current.key == .escape) {
-        t.push = .stopped;
-        t.setLanding(null);
+        t.stopMoving();
         return true;
     }
     // It did not want the key.

@@ -48,6 +48,8 @@ pub const files = @import("files.zig");
 pub const Preferences = @import("Preferences.zig");
 pub const Browser = @import("Browser.zig");
 pub const Table = @import("Table.zig");
+/// Where rows come from that are dragged to another list.
+pub const RowList = @import("row_lists.zig").RowList;
 pub const walk = @import("walk.zig");
 pub const ProgressBar = @import("ProgressBar.zig");
 pub const ValueInput = @import("ValueInput.zig");
