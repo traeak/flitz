@@ -23,7 +23,8 @@ const Error = Widget.Error;
 
 pub var default_style: Style = .{ .parent = &Style.default, .color = .gray75, .box = &boxes.flat.symbol };
 
-const Part = enum { nothing, up, down };
+/// The buttons at the side, also of a TimeInput.
+pub const Part = enum { nothing, up, down };
 
 group: Group,
 number: Valuator = .{},
@@ -141,10 +142,18 @@ fn change(v: *ValueInput, to: f64) void {
     Valuator.notify(w);
 }
 
-const Places = struct { input: Rectangle, up: Rectangle, down: Rectangle };
+pub const Places = struct {
+    input: Rectangle,
+    up: Rectangle,
+    down: Rectangle,
 
-fn places(v: *const ValueInput) Places {
-    const w = &v.group.widget;
+    pub fn atMouse(p: Places) Part {
+        if (Widget.eventInside(p.up)) return .up;
+        return if (Widget.eventInside(p.down)) .down else .nothing;
+    }
+};
+
+pub fn places(w: *const Widget) Places {
     const r = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
     const width = @min(buttonWidth(r.h), @divTrunc(r.w + 3, 4));
     const half = @divTrunc(r.h, 2);
@@ -155,7 +164,7 @@ fn places(v: *const ValueInput) Places {
     };
 }
 
-fn buttonWidth(height: i32) i32 {
+pub fn buttonWidth(height: i32) i32 {
     return @divTrunc(height * 2, 3);
 }
 
@@ -170,20 +179,14 @@ fn layout(w: *Widget) Error!void {
     const v = from(w);
     try Widget.layoutDefault(w);
     const field = &v.input.widget;
-    field.resize(v.places().input);
+    field.resize(places(w).input);
     try field.layout();
     field.layout_damage = .{};
 }
 
-fn partAtMouse(v: *const ValueInput) Part {
-    const p = v.places();
-    if (Widget.eventInside(p.up)) return .up;
-    return if (Widget.eventInside(p.down)) .down else .nothing;
-}
-
 fn handle(w: *Widget, e: Event) bool {
     const v = from(w);
-    const part = v.partAtMouse();
+    const part = places(w).atMouse();
     switch (e) {
         .enter, .move => {
             if (e == .enter or part != v.below_mouse) w.redrawHighlight();
@@ -283,17 +286,22 @@ fn lineNow(v: *const ValueInput) f64 {
 
 fn draw(w: *Widget, c: *Canvas) Error!void {
     const v = from(w);
-    const p = v.places();
+    try drawWith(w, c, v.input, v.pushed, v.below_mouse);
+}
+
+/// The box, the buttons and the field.
+pub fn drawWith(w: *Widget, c: *Canvas, input: *Input, pushed: Part, below_mouse: Part) Error!void {
+    const p = places(w);
     const all = w.damage.all or w.damage.expose;
     if (w.damage.own()) {
         const saved = w.flags;
         w.flags.highlight = false;
         defer w.flags = saved;
         if (all) try w.drawBox(c);
-        const lit = if (w.isPushed()) v.pushed else v.below_mouse;
+        const lit = if (w.isPushed()) pushed else below_mouse;
         for ([_]Part{ .up, .down }, [_]Rectangle{ p.up, p.down }) |part, r| {
             var flags = saved.without(.{ .highlight = true, .focused = true }).with(.{ .output = true });
-            flags.pushed = w.isPushed() and v.pushed == part;
+            flags.pushed = w.isPushed() and pushed == part;
             flags.highlight = saved.highlight and lit == part;
             c.setStyle(w.style, flags);
             const box = w.style.get(.button_box);
@@ -301,7 +309,7 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
             try items.drawArrow(c, box.inset(flags, r), if (part == .up) .up else .down);
         }
     }
-    const field = &v.input.widget;
+    const field = &input.widget;
     if (all) field.damage = .{ .all = true, .expose = true };
     if (field.damage.any()) try Group.drawChild(field, c);
 }

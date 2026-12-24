@@ -23,7 +23,7 @@ const Clock = @This();
 /// The selection color is for the hands, the text color for the rest.
 pub var default_style: Style = .{ .parent = &Style.default, .box = &boxes.oval.symbol, .color = .gray75, .selection_color = .gray85 };
 
-pub const Time = struct { hour: u32 = 0, minute: u32 = 0, second: u32 = 0 };
+pub const Time = @import("Time.zig");
 
 widget: Widget,
 time: Time = .{},

@@ -61,6 +61,8 @@ pub const Clock = @import("Clock.zig");
 pub const Date = @import("Date.zig");
 pub const Calendar = @import("Calendar.zig");
 pub const DateInput = @import("DateInput.zig");
+pub const Time = @import("Time.zig");
+pub const TimeInput = @import("TimeInput.zig");
 pub const MovingImage = @import("MovingImage.zig");
 /// Also moving ones.
 pub const Picture = @import("Picture.zig");

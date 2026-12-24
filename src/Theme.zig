@@ -355,9 +355,10 @@ const kinds = [_]Kind{
     .{ "Scrollbar", @import("Scrollbar.zig") },     .{ "Slider", @import("Slider.zig") },
     .{ "StatusBar", @import("StatusBar.zig") },     .{ "TabGroup", @import("TabGroup.zig") },
     .{ "Table", @import("Table.zig") },             .{ "TextDisplay", @import("TextDisplay.zig") },
-    .{ "ThumbWheel", @import("ThumbWheel.zig") },   .{ "Tooltip", @import("Tooltip.zig") },
-    .{ "ValueInput", @import("ValueInput.zig") },   .{ "ValueOutput", @import("ValueOutput.zig") },
-    .{ "ValueSlider", @import("ValueSlider.zig") }, .{ "Window", @import("Window.zig") },
+    .{ "ThumbWheel", @import("ThumbWheel.zig") },   .{ "TimeInput", @import("TimeInput.zig") },
+    .{ "Tooltip", @import("Tooltip.zig") },         .{ "ValueInput", @import("ValueInput.zig") },
+    .{ "ValueOutput", @import("ValueOutput.zig") }, .{ "ValueSlider", @import("ValueSlider.zig") },
+    .{ "Window", @import("Window.zig") },
 };
 
 /// The declarations of a type that are styles.

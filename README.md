@@ -192,6 +192,22 @@ if (d.value()) |date| ...; // Null while the text is no date, or not within the 
 - `Date` can count days and months, for the years from 1 to 9999. Like the clock, `Date.today` is in UTC on Windows and
   without a C library.
 
+`TimeInput` is a field for a time of the day, with two buttons like those of `ValueInput`:
+
+```zig
+const t: *flitz.TimeInput = try .create(&window.group, .{}, "&At:");
+try t.setValue(.init(9, 30, 0));
+t.minutes = 15; // One step.
+t.minimum = .init(8, 0, 0);
+if (t.value()) |time| ...; // Null while the text is no time, or not within the limits.
+```
+
+- The buttons, the up and down keys and the wheel change the part with the cursor: the hours, minutes, seconds, or am and pm.
+  With the cursor at the end that is the minutes. They go around midnight, unless there is a limit.
+- `Time.format` is for all fields: 18:30 or 6:30 pm. Both can always be typed, and also 1830. `shows_seconds` adds the
+  seconds.
+- `Time.now` is in UTC in the same places as `Date.today`.
+
 See examples/dates.zig.
 
 ## Nine patch images
@@ -829,7 +845,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   ValueSlider, Slider, Scrollbar, Dial, ThumbWheel, Clock, Picture, GpuView, ProgressBar, ComboBox,
   PackedGroup, BarGroup, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, Calendar, DateInput, Label, and the choosers above.
+  HelpView, FileInput, AnsiWidget, ColorMap, Calendar, DateInput, TimeInput, Label, and the choosers above.
 - Images other than PNG, GIF and JPEG, such as BMP and XPM.
 - The choosers of the system, such as the one of Windows.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

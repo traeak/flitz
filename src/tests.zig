@@ -1375,6 +1375,7 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     const colors: *flitz.ColorMap = try .create(g, .{}, "");
     const calendar: *flitz.Calendar = try .create(g, .{}, "");
     const date: *flitz.DateInput = try .create(g, .{}, "Date:");
+    const time: *flitz.TimeInput = try .create(g, .{}, "Time:");
     const table: *flitz.Table = try .create(g, .{}, "");
     try table.setColumns(&.{ .{ .label = "One", .width = 50 }, .{ .label = "Two", .width = 60 } });
     table.rows = 3;
@@ -1388,6 +1389,7 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(colors),
         fixed(calendar),
         fixed(date),
+        fixed(time),
         fixed(table),
         fixed(orders.table),
         fixed(belongs),
@@ -5641,6 +5643,306 @@ fn answerDate(_: ?*anyopaque) void {
     }
 }
 
+fn timeOf(text: []const u8) flitz.Time {
+    return flitz.Time.parse(text).?;
+}
+
+const TimeTest = struct {
+    s: Setup,
+    window: *flitz.Window,
+    t: *flitz.TimeInput,
+    other: *flitz.Input,
+
+    fn start(x: *TimeTest) !void {
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.window = try .create(300, 100, "test");
+        errdefer x.window.destroy();
+        x.t = try .create(&x.window.group, .init(50, 10, 120, 24), "");
+        x.t.group.widget.setCallback(countCall, null);
+        x.other = try .create(&x.window.group, .init(50, 50, 120, 24), "");
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+        calls = 0;
+    }
+
+    fn end(x: *TimeTest) void {
+        x.window.destroy();
+        flitz.deinit();
+    }
+
+    /// The middle of a button.
+    fn button(x: *TimeTest, up: bool) [2]i32 {
+        const w = &x.t.group.widget;
+        const p = flitz.ValueInput.places(w);
+        const r = if (up) p.up else p.down;
+        return .{ w.rect.x + r.x + @divTrunc(r.w, 2), w.rect.y + r.y + @divTrunc(r.h, 2) };
+    }
+
+    fn key(x: *TimeTest, k: flitz.event.Key) !void {
+        try press(&x.s, x.window, k, "");
+    }
+};
+
+test "a field for a time" {
+    var x: TimeTest = undefined;
+    try x.start();
+    defer x.end();
+    const t = x.t;
+    _ = t.input.widget.takeFocus();
+    // Each time that there is another one. Letters that are in no time are not taken.
+    try typeText(&x.s, x.window, "18:3x0");
+    try expectText("18:30", t.input.text());
+    try expectEqual(timeOf("18:30"), t.value().?);
+    try expectEqual(1, calls);
+    try x.key(.backspace);
+    try expectEqual(null, t.value());
+    try expectEqual(2, calls);
+    // Only when the user is done.
+    t.group.widget.when = .{ .release = true };
+    try typeText(&x.s, x.window, "5");
+    try expectEqual(2, calls);
+    try expect(x.other.widget.takeFocus());
+    try expectEqual(3, calls);
+    t.group.widget.when = .{ .changed = true };
+    // Out of the limits it is none.
+    t.maximum = timeOf("18:34");
+    try expectEqual(null, t.value());
+    t.maximum = timeOf("18:35");
+    try expectEqual(timeOf("18:35"), t.value().?);
+    t.minimum = timeOf("18:36");
+    try expectEqual(null, t.value());
+    t.minimum = null;
+    t.maximum = null;
+
+    flitz.Time.format = .hours_12;
+    defer flitz.Time.format = .hours_24;
+    t.shows_seconds = true;
+    try t.setValue(timeOf("18:30:05"));
+    try expectText("6:30:05 pm", t.input.text());
+    try t.setValue(null);
+    try expectText("", t.input.text());
+    try expectEqual(3, calls);
+}
+
+test "the keys and the wheel in a field for a time" {
+    var x: TimeTest = undefined;
+    try x.start();
+    defer x.end();
+    const t = x.t;
+    const i = t.input;
+    // Without the focus the wheel does nothing.
+    try expect(x.other.widget.takeFocus());
+    try t.setValue(timeOf("09:59"));
+    try wheel(&x.s, x.window, 70, 22, -1);
+    try expectEqual(timeOf("09:59"), t.value().?);
+    _ = i.widget.takeFocus();
+    // All of it is selected.
+    i.select(5, 0);
+    try x.key(.up);
+    try expectText("10:00", i.text());
+    try expectText("00", i.selected());
+    try expectEqual(1, calls);
+    try wheel(&x.s, x.window, 70, 22, 1);
+    try expectText("09:59", i.text());
+    try wheel(&x.s, x.window, 70, 22, -1);
+    try expectText("10:00", i.text());
+    // The part with the cursor, and it stays that one.
+    i.select(1, 1);
+    for (0..2) |_| try x.key(.down);
+    try expectText("08:00", i.text());
+    try expectText("08", i.selected());
+    // Typing replaces it.
+    try typeText(&x.s, x.window, "23");
+    try expectText("23:00", i.text());
+    // Around midnight.
+    try x.key(.up);
+    try expectText("00:00", i.text());
+    try x.key(.down);
+    try expectText("23:00", i.text());
+    t.shows_seconds = true;
+    try t.setValue(timeOf("23:59:59"));
+    i.select(6, 6);
+    try x.key(.up);
+    try expectText("00:00:00", i.text());
+    try expectText("00", i.selected());
+    try expectEqual(8, i.cursor);
+    t.shows_seconds = false;
+    // Four digits have the same parts.
+    for ([_]usize{ 1, 4 }, [_][]const u8{ "10:30", "09:31" }) |at, wanted| {
+        try i.setText("0930");
+        i.select(at, at);
+        try x.key(.up);
+        try expectText(wanted, i.text());
+    }
+
+    // Parts that are typed but not shown.
+    for ([_][]const u8{ "09:30:15", "9:30 am" }, [_]usize{ 6, 5 }) |typed, at| for ([_]usize{ at, typed.len }) |cursor| {
+        try i.setText(typed);
+        i.select(cursor, cursor);
+        try x.key(.up);
+        try expectText("09:31", i.text());
+    };
+
+    flitz.Time.format = .hours_12;
+    defer flitz.Time.format = .hours_24;
+    // At the end the cursor says nothing.
+    try t.setValue(timeOf("11:29"));
+    try x.key(.up);
+    try expectText("11:30 am", i.text());
+    try expectText("30", i.selected());
+    i.select(6, 6);
+    try x.key(.up);
+    try expectText("11:30 pm", i.text());
+    try expectText("pm", i.selected());
+    // The other half is not allowed.
+    t.maximum = timeOf("23:45");
+    t.minimum = timeOf("12:00");
+    try x.key(.down);
+    try expectText("11:30 pm", i.text());
+
+    i.read_only = true;
+    calls = 0;
+    i.select(0, 0);
+    try x.key(.down);
+    try expectText("11:30 pm", i.text());
+    try expectEqual(0, calls);
+}
+
+test "when a field for a time calls back" {
+    var x: TimeTest = undefined;
+    try x.start();
+    defer x.end();
+    const t = x.t;
+    const w = &t.group.widget;
+    _ = t.input.widget.takeFocus();
+    // The keys and the wheel are done at once, and also tell about what was typed.
+    w.when = .{ .release = true };
+    try typeText(&x.s, x.window, "09:30");
+    try expectEqual(0, calls);
+    try x.key(.up);
+    try expectEqual(1, calls);
+    try wheel(&x.s, x.window, 70, 22, -1);
+    try expectEqual(2, calls);
+    try expect(x.other.widget.takeFocus());
+    try expectEqual(2, calls);
+    // Only with the enter key, and once.
+    w.when = .{ .enter_key = true };
+    _ = t.input.widget.takeFocus();
+    try x.key(.up);
+    try expectEqual(2, calls);
+    for (0..2) |_| {
+        try x.key(.enter);
+        try expectEqual(3, calls);
+        try expectText("09:33", t.input.selected());
+    }
+    // The shortcut of the label selects it.
+    w.label = "&At:";
+    try expect(x.other.widget.takeFocus());
+    t.input.select(0, 0);
+    try hold(&x.s, x.window, .char('a'), .{ .alt = true });
+    try expect(t.input.widget.isFocused());
+    try expectText("09:33", t.input.selected());
+}
+
+test "steps of some minutes, and limits of a time" {
+    var x: TimeTest = undefined;
+    try x.start();
+    defer x.end();
+    const t = x.t;
+    const i = t.input;
+    _ = i.widget.takeFocus();
+    t.minutes = 15;
+    // To the next multiple, and from the last one to midnight.
+    for ([_][3][]const u8{
+        .{ "09:07", "09:15", "09:00" }, .{ "09:15", "09:30", "09:00" },
+        .{ "23:50", "00:00", "23:45" }, .{ "00:00", "00:15", "23:45" },
+        .{ "00:05", "00:15", "00:00" },
+    }) |v| for ([_]flitz.event.Key{ .up, .down }, v[1..]) |k, wanted| {
+        errdefer std.debug.print("{s} {any}\n", .{ v[0], k });
+        try t.setValue(timeOf(v[0]));
+        try x.key(k);
+        try expectText(wanted, i.text());
+    };
+    // These begin again at midnight.
+    t.minutes = 50;
+    try t.setValue(timeOf("23:20"));
+    try x.key(.up);
+    try expectText("00:00", i.text());
+    try x.key(.down);
+    try expectText("23:20", i.text());
+    t.minutes = 15;
+    // It stops at the limits, and does not call back there.
+    t.minimum = timeOf("08:10");
+    t.maximum = timeOf("17:50");
+    for ([_][3][]const u8{
+        .{ "17:40", "17:45", "17:30" }, .{ "17:45", "17:50", "17:30" }, .{ "08:15", "08:30", "08:10" },
+        .{ "23:55", "17:50", "17:50" }, .{ "00:00", "08:10", "08:10" },
+    }) |v| for ([_]flitz.event.Key{ .up, .down }, v[1..]) |k, wanted| {
+        errdefer std.debug.print("{s} {any}\n", .{ v[0], k });
+        try t.setValue(timeOf(v[0]));
+        try x.key(k);
+        try expectText(wanted, i.text());
+        calls = 0;
+        if (std.mem.eql(u8, wanted, "17:50") and k == .up) {
+            try x.key(k);
+            try expectEqual(0, calls);
+        }
+    };
+    // With one limit it does not go around midnight either.
+    t.minimum = null;
+    t.maximum = timeOf("23:50");
+    try t.setValue(timeOf("00:00"));
+    try x.key(.down);
+    try expectText("00:00", i.text());
+    t.maximum = null;
+    // An empty one begins with now.
+    try t.setValue(null);
+    try x.key(.down);
+    try expectEqual(0, t.value().?.minute % 15);
+}
+
+test "the buttons of a field for a time" {
+    var x: TimeTest = undefined;
+    try x.start();
+    defer x.end();
+    const t = x.t;
+    const w = &t.group.widget;
+    try t.setValue(timeOf("09:30"));
+    const up = x.button(true);
+    const down = x.button(false);
+    try mouse(&x.s, x.window, up[0], up[1], true);
+    try expectText("09:31", t.input.text());
+    // It goes on while it is held.
+    for (0..3) |_| _ = w.handle(.timeout);
+    try expectText("09:34", t.input.text());
+    try expectEqual(4, calls);
+    // To the other one, and to none.
+    try moveTo(&x.s, x.window, down[0], down[1]);
+    try expectText("09:33", t.input.text());
+    try moveTo(&x.s, x.window, 5, 90);
+    _ = w.handle(.timeout);
+    try expectText("09:33", t.input.text());
+    try mouse(&x.s, x.window, 5, 90, false);
+    try expectEqual(5, calls);
+
+    // Once at the end, and not if it is the same again.
+    w.when = .{ .release = true };
+    calls = 0;
+    try mouse(&x.s, x.window, up[0], up[1], true);
+    _ = w.handle(.timeout);
+    try expectEqual(0, calls);
+    try mouse(&x.s, x.window, up[0], up[1], false);
+    try expectText("09:35", t.input.text());
+    try expectEqual(1, calls);
+    try mouse(&x.s, x.window, up[0], up[1], true);
+    try moveTo(&x.s, x.window, down[0], down[1]);
+    try mouse(&x.s, x.window, down[0], down[1], false);
+    try expectText("09:35", t.input.text());
+    try expectEqual(1, calls);
+}
+
 test "a field for a date" {
     var s: Setup = undefined;
     try s.start();
@@ -6548,14 +6850,15 @@ test "every group passes on what is dragged" {
     const value: *flitz.ValueInput = try .create(g, .{}, "");
     const combo: *flitz.ComboBox = try .create(g, .{}, "");
     const date: *flitz.DateInput = try .create(g, .{}, "");
+    const time: *flitz.TimeInput = try .create(g, .{}, "");
     try g.setLayout(flitz.layout.column(&.{
         flitz.layout.fixed(tiled), flitz.layout.fixed(bar),   flitz.layout.fixed(wizard),
         flitz.layout.fixed(pack),  flitz.layout.fixed(value), flitz.layout.fixed(combo),
-        flitz.layout.fixed(date),
+        flitz.layout.fixed(date),  flitz.layout.fixed(time),
     }), .{});
     try window.show();
     try app.check();
-    for ([_]*flitz.Input{ in_tile, in_bar, in_page, in_pack, value.input, combo.input, date.input }, 0..) |input, n| {
+    for ([_]*flitz.Input{ in_tile, in_bar, in_page, in_pack, value.input, combo.input, date.input, time.input }, 0..) |input, n| {
         errdefer std.debug.print("group {d}\n", .{n});
         var x: i32 = 5;
         var y: i32 = 5;

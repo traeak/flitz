@@ -3,7 +3,8 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! A calendar, and fields for dates. The first field cannot be after the second one, and the calendar shows the first.
+//! A calendar, and fields for dates and a time. The first field cannot be after the second one, and the calendar shows the
+//! first.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -56,6 +57,15 @@ fn formatChanged(w: *flitz.Widget, data: ?*anyopaque) void {
     for ([_]*flitz.DateInput{ t.from, t.to }, dates) |input, date| input.setValue(date) catch |err| app.fail(err);
 }
 
+fn hoursChanged(w: *flitz.Widget, data: ?*anyopaque) void {
+    const t: *flitz.TimeInput = @ptrCast(@alignCast(data.?));
+    // It reads both.
+    const time = t.value();
+    flitz.Time.format = if (w.flags.state) .hours_12 else .hours_24;
+    t.setValue(time) catch |err| app.fail(err);
+    w.parent.?.widget.relayout();
+}
+
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
     defer flitz.deinit();
@@ -79,13 +89,19 @@ pub fn main(process: std.process.Init) !void {
     format.setValue(0);
     format.widget().setCallback(formatChanged, &trip);
 
+    const leave: *flitz.TimeInput = try .create(g, .{}, "&Leave at:");
+    leave.minutes = 15;
+    try leave.setValue(.init(9, 30, 0));
+    const halves: *flitz.Button = try .createCheck(g, .{}, "&am and pm");
+    halves.widget.setCallback(hoursChanged, leave);
+
     try trip.from.setValue(today);
     try trip.to.setValue(today.addDays(7));
     for ([_]*flitz.Widget{ &trip.calendar.widget, &trip.from.group.widget, &trip.to.group.widget }) |w| w.setCallback(Trip.changed, &trip);
     try trip.update(&trip.from.group.widget);
     try g.setLayout(row(&.{
         grow(trip.calendar),
-        fixed(column(&.{ fixed(trip.from), fixed(trip.to), fixed(trip.nights), fixed(format), fixed(weeks), grow(space) })),
+        fixed(column(&.{ fixed(trip.from), fixed(trip.to), fixed(trip.nights), fixed(leave), fixed(format), fixed(weeks), fixed(halves), grow(space) })),
     }), .{});
     try common.run(window);
 }
