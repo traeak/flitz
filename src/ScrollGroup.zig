@@ -79,9 +79,8 @@ pub fn reveal(s: *ScrollGroup, w: *Widget) Error!void {
     s.area.reveal(r);
 }
 
-/// Without a layout, as large as it takes to show all the children.
-fn contentSize(s: *const ScrollGroup) Error!Widget.Size {
-    const g = s.content;
+/// Of the content of this and other groups. Without a layout, as large as it takes to show all the children.
+pub fn sizeOf(g: *const Group) Error!Widget.Size {
     if (g.kept_layout != null) return g.widget.measure();
     var size: Widget.Size = .{ .w = 0, .h = 0 };
     for (g.children.items) |child| if (child.visible()) {
@@ -94,7 +93,7 @@ fn contentSize(s: *const ScrollGroup) Error!Widget.Size {
 fn measure(w: *const Widget) Error!Widget.Size {
     const s = from(@constCast(w));
     const a = &s.area;
-    const content = try s.contentSize();
+    const content = try sizeOf(s.content);
     const inside = w.style.get(.box).inset(w.flags, .sized(1000, 1000));
     var out: Widget.Size = .{ .w = 1000 - inside.w, .h = 1000 - inside.h };
     out.w += if (a.horizontal == .never) content.w else @min(content.w, default_view.w);
@@ -111,7 +110,7 @@ fn layout(w: *Widget) Error!void {
     try Widget.layoutDefault(w);
     // Without a layout the children stay where the program put them.
     a.mirrors = s.content.kept_layout != null;
-    a.arrange(w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h)), try s.contentSize());
+    a.arrange(w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h)), try sizeOf(s.content));
     const place: Rectangle = .init(a.view.x - a.x, a.view.y - a.y, a.content.w, a.content.h);
     if (!place.eql(s.content.widget.rect)) w.redraw();
     s.content.widget.resize(place);

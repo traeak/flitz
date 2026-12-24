@@ -25,10 +25,11 @@ pub var radio_style: Style = .{ .parent = &Style.default, .button_box = &boxes.n
 /// The light has the selection color while it is on, and `color` if that is set
 /// while it is off.
 pub var light_style: Style = .{ .parent = &Style.default, .selection_color = .yellow };
+pub var arrow_style: Style = .{ .parent = &Style.default, .button_box = &boxes.none.symbol };
 /// Flat until the mouse points at it, as in toolbars.
 pub var highlight_style: Style = .{ .parent = &Style.default, .box = &boxes.highlight_up.symbol, .highlight_color = .gray85 };
 
-pub const Mark = enum { none, check, radio, light, enter };
+pub const Mark = enum { none, check, radio, light, enter, arrow };
 
 /// In seconds.
 pub const Repeat = struct { first: f64 = 0.5, next: f64 = 0.1 };
@@ -74,6 +75,11 @@ pub fn createLight(group: *Group, rect: Rectangle, label: []const u8) Widget.Err
     return createMarked(group, rect, label, .light);
 }
 
+/// Stays on or off, with an arrow that points down while it is on. For showing something else, see SectionGroup.
+pub fn createArrow(group: *Group, rect: Rectangle, label: []const u8) Widget.Error!*Button {
+    return createMarked(group, rect, label, .arrow);
+}
+
 pub fn createHighlight(group: *Group, rect: Rectangle, label: []const u8) Widget.Error!*Button {
     const b = try create(group, rect, label);
     b.widget.style = &highlight_style;
@@ -100,6 +106,10 @@ fn createMarked(group: *Group, rect: Rectangle, label: []const u8, mark: Mark) W
         .light => {
             w.type = .toggle;
             w.style = &light_style;
+        },
+        .arrow => {
+            w.type = .toggle;
+            w.style = &arrow_style;
         },
         .radio => {
             w.type = .radio;
@@ -136,7 +146,7 @@ fn markSize(b: *const Button) i32 {
     const text: i32 = @intFromFloat(b.widget.style.get(.text_size));
     return switch (b.mark) {
         .none => 0,
-        .check, .radio, .light => text + 2,
+        .check, .radio, .light, .arrow => text + 2,
         .enter => 2 * text,
     };
 }
@@ -333,6 +343,8 @@ fn draw(w: *Widget, c: *Canvas) Widget.Error!void {
 
 fn drawMark(b: *const Button, c: *Canvas, r: Rectangle) Widget.Error!void {
     const w = &b.widget;
+    // This has the color of the label.
+    if (b.mark == .arrow) return items.drawArrow(c, r, if (w.flags.state) .down else if (app.right_to_left) .left else .right);
     c.setStyle(w.style, w.flags.without(.{ .highlight = true, .output = true }));
     if (w.flags.state) if (w.style.selection_color) |selection| {
         c.background = selection;

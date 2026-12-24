@@ -1341,6 +1341,12 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     try around.pack(.left, try flitz.Button.create(&around.group, .{}, "Left"));
     try around.fill(try flitz.Input.create(&around.group, .{}, "Name:"));
     const closing: *flitz.BarGroup = try .create(g, .init(0, 0, 90, 30), "Bar");
+    const arrow: *flitz.Button = try .createArrow(g, .{}, "Arrow");
+    const section: *flitz.SectionGroup = try .create(g, .{}, "Section");
+    _ = try flitz.Button.create(section.inside, .init(0, 0, 80, 25), "Inside");
+    const shut: *flitz.SectionGroup = try .create(g, .{}, "Shut");
+    _ = try flitz.Button.create(shut.inside, .init(0, 0, 80, 25), "Inside");
+    try expect(shut.setOpen(false));
     const status: *flitz.StatusBar = try .create(g, .{});
     const shown: *flitz.TextDisplay = try .create(g, .{}, "");
     shown.rows = 4;
@@ -1417,6 +1423,9 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(combo),
         fixed(around),
         fixed(closing),
+        fixed(arrow),
+        fixed(section),
+        fixed(shut),
         fixed(status),
         fixed(down),
         fixed(across),
@@ -3577,6 +3586,244 @@ test "a bar with coordinates keeps the size it was made for" {
     try expectText("Two", upright.group.widget.tooltip);
     _ = upright.setOpen(true);
     try expectText("", upright.group.widget.tooltip);
+}
+
+const SectionTest = struct {
+    s: Setup,
+    window: *flitz.Window,
+    section: *flitz.SectionGroup,
+    field: *flitz.Input,
+    loud: *flitz.Button,
+    below: *flitz.Button,
+
+    fn start(x: *SectionTest) !void {
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.window = try .create(300, 300, "test");
+        errdefer x.window.destroy();
+        const g = &x.window.group;
+        x.section = try .create(g, .{}, "&Section");
+        x.section.group.widget.setCallback(countCall, null);
+        x.field = try .create(x.section.inside, .{}, "");
+        x.loud = try .createCheck(x.section.inside, .{}, "&Loud");
+        try x.section.inside.setLayout(layout.column(&.{ fixed(x.field), fixed(x.loud) }), .{});
+        x.below = try .create(g, .{}, "Below");
+        try g.setLayout(layout.column(&.{ fixed(x.section), fixed(x.below), grow(layout.space) }), .{ .border = 0, .spacing = 0 });
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+        calls = 0;
+    }
+
+    fn end(x: *SectionTest) void {
+        x.window.destroy();
+        flitz.deinit();
+    }
+
+    fn clickHeading(x: *SectionTest) !void {
+        const r = x.section.heading.widget.rect;
+        try single(&x.s, x.window, 40, @divTrunc(r.h, 2), .{});
+    }
+};
+
+test "a section that opens and closes" {
+    var x: SectionTest = undefined;
+    try x.start();
+    defer x.end();
+    const s = x.section;
+    const w = &s.group.widget;
+    const h = s.heading.widget.rect.h;
+    const open = try w.measure();
+    try expect(s.isOpen() and s.heading.value());
+    try expectRect(0, 0, 300, open.h, w);
+    try expectRect(s.indent, h, 300 - s.indent, open.h - h, &s.inside.widget);
+    try expectEqual(open.h, x.below.widget.rect.y);
+
+    // What is below moves, and it does not become narrower.
+    try x.clickHeading();
+    try expect(!s.isOpen() and !s.heading.value());
+    try expectEqual(1, calls);
+    try expectEqual(h, w.rect.h);
+    try expectEqual(h, x.below.widget.rect.y);
+    try expectEqual(open.w, (try w.measure()).w);
+    try expect(!x.field.widget.reallyVisible());
+    try x.clickHeading();
+    try expect(s.isOpen());
+    try expectEqual(2, calls);
+    try expectRect(0, 0, 300, open.h, w);
+    try expectEqual(open.h, x.below.widget.rect.y);
+
+    // The program does not hear about itself.
+    try expect(!s.setOpen(true));
+    try expect(s.setOpen(false));
+    try expect(!s.setOpen(false));
+    try expect(!s.heading.value());
+    try expectEqual(2, calls);
+    try app.check();
+    try expectEqual(h, x.below.widget.rect.y);
+}
+
+test "the keys for a section" {
+    var x: SectionTest = undefined;
+    try x.start();
+    defer x.end();
+    const s = x.section;
+    // The arrow keys open and close it, as in a tree.
+    for ([_]bool{ false, true }) |mirrored| {
+        app.right_to_left = mirrored;
+        defer app.right_to_left = false;
+        calls = 0;
+        try expect(s.heading.widget.takeFocus());
+        const close: flitz.event.Key = if (mirrored) .right else .left;
+        const open: flitz.event.Key = if (mirrored) .left else .right;
+        try press(&x.s, x.window, close, "");
+        try expect(!s.isOpen());
+        try press(&x.s, x.window, open, "");
+        try expect(s.isOpen() and s.heading.widget.isFocused());
+        try expectEqual(2, calls);
+        // Those are for something else.
+        try hold(&x.s, x.window, close, .{ .shift = true });
+        try expect(s.isOpen());
+    }
+    try expect(s.heading.widget.takeFocus());
+    try press(&x.s, x.window, .space, " ");
+    try expect(!s.isOpen());
+    // The tab key goes past what is closed, and into what is open.
+    try press(&x.s, x.window, .tab, "");
+    try expect(x.below.widget.isFocused());
+    try hold(&x.s, x.window, .tab, .{ .shift = true });
+    try expect(s.heading.widget.isFocused());
+    try press(&x.s, x.window, .space, " ");
+    try press(&x.s, x.window, .tab, "");
+    try expect(x.field.widget.isFocused());
+
+    // Nothing in there reacts while it is closed.
+    try hold(&x.s, x.window, .char('l'), .{ .alt = true });
+    try expect(x.loud.value());
+    _ = s.setOpen(false);
+    try hold(&x.s, x.window, .char('l'), .{ .alt = true });
+    try expect(x.loud.value());
+    try hold(&x.s, x.window, .char('s'), .{ .alt = true });
+    try expect(s.isOpen());
+}
+
+test "a section that opens in a window without spare room" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const a: *flitz.SectionGroup = try .create(&window.group, .{}, "Section");
+    _ = try flitz.Widget.create(a.inside, .init(0, 0, 50, 100), "");
+    const below: *flitz.Button = try .create(&window.group, .{}, "Below");
+    try window.group.setLayout(layout.column(&.{ fixed(a), fixed(below) }), .{});
+    _ = a.setOpen(false);
+    try window.show();
+    try app.check();
+    const old = window.widget().rect.h;
+    _ = a.setOpen(true);
+    try app.check();
+    try expectEqual(old + 100, window.widget().rect.h);
+    try expect(below.widget.rect.bottom() < window.widget().rect.h);
+    // It does not become smaller by itself.
+    _ = a.setOpen(false);
+    try app.check();
+    try expectEqual(old + 100, window.widget().rect.h);
+}
+
+var section_order: [4]u8 = undefined;
+var section_calls: usize = 0;
+fn noteSection(_: *flitz.Widget, data: ?*anyopaque) void {
+    const letter: *const u8 = @ptrCast(data.?);
+    section_order[section_calls] = letter.*;
+    section_calls += 1;
+}
+fn destroySection(_: *flitz.Widget, data: ?*anyopaque) void {
+    const s: *flitz.SectionGroup = @ptrCast(@alignCast(data.?));
+    section_calls += 1;
+    s.group.widget.destroy();
+}
+
+test "the focus in a section that is closed" {
+    for ([_]bool{ false, true }) |destroys| {
+        var x: SectionTest = undefined;
+        try x.start();
+        defer x.end();
+        const s = x.section;
+        x.field.widget.when = .{ .release = true };
+        section_calls = 0;
+        if (destroys) {
+            x.field.widget.setCallback(destroySection, s);
+        } else {
+            x.field.widget.setCallback(noteSection, @constCast(&"fs"[0]));
+            s.group.widget.setCallback(noteSection, @constCast(&"fs"[1]));
+        }
+        try expect(x.field.widget.takeFocus());
+        try typeText(&x.s, x.window, "ab");
+        try expectEqual(0, section_calls);
+        // The heading gets it, and the field tells first what was typed.
+        try x.clickHeading();
+        if (destroys) {
+            // The section did not call back after that.
+            try expectEqual(1, section_calls);
+            try expectEqual(0, calls);
+            try expectEqual(2, x.window.group.children.items.len + 1);
+            continue;
+        }
+        try expectText("fs", section_order[0..section_calls]);
+        try expect(s.heading.widget.isFocused());
+        // Elsewhere it stays.
+        _ = s.setOpen(true);
+        try expect(x.below.widget.takeFocus());
+        _ = s.setOpen(false);
+        try expect(x.below.widget.isFocused());
+    }
+}
+
+test "sections that are placed by coordinates, and in others" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
+    defer window.destroy();
+    window.group.resizable = .all;
+    const a: *flitz.SectionGroup = try .create(&window.group, .init(0, 0, 200, 100), "One");
+    _ = try flitz.Widget.create(a.inside, .init(0, 0, 50, 20), "");
+    try window.show();
+    try app.check();
+    const h = a.heading.widget.rect.h;
+    try expect(a.setOpen(false));
+    try app.check();
+    try expectRect(0, 0, 200, h, &a.group.widget);
+    // It must not grow back with the window.
+    window.widget().resize(.init(0, 0, 300, 200));
+    try app.check();
+    try expectRect(0, 0, 300, h, &a.group.widget);
+    try expect(a.setOpen(true));
+    try app.check();
+    try expectRect(0, 0, 300, 100, &a.group.widget);
+
+    // Closed from the start, inside of another one, and with something to scroll.
+    const scroll: *flitz.ScrollGroup = try .create(&window.group, .init(0, 100, 200, 100), "");
+    const outer: *flitz.SectionGroup = try .create(scroll.content, .{}, "Outer");
+    try scroll.content.setLayout(layout.column(&.{fixed(outer)}), .{ .border = 0 });
+    const inner: *flitz.SectionGroup = try .create(outer.inside, .{}, "Inner");
+    try outer.inside.setLayout(layout.column(&.{fixed(inner)}), .{ .border = 0 });
+    _ = try flitz.Widget.create(inner.inside, .init(0, 0, 50, 300), "");
+    _ = inner.setOpen(false);
+    try app.check();
+    try expectEqual(2 * h, (try scroll.content.widget.measure()).h);
+    _ = inner.setOpen(true);
+    try app.check();
+    try expectEqual(2 * h + 300, scroll.content.widget.rect.h);
+    _ = outer.setOpen(false);
+    try app.check();
+    try expectEqual(h, (try outer.group.widget.measure()).h);
+    // The inner one is as it was.
+    _ = outer.setOpen(true);
+    try app.check();
+    try expect(inner.isOpen());
+    try expectEqual(2 * h + 300, scroll.content.widget.rect.h);
 }
 
 test "status bar" {
@@ -6851,14 +7098,16 @@ test "every group passes on what is dragged" {
     const combo: *flitz.ComboBox = try .create(g, .{}, "");
     const date: *flitz.DateInput = try .create(g, .{}, "");
     const time: *flitz.TimeInput = try .create(g, .{}, "");
+    const section: *flitz.SectionGroup = try .create(g, .{}, "Section");
+    const in_section: *flitz.Input = try .create(section.inside, .init(0, 0, 100, 24), "");
     try g.setLayout(flitz.layout.column(&.{
         flitz.layout.fixed(tiled), flitz.layout.fixed(bar),   flitz.layout.fixed(wizard),
         flitz.layout.fixed(pack),  flitz.layout.fixed(value), flitz.layout.fixed(combo),
-        flitz.layout.fixed(date),  flitz.layout.fixed(time),
+        flitz.layout.fixed(date),  flitz.layout.fixed(time),  flitz.layout.fixed(section),
     }), .{});
     try window.show();
     try app.check();
-    for ([_]*flitz.Input{ in_tile, in_bar, in_page, in_pack, value.input, combo.input, date.input, time.input }, 0..) |input, n| {
+    for ([_]*flitz.Input{ in_tile, in_bar, in_page, in_pack, value.input, combo.input, date.input, time.input, in_section }, 0..) |input, n| {
         errdefer std.debug.print("group {d}\n", .{n});
         var x: i32 = 5;
         var y: i32 = 5;

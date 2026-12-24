@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -136,6 +136,26 @@ Holding alt and dragging moves the content of a `ScrollGroup`, unless the click 
 something that uses it itself. Many window managers on X11 take alt and the mouse for
 moving windows, so there it never gets to the program. `drag_scrolls` turns it off. As in
 FLTK 2 a ScrollGroup does not follow the focus; `reveal` scrolls to a widget.
+
+## Sections
+
+A `SectionGroup` has a heading that opens and closes what is below it:
+
+```zig
+const s: *flitz.SectionGroup = try .create(scroll.content, .{}, "&Sound");
+const volume: *flitz.ValueSlider = try .create(.horizontal, s.inside, .{}, "Volume:");
+try s.inside.setLayout(column(&.{fixed(volume)}), .{});
+_ = s.setOpen(false); // Does not call back.
+```
+
+- What is below it in a column moves. A window with a layout grows if there is no room, but does not become smaller again, so a
+  `ScrollGroup` is a good place for sections.
+- The left and right keys close and open it while its heading has the focus, and so do the space and enter keys. If the focus
+  is inside when it closes, the heading gets it.
+- Shortcuts for what is inside do nothing while it is closed, unlike those in a `BarGroup`.
+- `Button.createArrow` is the heading alone, for showing something in another place.
+
+FLTK 2 has none of this. See examples/sections.zig.
 
 ## Text display and editor
 
@@ -840,10 +860,10 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 ## Not there yet
 
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
-  WizardGroup, Window, Button (also as a check, radio, light, highlight, repeat or
+  WizardGroup, Window, Button (also as a check, radio, light, highlight, arrow, repeat or
   return button), Input (also as an output field or for digits), ValueInput, ValueOutput,
   ValueSlider, Slider, Scrollbar, Dial, ThumbWheel, Clock, Picture, GpuView, ProgressBar, ComboBox,
-  PackedGroup, BarGroup, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
+  PackedGroup, BarGroup, SectionGroup, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, Calendar, DateInput, TimeInput, Label, and the choosers above.
 - Images other than PNG, GIF and JPEG, such as BMP and XPM.
