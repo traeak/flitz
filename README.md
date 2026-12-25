@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -583,6 +583,24 @@ pixels a unit has there. `Monitor.at` finds one from a point and `Monitor.all` i
 - With Wayland the system decides where windows go. Filling a chosen monitor was not tested there.
 
 See examples/monitors.zig.
+
+### The mouse
+
+```zig
+if (flitz.app.mousePlace()) |p| {
+    if (button_was.contains(p.x, p.y)) _ = flitz.app.moveMouse(p.x, p.y + 50);
+}
+```
+
+These are `get_mouse()` and `warp_mouse()` of FLTK 2. Places are on the screen, as those of windows. Moving the mouse is for
+when something moves away below it, such as a button of a window that changes its size; most users do not like it for
+other things. A button can also be pressed with a key, so look first if the mouse is there. The widgets are told as if the
+user did it.
+
+With Wayland neither works: the place is null, and `moveMouse` returns false. A program does not know there where its windows
+are. The X11 backend on a Wayland desktop cannot tell if the desktop follows it: `moveMouse` may do nothing and still return true.
+
+See examples/pointer.zig.
 
 ## Preferences
 

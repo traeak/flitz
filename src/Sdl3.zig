@@ -113,6 +113,8 @@ pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
         .endComposing = endComposing,
         .gpu = gpuOf,
         .monitors = monitors,
+        .mouse = mouse,
+        .moveMouse = moveMouse,
         .screen = screenAt,
         .wait = wait,
         .wake = wake,
@@ -674,6 +676,24 @@ fn insideOf(units: platform.Units, r: sdl.Rect) Rectangle {
     const left = units.placeBack(r.x);
     const top = units.placeBack(r.y);
     return .init(left, top, units.pointBack(@floatFromInt(r.x + r.w)) - left, units.pointBack(@floatFromInt(r.y + r.h)) - top);
+}
+
+fn mouse(context: *anyopaque) ?platform.Place {
+    const b = from(context);
+    // It is only known there in relation to a window, whose place is not known.
+    if (b.is_wayland) return null;
+    var x: f32 = 0;
+    var y: f32 = 0;
+    _ = sdl.SDL_GetGlobalMouseState(&x, &y);
+    const units = b.screenUnits();
+    return .{ .x = units.pointBack(x), .y = units.pointBack(y) };
+}
+
+fn moveMouse(context: *anyopaque, to: platform.Place) bool {
+    const b = from(context);
+    if (b.is_wayland) return false;
+    const units = b.screenUnits();
+    return sdl.SDL_WarpMouseGlobal(@floatFromInt(units.point(to.x)), @floatFromInt(units.point(to.y)));
 }
 
 fn screenAt(context: *anyopaque, x: i32, y: i32) Rectangle {
@@ -1316,6 +1336,7 @@ const sdl = struct {
     extern fn SDL_SetTextInputArea(*sdl.Window, *const sdl.Rect, c_int) bool;
     extern fn SDL_GetModState() u16;
     extern fn SDL_GetMouseState(*f32, *f32) u32;
+    extern fn SDL_WarpMouseGlobal(f32, f32) bool;
     extern fn SDL_GetGlobalMouseState(?*f32, ?*f32) u32;
     extern fn SDL_GetMouseFocus() ?*sdl.Window;
     extern fn SDL_CreateSystemCursor(c_uint) ?*Cursor;

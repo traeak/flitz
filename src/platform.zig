@@ -207,6 +207,11 @@ pub const Units = struct {
     pub fn pointBack(u: Units, v: f32) i32 {
         return toInt(@floor(v / u.scale));
     }
+    /// Its first pixel, which pointBack() makes this unit from.
+    pub fn point(u: Units, v: i32) i32 {
+        const first = u.place(v);
+        return if (u.pointBack(toFloat(first)) < v) first +| 1 else first;
+    }
     /// All units that this touches.
     pub fn areaBack(u: Units, r: Rectangle) Rectangle {
         const x = u.pointBack(toFloat(r.x));
@@ -237,6 +242,9 @@ pub const Mask = struct {
     height: u32,
     pixels: []const bool,
 };
+
+/// In units, from the same point as the places of windows.
+pub const Place = struct { x: i32, y: i32 };
 
 pub const VTable = struct {
     /// If wait() also ends when something happens to the files of app.addFile(), and calls
@@ -293,6 +301,10 @@ pub const VTable = struct {
     /// Writes what is known about the monitors, the main one first, and returns how many there are. Null, or 0, if
     /// that is not known. See Monitor.
     monitors: ?*const fn (*anyopaque, *Monitor.Buffer) usize = null,
+    /// Where the mouse is, also outside of all windows. Null if the system does not tell.
+    mouse: ?*const fn (*anyopaque) ?Place = null,
+    /// False if the system does not let programs do that. What it moves to is told as if the user did it.
+    moveMouse: ?*const fn (*anyopaque, Place) bool = null,
     /// The part of the screen around this point that menus may cover.
     screen: *const fn (*anyopaque, x: i32, y: i32) Rectangle,
     /// Dispatches what has arrived. If nothing has, waits until something

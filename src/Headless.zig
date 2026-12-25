@@ -31,6 +31,8 @@ cursor: platform.Cursor = .default,
 screen_rect: Rectangle = .sized(1920, 1080),
 /// If there are any they go before screen_rect.
 monitors: []const Monitor = &.{},
+/// Where app.moveMouse() has put it. Null for a system that does not allow it. Post a `pointer_move` for the window there.
+mouse_place: ?platform.Place = .{ .x = 0, .y = 0 },
 /// Pixels per unit.
 scale: f32 = 1,
 /// What a window was last asked to be. Post a `state` to make it happen.
@@ -83,6 +85,8 @@ pub fn backend(h: *Headless) platform.Backend {
         .setTextSpot = setTextSpot,
         .endComposing = endComposing,
         .monitors = monitorsOf,
+        .mouse = mouse,
+        .moveMouse = moveMouse,
         .screen = screen,
         .wait = wait,
         .wake = wake,
@@ -149,6 +153,15 @@ fn setIcon(context: *anyopaque, _: platform.Handle, icon: *const @import("image.
 fn screen(context: *anyopaque, x: i32, y: i32) Rectangle {
     const h = from(context);
     return if (0 < h.monitors.len) Monitor.at(x, y).work else h.screen_rect;
+}
+fn mouse(context: *anyopaque) ?platform.Place {
+    return from(context).mouse_place;
+}
+fn moveMouse(context: *anyopaque, to: platform.Place) bool {
+    const h = from(context);
+    if (h.mouse_place == null) return false;
+    h.mouse_place = to;
+    return true;
 }
 fn monitorsOf(context: *anyopaque, list: *Monitor.Buffer) usize {
     const all = from(context).monitors;

@@ -306,6 +306,8 @@ pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
         .drag = drag,
         .gpu = gpuOf,
         .monitors = monitors,
+        .mouse = mouse,
+        .moveMouse = moveMouse,
         .screen = screenAt,
         .wait = wait,
         .wake = wake,
@@ -617,7 +619,9 @@ fn setLimits(context: *anyopaque, handle: platform.Handle, limits: platform.Size
 fn writeLimits(b: *X11, id: x.Id, given: platform.SizeLimits, positioned: bool) void {
     const limits = b.units.limits(given);
     var hints: x.SizeHints = .{
-        .flags = x.PMinSize,
+        .flags = x.PMinSize | x.PWinGravity,
+        // Places are those of the contents. Or else its frame would be put there, and it would wander with each change.
+        .win_gravity = x.StaticGravity,
         .min_width = @max(1, limits.min_w),
         .min_height = @max(1, limits.min_h),
     };
@@ -637,9 +641,9 @@ fn setRect(context: *anyopaque, handle: platform.Handle, r: Rectangle) void {
     const s = for (b.shown.items) |*s| {
         if (s.id == id) break s;
     } else return;
-    const stays = u.scale != 1 and r.x == s.rect.x and r.y == s.rect.y;
+    const stays = r.x == s.rect.x and r.y == s.rect.y;
     s.rect = r;
-    // It may be between two units, and should not jump to one.
+    // It may be between two units, and should not jump to one. Nor do all window managers know the gravity.
     if (stays) {
         _ = x.XResizeWindow(b.display, id, size(u.length(r.w)), size(u.length(r.h)));
     } else {
@@ -1657,6 +1661,24 @@ const CursorPicture = struct {
     };
 };
 
+fn mouse(context: *anyopaque) ?platform.Place {
+    const b = from(context);
+    var root: x.Id = 0;
+    var child: x.Id = 0;
+    var place: [4]c_int = undefined;
+    var state: c_uint = 0;
+    // False if it is on another screen, which is not the same as another monitor.
+    if (x.XQueryPointer(b.display, b.root, &root, &child, &place[0], &place[1], &place[2], &place[3], &state) == 0) return null;
+    return .{ .x = b.units.pointBack(@floatFromInt(place[0])), .y = b.units.pointBack(@floatFromInt(place[1])) };
+}
+
+fn moveMouse(context: *anyopaque, to: platform.Place) bool {
+    const b = from(context);
+    _ = x.XWarpPointer(b.display, 0, b.root, 0, 0, 0, 0, b.units.point(to.x), b.units.point(to.y));
+    _ = x.XFlush(b.display);
+    return true;
+}
+
 /// The monitor there, or all of them together without libXinerama.
 fn screenAt(context: *anyopaque, px: i32, py: i32) Rectangle {
     const b = from(context);
@@ -2220,6 +2242,8 @@ const x = struct {
 
     const InputOutput = 1;
     const NorthWestGravity = 1;
+    const StaticGravity = 10;
+    const PWinGravity = 1 << 9;
     const CWBackPixel = 1 << 1;
     const CWBitGravity = 1 << 4;
     const CWOverrideRedirect = 1 << 9;
@@ -2270,6 +2294,8 @@ const x = struct {
     extern fn XSendEvent(*Display, Id, Bool, c_long, *Event) c_int;
     extern fn XMaxRequestSize(*Display) c_long;
     extern fn XExtendedMaxRequestSize(*Display) c_long;
+    extern fn XQueryPointer(*Display, Id, *Id, *Id, *c_int, *c_int, *c_int, *c_int, *c_uint) Bool;
+    extern fn XWarpPointer(*Display, Id, Id, c_int, c_int, c_uint, c_uint, c_int, c_int) c_int;
     extern fn XGrabPointer(*Display, Id, Bool, c_uint, c_int, c_int, Id, Id, Time) c_int;
     extern fn XGrabKeyboard(*Display, Id, Bool, c_int, c_int, Time) c_int;
     extern fn XUngrabPointer(*Display, Time) c_int;

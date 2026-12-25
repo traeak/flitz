@@ -1184,6 +1184,20 @@ fn give(window: *Window, x: i32, y: i32, what: Dropped, source: ?*Widget) bool {
     return target.send(.dnd_drop);
 }
 
+/// Asks the system where the mouse is, also if it is outside of all windows. While a widget handles an event
+/// current.x_root and y_root are better, as they belong to it. Null if the system does not tell, as with Wayland.
+pub fn mousePlace() ?platform.Place {
+    const get = backend.vtable.mouse orelse return null;
+    return get(backend.context);
+}
+
+/// Moves the mouse to this place on the screen. The widgets there get their events as if the user did it, but only later.
+/// Use this with care: to keep it on a button that moves, for example. False if the system does not allow it.
+pub fn moveMouse(x: i32, y: i32) bool {
+    const move = backend.vtable.moveMouse orelse return false;
+    return move(backend.context, .{ .x = x, .y = y });
+}
+
 /// The part of the screen around this point that menus may cover.
 pub fn screen(x: i32, y: i32) Rectangle {
     return backend.vtable.screen(backend.context, x, y);

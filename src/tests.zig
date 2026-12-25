@@ -14933,3 +14933,43 @@ test "names for keys" {
     for ([_]Key{ .none, .left_ctrl, .right_meta, .caps_lock }) |key|
         try expectEqual(null, (flitz.event.State{ .key = key, .modifiers = ctrl }).shortcut());
 }
+
+fn stayBelowMouse(w: *flitz.Widget, _: ?*anyopaque) void {
+    const window = w.topWindow().?.widget();
+    window.resize(.init(window.rect.x, window.rect.y, window.rect.w, window.rect.h + 40));
+    calls += @intFromBool(app.moveMouse(app.current.x_root, app.current.y_root + 40));
+}
+
+test "moving the mouse" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
+    defer window.destroy();
+    const button: *flitz.Button = try .create(&window.group, .init(10, 10, 100, 24), "Down");
+    button.widget.setCallback(stayBelowMouse, null);
+    try window.show();
+    try s.headless.post(window, .{ .rect = .init(300, 200, 200, 100) });
+    calls = 0;
+    try s.headless.click(window, 20, 15);
+    try app.check();
+    try expectEqual(1, calls);
+    try expectEqual(flitz.platform.Place{ .x = 320, .y = 255 }, app.mousePlace().?);
+    // Where the system does not allow it.
+    s.headless.mouse_place = null;
+    try s.headless.click(window, 20, 15);
+    try app.check();
+    try expectEqual(1, calls);
+    try expectEqual(null, app.mousePlace());
+
+    // It comes to the unit that was wanted, and to its first pixel.
+    for ([_]f32{ 1, 1.1, 1.25, 1.5, 1.75, 2, 2.4, 3 }) |scale| {
+        const u: flitz.platform.Units = .{ .scale = scale };
+        var v: i32 = -3000;
+        while (v < 3000) : (v += 1) {
+            const pixel = u.point(v);
+            try expectEqual(v, u.pointBack(@floatFromInt(pixel)));
+            try expectEqual(v - 1, u.pointBack(@floatFromInt(pixel - 1)));
+        }
+    }
+}
