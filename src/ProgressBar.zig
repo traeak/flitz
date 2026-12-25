@@ -12,6 +12,7 @@ const Group = @import("Group.zig");
 const Slider = @import("Slider.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
+const Event = @import("event.zig").Event;
 const label_text = @import("label.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const ProgressBar = @This();
@@ -25,8 +26,12 @@ minimum: f64 = 0,
 maximum: f64 = 100,
 direction: Slider.Direction,
 shows_percent: bool = true,
+/// Change it with setBusy().
+is_busy: bool = false,
+is_waiting: bool = false,
+busy_since: i96 = 0,
 
-const vtable: Widget.VTable = .{ .draw = draw, .measure = measure, .destroy = destroy };
+const vtable: Widget.VTable = .{ .draw = draw, .handle = handle, .measure = measure, .destroy = destroy };
 
 pub fn create(direction: Slider.Direction, group: *Group, rect: Rectangle, label: []const u8) Widget.Error!*ProgressBar {
     const p = try app.gpa.create(ProgressBar);
@@ -67,6 +72,54 @@ pub fn done(p: *const ProgressBar) f64 {
     return std.math.clamp((p.value - p.minimum) / (p.maximum - p.minimum), 0, 1);
 }
 
+/// For work of which nobody knows how long it takes: a part of the bar moves to and fro, and there is no number. The event
+/// loop has to run for that.
+pub fn setBusy(p: *ProgressBar, on: bool) void {
+    if (on == p.is_busy) return;
+    p.is_busy = on;
+    p.busy_since = app.now();
+    p.is_waiting = false;
+    p.widget.removeTimeout();
+    p.widget.redrawFor(.{ .value = true });
+}
+
+fn handle(w: *Widget, e: Event) bool {
+    if (e == .timeout) {
+        const p: *ProgressBar = @alignCast(@fieldParentPtr("widget", w));
+        p.is_waiting = false;
+        w.redrawFor(.{ .value = true });
+        return true;
+    }
+    return Widget.handleDefault(w, e);
+}
+
+/// In seconds, to the other end and back.
+const busy_time = 2.4;
+
+/// How far from the beginning the part is, from 0 to 1.
+fn busyPlace(p: *const ProgressBar) f64 {
+    const ns: i96 = @intFromFloat(busy_time * std.time.ns_per_s);
+    const turn = @as(f64, @floatFromInt(@mod(app.now() - p.busy_since, ns))) / @as(f64, @floatFromInt(ns));
+    // Slower at the ends.
+    return 0.5 - 0.5 * @cos(turn * 2 * std.math.pi);
+}
+
+/// The part of the bar that is filled.
+fn filled(p: *const ProgressBar, inside: Rectangle) Rectangle {
+    var bar = inside;
+    const length: f64 = @floatFromInt(if (p.direction == .vertical) inside.h else inside.w);
+    const part: i32 = @intFromFloat(@round(length * if (p.is_busy) 0.3 else p.done()));
+    const start: i32 = if (p.is_busy) @intFromFloat(@round(length * 0.7 * p.busyPlace())) else 0;
+    if (p.direction == .vertical) {
+        bar.y = inside.bottom() - start - part;
+        bar.h = part;
+    } else {
+        bar.x += start;
+        bar.w = part;
+    }
+    return bar;
+}
+
 fn measure(w: *const Widget) Widget.Error!Widget.Size {
     const p: *const ProgressBar = @alignCast(@fieldParentPtr("widget", w));
     const s = w.style;
@@ -77,22 +130,21 @@ fn measure(w: *const Widget) Widget.Error!Widget.Size {
 }
 
 fn draw(w: *Widget, c: *Canvas) Widget.Error!void {
-    const p: *const ProgressBar = @alignCast(@fieldParentPtr("widget", w));
+    const p: *ProgressBar = @alignCast(@fieldParentPtr("widget", w));
     w.flags.highlight = false;
     try w.drawBox(c);
     const s = w.style;
     const inside = s.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
-    var bar = inside;
-    if (p.direction == .vertical) {
-        const h: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(inside.h)) * p.done()));
-        bar.setTop(inside.bottom() - h);
-    } else {
-        bar.w = @intFromFloat(@round(@as(f64, @floatFromInt(inside.w)) * p.done()));
-    }
     const active = w.reallyActive();
     const color = s.get(.selection_color);
     c.color = if (active) color else color.lerp(s.get(.color), 0.5);
-    c.fillRect(bar);
+    c.fillRect(p.filled(inside));
+    if (p.is_busy) {
+        // Only while it can be seen, as nothing draws it otherwise.
+        if (!p.is_waiting) try w.addTimeout(1.0 / 30.0);
+        p.is_waiting = true;
+        return;
+    }
     if (!p.shows_percent) return;
     var buffer: [8]u8 = undefined;
     const text = std.fmt.bufPrint(&buffer, "{d:.0}%", .{p.done() * 100}) catch unreachable;

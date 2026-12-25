@@ -70,6 +70,8 @@ pub const Calendar = @import("Calendar.zig");
 pub const DateInput = @import("DateInput.zig");
 pub const Time = @import("Time.zig");
 pub const TimeInput = @import("TimeInput.zig");
+/// A list below an Input that changes while the user types.
+pub const Suggestions = @import("Suggestions.zig");
 /// For choosing a shortcut by pressing it.
 pub const ShortcutInput = @import("ShortcutInput.zig");
 /// Buttons, with a menu for those that have no room.

@@ -17,6 +17,7 @@ const Window = @import("Window.zig");
 const Popup = @import("Popup.zig");
 const SharedImage = @import("SharedImage.zig");
 const Tooltip = @import("Tooltip.zig");
+const Suggestions = @import("Suggestions.zig");
 const Fonts = @import("fonts.zig").Fonts;
 const Rectangle = @import("geometry.zig").Rectangle;
 
@@ -693,6 +694,7 @@ pub fn beginGrab(target: *Widget, handle: platform.Handle) ?*Widget {
     endComposing();
     cancelDrag();
     Tooltip.dismiss();
+    Suggestions.closeAny();
     const saved = modal_widget;
     modal_widget = target;
     grabbed = true;
@@ -839,6 +841,7 @@ pub fn dispatch(window: *Window, incoming: platform.Incoming) void {
         .button, .wheel, .key, .text, .composing, .focus_out => Tooltip.dismiss(),
         else => {},
     }
+    Suggestions.notice(window, incoming);
     const was_alone = alt_alone;
     switch (incoming) {
         .key => |k| {

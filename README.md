@@ -255,6 +255,9 @@ price.widget().setCallback(changed, null); // Uses price.low() and price.high().
 - The numbers are at the edges between the knobs, so that these never cover each other.
 - The scale and the direction are those of its `slider`, such as `price.slider.ticks`. See examples/controls.zig.
 
+`ProgressBar.setBusy` is for work of which nobody knows how long it takes: a part of the bar moves to and fro, without a
+number. The event loop has to run for that, and it only wakes the program while the bar can be seen.
+
 `Label` is text that belongs to another widget, from fltkl: a click on it, or the letter
 after its `&`, works like one on the button, or moves the focus there. It has the
 tooltip of the widget and is gray while that is inactive. `createLeading` puts it at the
@@ -896,6 +899,26 @@ if (s.value) |shortcut| ...; // Null for none.
 
 See examples/keys.zig.
 
+## Suggestions
+
+An `Input` can show below it what the user may want to type. FLTK 2 has nothing like it:
+
+```zig
+const city: *flitz.Input = try .create(&window.group, .{}, "&City:");
+_ = try flitz.Suggestions.create(city, &cities); // []const []const u8, which has to stay.
+_ = try flitz.Suggestions.createFrom(mail, find, null); // find() calls add() for each one.
+```
+
+- Words that begin with the text come first, then those that contain it. Large and small letters are the same if they are
+  ASCII. At most ten are shown, see `most`; there is no scrolling, as another letter makes the list shorter.
+- The keyboard stays with the field. The up and down keys go to one of the list, and enter or a click takes it. Without one
+  selected enter does what it always does. Escape closes the list, and alt with the down key opens it.
+- Taking one replaces the whole text, as if the user had typed it: the field calls back and it can be undone.
+- A function that finds something only later can call `open` then, which asks it again.
+- It also works for the `input` of a `ComboBox`, but not for fields with several lines or for passwords. The field destroys it.
+
+See examples/suggest.zig.
+
 ## Input methods
 
 Accents with dead keys, the compose key and input methods such as ibus and fcitx work in all text
@@ -1077,7 +1100,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, GpuView, ProgressBar, ComboBox,
   PackedGroup, BarGroup, SectionGroup, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Label, and the choosers above.
+  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
 - Images other than PNG, GIF and JPEG, such as BMP and XPM.
 - The choosers of the system, such as the one of Windows.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

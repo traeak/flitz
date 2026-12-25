@@ -16000,3 +16000,309 @@ test "a message that is too long keeps its beginning" {
         }
     }
 }
+
+// Suggestions
+
+const SuggestTest = struct {
+    s: Setup,
+    window: *flitz.Window,
+    i: *flitz.Input,
+    all: *flitz.Suggestions,
+
+    const words = [_][]const u8{ "Berlin", "Bern", "Lisbon", "Oslo & @x", "Paris", "Bergen" };
+
+    fn start(x: *SuggestTest) !void {
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.window = try .create(300, 200, "test");
+        x.i = try .create(&x.window.group, .init(10, 10, 150, 24), "");
+        _ = try flitz.Button.create(&x.window.group, .init(200, 100, 80, 24), "Other");
+        x.all = try .create(x.i, &words);
+        calls = 0;
+        x.i.widget.when = .{ .changed = true };
+        x.i.widget.setCallback(countCall, null);
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+        try expect(x.i.widget.takeFocus());
+    }
+    fn end(x: *SuggestTest) void {
+        x.window.destroy();
+        flitz.deinit();
+    }
+    fn expectList(x: *SuggestTest, wanted: []const []const u8) !void {
+        try expect(x.all.isOpen() and x.all.list.?.window.isShown());
+        try expectEqual(wanted.len, x.all.texts.items.len);
+        for (wanted, x.all.texts.items) |w, t| try expectText(w, t);
+    }
+    fn alt_down(x: *SuggestTest) !void {
+        try x.s.headless.post(x.window, .{ .key = .{ .key = .down, .down = true, .modifiers = .{ .alt = true } } });
+        try app.check();
+    }
+};
+
+test "suggestions while typing" {
+    var x: SuggestTest = undefined;
+    try x.start();
+    defer x.end();
+    // Those that begin with it are first.
+    try typeText(&x.s, x.window, "b");
+    try x.expectList(&.{ "Berlin", "Bern", "Bergen", "Lisbon" });
+    try expect(x.i.widget.isFocused());
+    const list = &x.all.list.?.window;
+    const r = list.widget().rect;
+    try expectEqual(x.window.widget().rect.x + 10, r.x);
+    try expectEqual(x.window.widget().rect.y + 34, r.y);
+    try expect(150 <= r.w);
+    try typeText(&x.s, x.window, "er");
+    try x.expectList(&.{ "Berlin", "Bern", "Bergen" });
+    try expect(list.widget().rect.h < r.h);
+    try expectEqual(3, calls);
+
+    // Enter belongs to the field until one is selected. The keys go around, with none between the ends.
+    try press(&x.s, x.window, .enter, "");
+    try expect(!x.all.isOpen());
+    try expectText("ber", x.i.text());
+    try x.alt_down();
+    for ([_]?usize{ 0, 1, 2, null, 0 }) |wanted| {
+        try press(&x.s, x.window, .down, "");
+        try expectEqual(wanted, x.all.index);
+    }
+    for ([_]?usize{ null, 2, 1 }) |wanted| {
+        try press(&x.s, x.window, .up, "");
+        try expectEqual(wanted, x.all.index);
+    }
+    try press(&x.s, x.window, .enter, "");
+    try expectText("Bern", x.i.text());
+    try expect(!x.all.isOpen() and !list.isShown());
+    try expectEqual(4, calls);
+    // As if it was typed.
+    try x.i.undo();
+    try expect(!std.mem.eql(u8, "Bern", x.i.text()));
+
+    // Only what is there already, and nothing at all.
+    try x.i.setText("");
+    try typeText(&x.s, x.window, "Paris");
+    try expect(!x.all.isOpen());
+    try typeText(&x.s, x.window, "x");
+    try expect(!x.all.isOpen());
+    try x.i.setText("o");
+    try typeText(&x.s, x.window, "s");
+    try x.expectList(&.{"Oslo & @x"});
+    // Escape closes the list and leaves the text.
+    try press(&x.s, x.window, .escape, "");
+    try expect(!x.all.isOpen());
+    try expectText("os", x.i.text());
+    // All of the words are only for alt with the down key.
+    try press(&x.s, x.window, .backspace, "");
+    try press(&x.s, x.window, .backspace, "");
+    try expect(!x.all.isOpen());
+    try x.alt_down();
+    try expectEqual(6, x.all.texts.items.len);
+    x.all.most = 2;
+    try x.alt_down();
+    x.all.close();
+    try x.alt_down();
+    try x.expectList(&.{ "Berlin", "Bern" });
+    // The tab key goes on.
+    try press(&x.s, x.window, .tab, "");
+    try expect(!x.all.isOpen() and !x.i.widget.isFocused());
+}
+
+test "suggestions and the mouse" {
+    var x: SuggestTest = undefined;
+    try x.start();
+    defer x.end();
+    try typeText(&x.s, x.window, "ber");
+    const list = &x.all.list.?.window;
+    const height = @divTrunc(list.widget().rect.h, 3);
+    // It appeared below the mouse, which does not select anything.
+    const at: flitz.platform.Incoming.Pointer = .{ .x = 20, .y = height + 5 };
+    try x.s.headless.post(list, .{ .pointer_enter = at });
+    try x.s.headless.post(list, .{ .pointer_move = at });
+    try app.check();
+    try expectEqual(null, x.all.index);
+    try moveTo(&x.s, list, 22, height + 5);
+    try expectEqual(1, x.all.index);
+    try expect(x.i.widget.isFocused());
+    try x.s.headless.click(list, 22, height + 5);
+    try app.check();
+    try expectText("Bern", x.i.text());
+    try expect(!x.all.isOpen() and x.i.widget.isFocused());
+    try expectEqual(4, calls);
+
+    // What closes it. Not a move of the window to where it is.
+    const Closes = enum { window_hidden, click, wheel, moved, menu, hidden, inactive, focus, text, left };
+    for (std.enums.values(Closes)) |how| {
+        try x.i.setText("");
+        _ = x.i.widget.takeFocus();
+        try typeText(&x.s, x.window, "ber");
+        try x.expectList(&.{ "Berlin", "Bern", "Bergen" });
+        const r = x.window.widget().rect;
+        try x.s.headless.post(x.window, .{ .rect = r });
+        try app.check();
+        try expect(x.all.isOpen());
+        switch (how) {
+            .window_hidden => x.window.hide(),
+            .click => try x.s.headless.click(x.window, 150, 180),
+            .wheel => try x.s.headless.post(x.window, .{ .wheel = .{ .at = .{ .x = 150, .y = 180 }, .dx = 0, .dy = 1 } }),
+            .moved => try x.s.headless.post(x.window, .{ .rect = r.moved(5, 0) }),
+            .menu => app.endGrab(app.beginGrab(&x.i.widget, x.window.handle.?)),
+            .hidden => x.i.widget.hide(),
+            .inactive => x.i.widget.deactivate(),
+            .focus => app.setFocus(null),
+            .text => try x.i.setText("Be"),
+            .left => try x.s.headless.post(x.window, .focus_out),
+        }
+        try app.check();
+        try expect(!x.all.isOpen() and !list.isShown());
+        x.i.widget.show();
+        x.i.widget.activate();
+        if (how == .window_hidden) try x.window.show();
+        if (how == .left or how == .window_hidden) try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+    }
+
+    // In a dialog, and it follows the field.
+    app.setModal(x.window.widget());
+    _ = x.i.widget.takeFocus();
+    try x.i.setText("");
+    try typeText(&x.s, x.window, "ber");
+    const before = list.widget().rect;
+    x.i.widget.resize(x.i.widget.rect.moved(3, 30));
+    try app.check();
+    try expectEqual(before.moved(3, 30), list.widget().rect);
+    try expectEqual(before.moved(3, 30), list.system_rect);
+    try moveTo(&x.s, list, 22, 2 * height + 3);
+    try moveTo(&x.s, list, 22, 2 * height + 5);
+    try expectEqual(2, x.all.index);
+    try x.s.headless.click(list, 22, 2 * height + 5);
+    try app.check();
+    try expectText("Bergen", x.i.text());
+    app.setModal(null);
+
+    // The callback destroys the field while its list has the mouse.
+    _ = x.i.widget.takeFocus();
+    try x.i.setText("");
+    try typeText(&x.s, x.window, "ber");
+    x.i.widget.setCallback(destroyOther, &x.i.widget);
+    try x.s.headless.click(list, 22, 5);
+    try app.check();
+    try expectEqual(1, x.window.group.children.items.len);
+    try expectEqual(1, app.windows.items.len);
+}
+
+fn suggestTwice(s: *flitz.Suggestions, typed: []const u8, _: ?*anyopaque) flitz.Widget.Error!void {
+    var buffer: [20]u8 = undefined;
+    try s.add(std.fmt.bufPrint(&buffer, "{s}{s}", .{ typed, typed }) catch return);
+    try s.add(typed);
+    try s.add(typed);
+}
+
+test "suggestions from a function, and where they are" {
+    var x: SuggestTest = undefined;
+    try x.start();
+    defer x.end();
+    // It takes the place of the other one.
+    x.all = try .createFrom(x.i, suggestTwice, null);
+    try typeText(&x.s, x.window, "ab");
+    try x.expectList(&.{ "abab", "ab" });
+    // What was chosen is not a reason for others, but the next letter is.
+    try press(&x.s, x.window, .down, "");
+    try press(&x.s, x.window, .enter, "");
+    try expectText("abab", x.i.text());
+    try expect(!x.all.isOpen());
+    try press(&x.s, x.window, .backspace, "");
+    try expect(x.all.isOpen());
+    try x.i.setText("a");
+    try typeText(&x.s, x.window, "b");
+
+    // Not for numbers only, and not for more than one line.
+    x.i.accepts = .integer;
+    try press(&x.s, x.window, .down, "");
+    try press(&x.s, x.window, .enter, "");
+    try expectText("ab", x.i.text());
+    x.i.accepts = .anything;
+    x.i.kind = .multiline;
+    try typeText(&x.s, x.window, "c");
+    try expect(!x.all.isOpen());
+    x.i.kind = .normal;
+
+    // Without room below it is above the field.
+    const screen = app.screen(0, 0);
+    try x.s.headless.post(x.window, .{ .rect = .init(50, screen.bottom() - 50, 300, 200) });
+    try app.check();
+    try typeText(&x.s, x.window, "d");
+    try expectEqual(screen.bottom() - 40, x.all.list.?.window.widget().rect.bottom());
+    // From right to left it is at the right side of the field, and stays on the screen.
+    app.right_to_left = true;
+    defer app.right_to_left = false;
+    try typeText(&x.s, x.window, "eeeeee");
+    try expectEqual(50 + 160, x.all.list.?.window.widget().rect.right());
+    x.all.destroy();
+    try expectEqual(null, x.i.suggestions);
+    try typeText(&x.s, x.window, "x");
+
+    // In the field of a combo box.
+    app.right_to_left = false;
+    const box: *flitz.ComboBox = try .create(&x.window.group, .init(10, 40, 150, 24), "");
+    try box.add("one");
+    const more: *flitz.Suggestions = try .create(box.input, &SuggestTest.words);
+    try expect(box.input.widget.takeFocus());
+    try typeText(&x.s, x.window, "par");
+    try expect(more.isOpen());
+    try press(&x.s, x.window, .down, "");
+    try press(&x.s, x.window, .enter, "");
+    try expectText("Paris", box.text());
+}
+
+test "a progress bar that is busy" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(120, 140, "test");
+    defer window.destroy();
+    const p: *flitz.ProgressBar = try .create(.horizontal, &window.group, .init(0, 0, 104, 20), "");
+    const upright: *flitz.ProgressBar = try .create(.vertical, &window.group, .init(0, 30, 20, 104), "");
+    const size = try p.widget.measure();
+    p.setBusy(true);
+    upright.setBusy(true);
+    try expectEqual(size, try p.widget.measure());
+    try window.show();
+    const blue = flitz.Color.blue.pixel();
+    var places: [2]usize = undefined;
+    for (&places) |*place| {
+        try app.check();
+        var first: ?usize = null;
+        var n: usize = 0;
+        var n_upright: usize = 0;
+        for (2..102) |at| {
+            if (window.surface.at(@intCast(at), 10) == blue) {
+                first = first orelse at;
+                n += 1;
+            }
+            if (window.surface.at(10, @intCast(30 + at)) == blue) n_upright += 1;
+        }
+        try expectEqual(30, n);
+        try expectEqual(30, n_upright);
+        place.* = first.?;
+        // A quarter of the way there and back.
+        const until = app.now() + 600 * std.time.ns_per_ms;
+        while (app.now() < until) try app.wait(0.05);
+    }
+    // It starts at the beginning.
+    try expect(places[0] < places[1]);
+    // Nothing wakes the program while it cannot be seen.
+    p.widget.hide();
+    upright.widget.hide();
+    for (0..3) |_| try app.wait(0.04);
+    try expect(!p.is_waiting and !upright.is_waiting);
+    p.widget.show();
+    try app.check();
+    try expect(p.is_waiting);
+    p.setValue(50);
+    p.setBusy(false);
+    try app.check();
+    try expectEqual(blue, window.surface.at(20, 10));
+    try expect(!p.is_waiting);
+}

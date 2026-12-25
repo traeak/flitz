@@ -20,6 +20,7 @@ const Font = @import("fonts.zig").Font;
 const Group = @import("Group.zig");
 const Style = @import("Style.zig");
 const digits = @import("digits.zig");
+const Suggestions = @import("Suggestions.zig");
 const Widget = @import("Widget.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const Input = @This();
@@ -93,6 +94,8 @@ scroll_y: i32 = 0,
 /// Where the up and down keys try to stay.
 wanted_x: ?f32 = null,
 undo_state: Undo = .{},
+/// See Suggestions.create().
+suggestions: ?*Suggestions = null,
 
 const Undo = struct {
     /// What was removed, and how much was put before `at` instead.
@@ -145,6 +148,7 @@ fn from(w: *Widget) *Input {
 
 fn destroy(w: *Widget) void {
     const i = from(w);
+    if (i.suggestions) |s| s.destroy();
     i.buffer.deinit(app.gpa);
     i.undo_state.removed.deinit(app.gpa);
     w.deinit();
@@ -161,6 +165,7 @@ pub fn text(i: *const Input) []const u8 {
 /// Does not call back, and cannot be undone.
 pub fn setText(i: *Input, new: []const u8) Error!void {
     const owned = try app.gpa.dupe(u8, new);
+    if (i.suggestions) |s| s.close();
     i.buffer.deinit(app.gpa);
     i.buffer = .fromOwnedSlice(owned);
     i.undo_state.at = null;
@@ -275,6 +280,7 @@ fn changed(i: *Input, cursor: usize) void {
     // Beside what was typed, also where the direction changes.
     const start, const end = i.paragraphAt(i.cursor);
     if (i.kind != .secret and start < i.cursor and shape.isNeeded(i.buffer.items[start..end])) i.at_line_end = true;
+    if (i.suggestions) |s| s.changed();
     i.tell();
 }
 
@@ -587,6 +593,7 @@ const Composed = struct {
 
 fn draw(w: *Widget, c: *Canvas) Error!void {
     const i = from(w);
+    if (i.suggestions) |s| try s.follow();
     const p = app.composedIn(w) orelse return i.drawShown(c, null);
     // Only while this draws, it takes the place of what is selected.
     const start = @min(i.cursor, i.mark);
@@ -824,11 +831,21 @@ fn handleEvent(i: *Input, e: Event) app.Error!bool {
             return true;
         },
         .unfocus => {
+            if (i.suggestions) |s| s.close();
             i.update();
             return true;
         },
-        .key => return i.handleKey(),
+        .key => {
+            if (i.suggestions) |s| if (try s.useKey()) return true;
+            return i.handleKey();
+        },
+        .hide, .deactivate => {
+            if (i.suggestions) |s| s.close();
+            return false;
+        },
         .composing => {
+            // The input method shows a list of its own there.
+            if (i.suggestions) |s| s.close();
             if (i.read_only) return false;
             i.update();
             return true;
