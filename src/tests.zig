@@ -1411,6 +1411,11 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     const time: *flitz.TimeInput = try .create(g, .{}, "Time:");
     const keys: *flitz.ShortcutInput = try .create(g, .{}, "Keys:");
     keys.setValue(.{ .key = .f5 });
+    const range: *flitz.RangeSlider = try .create(.horizontal, g, .{}, "");
+    const range_upright: *flitz.RangeSlider = try .create(.vertical, g, .{}, "");
+    range.setValues(0.2, 0.6);
+    const chosen_color: *flitz.ColorInput = try .create(g, .{}, "Color:");
+    try chosen_color.setValue(.red);
     const finding: *flitz.FindBar = try .create(g, .{}, edited);
     try finding.open(true);
     const table: *flitz.Table = try .create(g, .{}, "");
@@ -1430,6 +1435,9 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(time),
         fixed(keys),
         fixed(finding),
+        fixed(range),
+        fixed(range_upright),
+        fixed(chosen_color),
         fixed(table),
         fixed(orders.table),
         fixed(belongs),
@@ -15326,4 +15334,280 @@ test "a bar does not count without an end" {
     x.d.select(1300, 1300);
     _ = try x.b.find(.next);
     try x.expectAt(1300, 1301, "1000+ found");
+}
+
+const RangeTest = struct {
+    s: Setup,
+    window: *flitz.Window,
+    r: *flitz.RangeSlider,
+
+    /// The knobs have 100 pixels to move.
+    fn start(x: *RangeTest, direction: flitz.Slider.Direction) !void {
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.window = try .create(200, 200, "test");
+        errdefer x.window.destroy();
+        x.r = try .create(direction, &x.window.group, if (direction == .vertical) .init(10, 10, 20, 120) else .init(10, 10, 120, 20), "");
+        x.r.setRange(0, 100, 1);
+        x.r.setValues(60, 20);
+        x.r.widget().setCallback(countCall, null);
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+        calls = 0;
+    }
+
+    fn end(x: *RangeTest) void {
+        x.window.destroy();
+        flitz.deinit();
+    }
+
+    fn expectRange(x: *RangeTest, low: f64, high: f64) !void {
+        try expectEqual(@as([2]f64, .{ low, high }), .{ x.r.low(), x.r.high() });
+    }
+
+    fn drag(x: *RangeTest, from: i32, to: i32) !void {
+        try dragTo(&x.s, x.window, from, 15, to, 15);
+    }
+
+    fn key(x: *RangeTest, k: flitz.event.Key, backwards: bool) !void {
+        try x.s.headless.post(x.window, .{ .key = .{ .key = k, .down = true, .modifiers = .{ .shift = backwards } } });
+        try app.check();
+    }
+};
+
+test "a slider for a range" {
+    var x: RangeTest = undefined;
+    try x.start(.horizontal);
+    defer x.end();
+    const r = x.r;
+    try x.expectRange(20, 60);
+    // The knobs are left and right of the numbers, and each stops at the other one.
+    try x.drag(35, 45);
+    try x.expectRange(30, 60);
+    try x.drag(45, 500);
+    try x.expectRange(60, 60);
+    try expectEqual(2, calls);
+    // They do not cover each other there.
+    try x.drag(80, 85);
+    try x.expectRange(60, 65);
+    try x.drag(79, 59);
+    try x.expectRange(40, 65);
+    try x.drag(125, -500);
+    try x.expectRange(40, 40);
+    // Beside the knobs the nearer one comes to the mouse.
+    try x.drag(100, 100);
+    try x.expectRange(40, 75);
+    try x.drag(15, 15);
+    try x.expectRange(0, 75);
+    r.least = 10;
+    try x.drag(15, 500);
+    try x.expectRange(65, 75);
+    try x.drag(100, -500);
+    try x.expectRange(65, 75);
+
+    // What is between them keeps its size.
+    r.setValues(20, 60);
+    calls = 0;
+    try mouse(&x.s, x.window, 60, 15, true);
+    try expectEqual(0, calls);
+    for ([_]i32{ 75, 500, -500, 61, 60 }, [_][2]f64{ .{ 35, 75 }, .{ 60, 100 }, .{ 0, 40 }, .{ 21, 61 }, .{ 20, 60 } }) |at, wanted| {
+        try moveTo(&x.s, x.window, at, 15);
+        try x.expectRange(wanted[0], wanted[1]);
+    }
+    try expectEqual(5, calls);
+    try mouse(&x.s, x.window, 60, 15, false);
+    r.setRange(0, 1, 0.1);
+    r.setValues(0.1, 0.8);
+    try x.drag(60, 69);
+    try x.expectRange(0.2, 0.9);
+
+    // Only when it is let go, and only if there is something new.
+    r.setRange(0, 100, 1);
+    r.setValues(20, 60);
+    r.widget().when = .{ .release = true };
+    calls = 0;
+    for ([_][3]i32{ .{ 60, 60, 0 }, .{ 60, 70, 1 }, .{ 45, 45, 1 }, .{ 45, 44, 2 } }) |v| {
+        try x.drag(v[0], v[1]);
+        try expectEqual(v[2], @as(i32, @intCast(calls)));
+    }
+    try x.expectRange(29, 70);
+}
+
+test "the keys and the wheel for a range" {
+    var x: RangeTest = undefined;
+    try x.start(.horizontal);
+    defer x.end();
+    const r = x.r;
+    const before: *flitz.Button = try .create(&x.window.group, .init(10, 100, 60, 20), "");
+    try expect(before.widget.takeFocus());
+    try x.key(.tab, false);
+    try expect(r.widget().isFocused());
+    try x.key(.right, false);
+    try x.expectRange(21, 60);
+    // First to the other knob, and then to the next widget.
+    try x.key(.tab, false);
+    try x.key(.left, false);
+    try x.expectRange(21, 59);
+    try x.key(.home, false);
+    try x.expectRange(21, 21);
+    try x.key(.end, false);
+    try x.expectRange(21, 100);
+    try x.key(.tab, false);
+    try expect(before.widget.isFocused());
+    try x.key(.tab, true);
+    try expect(r.widget().isFocused() and r.active == .high);
+    try x.key(.tab, true);
+    try expect(r.widget().isFocused() and r.active == .low);
+    try x.key(.end, false);
+    try x.expectRange(100, 100);
+    try x.key(.tab, true);
+    try expect(before.widget.isFocused());
+    // The wheel moves the one that is nearer.
+    r.setValues(20, 60);
+    try wheel(&x.s, x.window, 45, 15, -1);
+    try x.expectRange(21, 60);
+    try wheel(&x.s, x.window, 75, 15, 1);
+    try x.expectRange(21, 59);
+}
+
+test "ranges in other directions" {
+    var x: RangeTest = undefined;
+    try x.start(.vertical);
+    defer x.end();
+    const r = x.r;
+    // Small numbers are below.
+    try dragTo(&x.s, x.window, 15, 105, 15, 95);
+    try x.expectRange(30, 60);
+    try dragTo(&x.s, x.window, 15, 55, 15, -500);
+    try x.expectRange(30, 100);
+    try dragTo(&x.s, x.window, 15, 60, 15, 80);
+    try x.expectRange(10, 80);
+    // From the top to the bottom.
+    r.setRange(100, 0, 1);
+    r.setValues(20, 60);
+    try dragTo(&x.s, x.window, 15, 35, 15, 45);
+    try x.expectRange(30, 60);
+    try dragTo(&x.s, x.window, 15, 60, 15, 500);
+    try x.expectRange(70, 100);
+    // With roots each end goes as far as the mouse, and all sizes can be drawn.
+    r.setRange(0, 100, 0);
+    r.slider.logarithmic = true;
+    r.slider.ticks = .{ .above = true, .below = true };
+    r.setValues(4, 25);
+    try dragTo(&x.s, x.window, 15, 85, 15, 75);
+    try expect(@abs(r.low() - 9) < 0.01 and @abs(r.high() - 36) < 0.01);
+    for (0..40) |i| {
+        r.widget().resize(.init(10, 10, @intCast(i / 2), @intCast(i)));
+        try app.check();
+        try dragTo(&x.s, x.window, 11, 12, 11, 30);
+        try expect(r.low() <= r.high());
+    }
+}
+
+test "a field for a color" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 100, "test");
+    defer window.destroy();
+    const i: *flitz.ColorInput = try .create(&window.group, .init(50, 10, 120, 24), "");
+    i.group.widget.setCallback(countCall, null);
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    calls = 0;
+    try i.setValue(.red);
+    try expectText("#ff0000", i.input.text());
+    try i.setValue(null);
+    try expectText("", i.input.text());
+    try expectEqual(0, calls);
+    _ = i.input.widget.takeFocus();
+    // Once, when it is complete.
+    try typeText(&s, window, "#ff8000");
+    try expectEqual(1, calls);
+    try expectEqual(0xff8000, i.value().?.pixel());
+    try press(&s, window, .backspace, "");
+    try expectEqual(null, i.value());
+    try expectEqual(2, calls);
+    // What it looks like in the field and in the sample.
+    try i.setValue(.rgb(0, 128, 0));
+    try app.check();
+    const r = i.group.widget.rect;
+    try expectEqual(0x008000, window.surface.pixels[@intCast((r.y + 12) * 300 + r.right() - 14)] & 0xffffff);
+
+    // The window, canceled and accepted.
+    var a: Answer = .{ .s = &s, .key = .escape };
+    try a.later();
+    try s.headless.click(window, r.right() - 14, r.y + 12);
+    try app.check();
+    try expectEqual(0x008000, i.value().?.pixel());
+    try expectEqual(2, calls);
+    a.key = .enter;
+    try a.later();
+    const alt_down: flitz.platform.Incoming = .{ .key = .{ .key = .down, .down = true, .modifiers = .{ .alt = true } } };
+    a.seen.w = 0;
+    try s.headless.post(window, .focus_in);
+    try s.headless.post(window, alt_down);
+    try app.check();
+    // Accepted as it was, so there is nothing to tell.
+    try expect(300 != a.seen.w and a.seen.w != 0);
+    try expectEqual(0x008000, i.value().?.pixel());
+    try expectEqual(2, calls);
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    try expect(i.input.widget.isFocused());
+    // Another one, and none, which is in the first cell.
+    i.allows_none = true;
+    for ([_][2]i32{ .{ 60, 30 }, .{ 9, 113 } }, 3..) |at, count| {
+        color_spot = at;
+        try app.addTimeout(0, .{ .function = chooseColor, .data = &s });
+        try s.headless.post(window, .focus_in);
+        try s.headless.post(window, alt_down);
+        try app.check();
+        try expectEqual(count, calls);
+        if (count == 3) try expect(i.value().?.pixel() != 0x008000) else try expectEqual(null, i.value());
+        try expectText(if (count == 3) i.input.text() else "", i.input.selected());
+        try expectEqual(count == 3, std.mem.startsWith(u8, i.input.text(), "#"));
+    }
+    // Without alt, and in one that the user cannot change, no window opens that this would wait for.
+    try s.headless.post(window, .focus_in);
+    try press(&s, window, .down, "");
+    try expect(i.input.widget.isFocused());
+    i.input.read_only = true;
+    try s.headless.post(window, alt_down);
+    try app.check();
+    try expectEqual(1, app.windows.items.len);
+}
+
+var color_spot: [2]i32 = undefined;
+fn chooseColor(data: ?*anyopaque) void {
+    const s: *Setup = @ptrCast(@alignCast(data.?));
+    const window = app.windows.items[0];
+    s.headless.post(window, .focus_in) catch unreachable;
+    s.headless.click(window, color_spot[0], color_spot[1]) catch unreachable;
+    app.check() catch unreachable;
+    press(s, window, .enter, "") catch unreachable;
+}
+
+fn destroyColor(data: ?*anyopaque) void {
+    const i: *flitz.ColorInput = @ptrCast(@alignCast(data.?));
+    i.group.widget.destroy();
+    app.windows.items[0].hide();
+}
+
+test "a field for a color is gone while its window is open" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 100, "test");
+    defer window.destroy();
+    const i: *flitz.ColorInput = try .create(&window.group, .init(50, 10, 120, 24), "");
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    try app.addTimeout(0, .{ .function = destroyColor, .data = i });
+    try s.headless.click(window, 156, 22);
+    try app.check();
+    try expectEqual(0, window.group.children.items.len);
 }

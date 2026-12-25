@@ -418,7 +418,8 @@ const Part = struct {
     }
 };
 
-fn drawSample(w: *const Widget, c: *Canvas, r: Rectangle, box: *const @import("Symbol.zig"), value: ?Color) Error!void {
+/// Null is shown as a cross.
+pub fn drawSample(w: *const Widget, c: *Canvas, r: Rectangle, box: *const @import("Symbol.zig"), value: ?Color) Error!void {
     c.setStyle(w.style, .{ .output = true });
     c.background = value orelse .gray75;
     try box.draw(c, r);

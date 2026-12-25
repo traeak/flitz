@@ -20,12 +20,16 @@ pub const Button = @import("Button.zig");
 pub const Input = @import("Input.zig");
 pub const Valuator = @import("Valuator.zig");
 pub const Slider = @import("Slider.zig");
+/// With two knobs.
+pub const RangeSlider = @import("RangeSlider.zig");
 pub const Scrollbar = @import("Scrollbar.zig");
 pub const ScrollGroup = @import("ScrollGroup.zig");
 pub const ScrollArea = @import("ScrollArea.zig");
 pub const TabGroup = @import("TabGroup.zig");
 pub const TiledGroup = @import("TiledGroup.zig");
 pub const ColorChooser = @import("ColorChooser.zig");
+/// A field for a color.
+pub const ColorInput = @import("ColorInput.zig");
 pub const ColorMap = @import("ColorMap.zig");
 pub const FontChooser = @import("FontChooser.zig");
 pub const Label = @import("Label.zig");
@@ -142,5 +146,6 @@ test {
     _ = @import("Sdl3.zig");
     _ = @import("X11.zig");
     _ = @import("X11Pens.zig");
+    _ = ColorInput;
     _ = @import("tests.zig");
 }

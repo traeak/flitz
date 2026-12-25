@@ -20,6 +20,9 @@ maximum: f64 = 1,
 step: f64 = 0,
 /// How far an arrow key goes, or null for something that suits the range.
 line_size: ?f64 = null,
+/// The user cannot go past these either, such as past the other end of a RangeSlider.
+lowest: f64 = -std.math.inf(f64),
+highest: f64 = std.math.inf(f64),
 /// Before the user began to change it.
 previous: f64 = 0,
 /// Smooth wheels turn by less than a step at a time. This is what is left.
@@ -71,9 +74,10 @@ pub fn rounded(v: *const Valuator, wanted: f64) f64 {
     }
     const low = @min(v.minimum, v.maximum);
     const high = @max(v.minimum, v.maximum);
-    if (to < low and low <= v.previous) return low;
-    if (high < to and v.previous <= high) return high;
-    return to;
+    if (to < low and low <= v.previous) to = low;
+    if (high < to and v.previous <= high) to = high;
+    if (v.highest < to) to = v.highest;
+    return if (to < v.lowest) v.lowest else to;
 }
 
 /// Tells the program about a change by the user. Do nothing after it. With
@@ -170,6 +174,7 @@ pub fn formatShort(value: f64, buffer: *Buffer) []const u8 {
 
 test rounded {
     const expectEqual = std.testing.expectEqual;
+    try std.testing.expect(std.math.isNan((Valuator{}).rounded(std.math.nan(f64))));
     var v: Valuator = .{ .step = 0.1 };
     try expectEqual(0.3, v.rounded(0.31));
     try expectEqual(1, v.rounded(7));

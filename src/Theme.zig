@@ -345,6 +345,7 @@ const kinds = [_]Kind{
     .{ "Browser", @import("Browser.zig") },         .{ "Button", @import("Button.zig") },
     .{ "Calendar", @import("Calendar.zig") },       .{ "DateInput", @import("DateInput.zig") },
     .{ "Clock", @import("Clock.zig") },             .{ "ColorChooser", @import("ColorChooser.zig") },
+    .{ "ColorInput", @import("ColorInput.zig") },   .{ "RangeSlider", @import("RangeSlider.zig") },
     .{ "ColorMap", @import("ColorMap.zig") },       .{ "ComboBox", @import("ComboBox.zig") },
     .{ "Dial", @import("Dial.zig") },               .{ "dialog", @import("dialog.zig") },
     .{ "FindBar", @import("FindBar.zig") },         .{ "ShortcutInput", @import("ShortcutInput.zig") },

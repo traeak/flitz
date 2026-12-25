@@ -18,6 +18,8 @@ var slider: *flitz.Slider = undefined;
 var number: *flitz.ValueInput = undefined;
 var bar: *flitz.ProgressBar = undefined;
 var level: *flitz.ProgressBar = undefined;
+var range: *flitz.RangeSlider = undefined;
+var range_text: *flitz.Input = undefined;
 
 /// Keeps all that show the value the same.
 fn show(value: f64) void {
@@ -31,6 +33,15 @@ fn slid(_: *flitz.Widget, _: ?*anyopaque) void {
 }
 fn typed(_: *flitz.Widget, _: ?*anyopaque) void {
     show(number.value());
+}
+fn ranged(_: *flitz.Widget, _: ?*anyopaque) void {
+    var text: [40]u8 = undefined;
+    range_text.setText(std.fmt.bufPrint(&text, "{d} to {d}", .{ range.low(), range.high() }) catch unreachable) catch |err| flitz.app.fail(err);
+}
+fn colored(_: *flitz.Widget, data: ?*anyopaque) void {
+    const field: *flitz.ColorInput = @ptrCast(@alignCast(data.?));
+    const color = field.value() orelse return;
+    for ([_]*flitz.ProgressBar{ bar, level }) |b| b.widget.setStyle(.selection_color, color) catch |err| flitz.app.fail(err);
 }
 fn percent(w: *flitz.Widget, _: ?*anyopaque) void {
     bar.shows_percent = w.flags.state;
@@ -87,6 +98,18 @@ pub fn main(process: std.process.Init) !void {
     level.shows_percent = false;
     level.widget.wanted.w = 20;
 
+    range = try .create(.horizontal, g, .{}, "");
+    range.setRange(0, 200, 5);
+    range.setValues(40, 120);
+    range.slider.ticks = .{ .below = true };
+    range.widget().setCallback(ranged, null);
+    range_text = try .createOutput(g, .{}, "Price:");
+    range_text.columns = 10;
+    ranged(range.widget(), null);
+    const color: *flitz.ColorInput = try .create(g, .{}, "&Color:");
+    try color.setValue(bar.widget.style.get(.selection_color));
+    color.group.widget.setCallback(colored, color);
+
     const scroll: *flitz.ScrollGroup = try .create(g, .{}, "");
     scroll.area.horizontal = .never;
     try scroll.group.widget.setStyle(.box, &flitz.boxes.down.symbol);
@@ -117,7 +140,8 @@ pub fn main(process: std.process.Init) !void {
         fixed(slider),
         fixed(logarithmic),
         fixed(row(&.{ grow(number), grow(scale) })),
-        fixed(bar),
+        fixed(row(&.{ fixed(range_text), grow(range) })),
+        fixed(row(&.{ grow(bar), fixed(color) })),
         fixed(row(&.{ grow(space), fixed(ok), fixed(cancel) })),
     }), .{});
     try common.run(window);

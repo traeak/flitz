@@ -111,6 +111,17 @@ flitz.FileIcon.own = &.{.{ .pattern = "*.blend", .symbol = &cube.symbol }};
 
 The icon files of the system, which FLTK 2 could load, are not used.
 
+`ColorInput` is a field for a color, with a sample that opens the chooser. FLTK 2 has nothing like it:
+
+```zig
+const i: *flitz.ColorInput = try .create(&window.group, .{}, "&Background:");
+try i.setValue(.white);
+if (i.value()) |color| ...; // Null while the field is empty, or the text is no color.
+```
+
+The user can type #ff8000, with or without the #, or one of the 17 names of colors that HTML began with. Alt and the
+down key open the chooser, too. With `allows_none` it has a cell for no color. There is no alpha in it.
+
 `ColorMap` shows the 256 colors that have an index, and `ColorMap.ask` opens them at the
 mouse, as `show_colormap` did. The label of a context menu is a title above its items.
 
@@ -202,6 +213,20 @@ set its range to infinity. A `Clock` only wakes the program while it can be seen
 Windows, and without a C library, it shows UTC for now. `WizardGroup` has room
 for the largest of its pages. A CycleButton is a `Menu` with the look `.cycle`. See
 examples/dials.zig.
+
+`RangeSlider` has two knobs, which FLTK 2 has not:
+
+```zig
+const price: *flitz.RangeSlider = try .create(.horizontal, &window.group, .{}, "");
+price.setRange(0, 200, 5);
+price.setValues(40, 120);
+price.widget().setCallback(changed, null); // Uses price.low() and price.high().
+```
+
+- The part between the knobs can be dragged, too, which moves both. `least` is how near they can come to each other.
+- The tab key goes from one knob to the other before it leaves the slider. The wheel moves the one that is nearer.
+- The numbers are at the edges between the knobs, so that these never cover each other.
+- The scale and the direction are those of its `slider`, such as `price.slider.ticks`. See examples/controls.zig.
 
 `Label` is text that belongs to another widget, from fltkl: a click on it, or the letter
 after its `&`, works like one on the button, or moves the focus there. It has the
@@ -1022,10 +1047,10 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
   WizardGroup, Window, Button (also as a check, radio, light, highlight, arrow, repeat or
   return button), Input (also as an output field or for digits), ValueInput, ValueOutput,
-  ValueSlider, Slider, Scrollbar, Dial, ThumbWheel, Clock, Picture, GpuView, ProgressBar, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, GpuView, ProgressBar, ComboBox,
   PackedGroup, BarGroup, SectionGroup, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Label, and the choosers above.
+  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Label, and the choosers above.
 - Images other than PNG, GIF and JPEG, such as BMP and XPM.
 - The choosers of the system, such as the one of Windows.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

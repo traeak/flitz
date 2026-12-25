@@ -14,6 +14,7 @@ const Style = @import("Style.zig");
 const Valuator = @import("Valuator.zig");
 const Widget = @import("Widget.zig");
 const boxes = @import("boxes.zig");
+const Color = @import("color.zig").Color;
 const Flags = @import("flags.zig").Flags;
 const Rectangle = @import("geometry.zig").Rectangle;
 const Slider = @This();
@@ -88,7 +89,8 @@ pub fn setRange(s: *Slider, minimum: f64, maximum: f64, step: f64) void {
     s.widget.redraw();
 }
 
-fn measure(w: *const Widget) Widget.Error!Widget.Size {
+/// Also for structs that embed a slider.
+pub fn measure(w: *const Widget) Widget.Error!Widget.Size {
     const s: *const Slider = @alignCast(@fieldParentPtr("widget", w));
     const text: i32 = @intFromFloat(w.style.get(.text_size));
     const across = 16 + (text - 2) * (@as(i32, @intFromBool(s.ticks.above)) + @intFromBool(s.ticks.below));
@@ -134,7 +136,7 @@ pub fn position(s: *const Slider, of: f64, length: i32) i32 {
 
 /// The value for a knob at this place. If a pixel is more than a step, it
 /// is one of the round numbers that are about a pixel apart.
-fn valueAt(s: *const Slider, at: i32, length: i32) f64 {
+pub fn valueAt(s: *const Slider, at: i32, length: i32) f64 {
     const v = &s.number;
     if (length <= s.knob) return v.minimum;
     const room: f64 = @floatFromInt(length - s.knob);
@@ -268,7 +270,22 @@ fn draw(w: *Widget, c: *Canvas) Widget.Error!void {
 
 /// Draws all but the background.
 pub fn drawIn(s: *const Slider, c: *Canvas, area: Rectangle, flags: Flags, parts: struct { slot: bool, line: bool }) Widget.Error!void {
-    const slot_size = 3;
+    const vertical = s.direction == .vertical;
+    const r = try s.drawScale(c, area, area);
+    if (parts.slot) try s.drawSlot(c, r);
+    var k = r;
+    if (vertical) {
+        const at = r.y + s.position(s.number.value, r.h);
+        if (0 < s.knob) k = .init(r.x, at, r.w, s.knob) else k.setTop(at);
+    } else {
+        const at = r.x + s.position(s.number.value, r.w);
+        if (0 < s.knob) k = .init(at, r.y, s.knob, r.h) else k.setRight(at);
+    }
+    try s.drawKnob(c, k, flags, s.widget.style.selection_color, parts.line);
+}
+
+/// Returns the room for the knobs. The scale is as long as `along`.
+pub fn drawScale(s: *const Slider, c: *Canvas, area: Rectangle, along: Rectangle) Widget.Error!Rectangle {
     const vertical = s.direction == .vertical;
     var r = area;
     if (s.ticks.above or s.ticks.below) {
@@ -285,37 +302,37 @@ pub fn drawIn(s: *const Slider, c: *Canvas, area: Rectangle, flags: Flags, parts
             if (!s.ticks.below) scale.setBottom(area.y + middle);
             if (!s.ticks.above) scale.setTop(area.y + middle + 1);
         }
-        try s.drawTicks(c, scale);
+        try s.drawTicks(c, if (vertical) .init(scale.x, along.y, scale.w, along.h) else .init(along.x, scale.y, along.w, scale.h));
     }
-    if (parts.slot) {
-        const d = @max(0, @divTrunc(s.knob - slot_size, 2));
-        c.background = .black;
-        c.flags = c.flags.without(.{ .invisible = true });
-        try boxes.thin_down.symbol.draw(c, if (vertical)
-            .init(r.x + ((r.w - slot_size + 1) >> 1), r.y + d, slot_size, r.h - 2 * d)
-        else
-            .init(r.x + d, r.y + ((r.h - slot_size + 1) >> 1), r.w - 2 * d, slot_size));
-    }
+    return r;
+}
 
+/// The line that the knob slides along.
+pub fn drawSlot(s: *const Slider, c: *Canvas, r: Rectangle) Widget.Error!void {
+    const slot_size = 3;
+    const d = @max(0, @divTrunc(s.knob - slot_size, 2));
+    c.background = .black;
+    c.flags = c.flags.without(.{ .invisible = true });
+    try boxes.thin_down.symbol.draw(c, if (s.direction == .vertical)
+        .init(r.x + ((r.w - slot_size + 1) >> 1), r.y + d, slot_size, r.h - 2 * d)
+    else
+        .init(r.x + d, r.y + ((r.h - slot_size + 1) >> 1), r.w - 2 * d, slot_size));
+}
+
+/// The color is null for the usual one.
+pub fn drawKnob(s: *const Slider, c: *Canvas, k: Rectangle, flags: Flags, own_color: ?Color, line: bool) Widget.Error!void {
+    const vertical = s.direction == .vertical;
     // Knobs do not look pushed in.
     c.setStyle(s.widget.style, flags.without(.{ .pushed = true, .state = true }).with(.{ .output = true }));
-    if (s.widget.style.selection_color) |color| {
+    if (own_color) |color| {
         c.background = color;
         c.color = s.widget.style.get(.selection_text_color).contrast(color);
-    }
-    var k = r;
-    if (vertical) {
-        const at = r.y + s.position(s.number.value, r.h);
-        if (0 < s.knob) k = .init(r.x, at, r.w, s.knob) else k.setTop(at);
-    } else {
-        const at = r.x + s.position(s.number.value, r.w);
-        if (0 < s.knob) k = .init(at, r.y, s.knob, r.h) else k.setRight(at);
     }
     if (k.isEmpty()) return;
     const box = s.widget.style.get(.button_box);
     try box.draw(c, k);
     const i = box.inset(c.flags, k);
-    if (!parts.line or s.knob == 0 or i.w < 4 or i.h < 4) return;
+    if (!line or s.knob == 0 or i.w < 4 or i.h < 4) return;
     c.color = .gray33;
     c.fillRect(if (vertical) .init(i.x, i.centerY(), i.w, 1) else .init(i.x + @divTrunc(i.w - 1, 2), i.y, 1, i.h));
     c.color = .gray99;
