@@ -173,7 +173,26 @@ state from the line before. After a change it runs again until the states are th
 same as before. `TextBuffer` has undo and redo, searching, loading and saving. A
 `key_hook` stands for the key binding table of FLTK 2. Left out are rectangular and
 secondary selections, several of the cursor shapes, and styles in a second
-buffer. See examples/editor.zig.
+buffer.
+
+`FindBar` finds and replaces in one. FLTK 2 has nothing like it:
+
+```zig
+const finding: *flitz.FindBar = try .create(&window.group, .{}, editor); // Hidden until open().
+_ = try menu.add("&Edit/&Find...", .{ .key = .char('f'), .ctrl = true }, .{ .function = find });
+try finding.open(false); // In find(). With true also for replacing.
+```
+
+- It finds while the user types and tells how many there are, such as "3 of 17", but does not count further than 1000. What is
+  selected when it opens is what to find.
+- Enter and F3 go to the next one, and with shift to the one before. Escape closes the bar. F3 works in the text, too, while
+  the bar is there. The number is not counted again while the user types in the text.
+- Replacing all of them is one step for undo.
+- `setDisplay` is for another text, such as in another tab. Give it null before the display is destroyed.
+- Small and large letters are only the same if they are ASCII, and it finds no patterns.
+- `FindBar.texts` is for other languages.
+
+See examples/editor.zig.
 
 ## Dials, clocks and pages
 
@@ -799,7 +818,21 @@ _ = try menu.add("&File/&Save", save, .{ .function = saveFile });
 
 This is what FLTK 2 has `key_name()` and `key()` for, but `parse` reads everything that `write` gives, so shortcuts can be
 kept in the [preferences](#preferences). `flitz.event.Key` has the same two for a key alone. While a widget handles a key,
-`app.current.shortcut()` is what the user holds, such as to let them choose one.
+`app.current.shortcut()` is what the user holds.
+
+`ShortcutInput` is a field for choosing one by pressing it:
+
+```zig
+const s: *flitz.ShortcutInput = try .create(&window.group, .{}, "&Save:");
+s.setValue(save);
+s.allows = isFree; // Others are shown in red.
+if (s.value) |shortcut| ...; // Null for none.
+```
+
+- A click, enter or space makes it wait for the keys. Until then the tab key and the shortcuts of the program work as usual.
+  Escape leaves it as it was, and backspace or the cross remove the shortcut.
+- Unless `allows` says something else, keys that type something or move the cursor need ctrl, alt or meta.
+- Keys that the desktop or an input method takes for itself do not get there.
 
 - Upper and lower case are the same, also for Latin, Greek and Cyrillic letters: "Ctrl+S" is without shift, and "Ctrl+Shift+S" with it.
 - "PageUp", "page_up" and "PgUp" are read, too, and "ctrl-s" and "Control + S". But not "#", "+" and "^" for alt, shift and
@@ -992,7 +1025,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   ValueSlider, Slider, Scrollbar, Dial, ThumbWheel, Clock, Picture, GpuView, ProgressBar, ComboBox,
   PackedGroup, BarGroup, SectionGroup, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, FontChooser, Calendar, DateInput, TimeInput, Label, and the choosers above.
+  HelpView, FileInput, AnsiWidget, ColorMap, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Label, and the choosers above.
 - Images other than PNG, GIF and JPEG, such as BMP and XPM.
 - The choosers of the system, such as the one of Windows.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

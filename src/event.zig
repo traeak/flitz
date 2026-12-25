@@ -300,6 +300,13 @@ pub const Shortcut = struct {
         return w.buffered();
     }
 
+    /// Only what is held with the key, such as "Ctrl+Shift+".
+    pub fn writeHeld(s: Shortcut, buffer: *[64]u8) []const u8 {
+        var w: std.Io.Writer = .fixed(buffer);
+        s.printHeld(&w) catch {};
+        return w.buffered();
+    }
+
     /// Reads what write() gives, such as from the settings of the user. Upper and lower case are the same, so shift has to
     /// be there if it is meant. Also "ctrl-s", "Control + S", and "Cmd+S", which is with ctrl where there is no such key.
     /// Null if it is something else.
@@ -331,11 +338,15 @@ pub const Shortcut = struct {
     };
 
     fn print(s: Shortcut, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try s.printHeld(w);
+        try s.key.writeTo(w);
+    }
+
+    fn printHeld(s: Shortcut, w: *std.Io.Writer) std.Io.Writer.Error!void {
         if (s.meta) try w.writeAll(if (has_cmd) "Cmd+" else "Meta+");
         if (s.alt) try w.writeAll("Alt+");
         if (s.ctrl) try w.writeAll("Ctrl+");
         if (s.shift) try w.writeAll("Shift+");
-        try s.key.writeTo(w);
     }
 };
 

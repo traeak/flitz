@@ -3,7 +3,7 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! A text editor with colors for Zig, shown twice.
+//! A text editor with colors for Zig, shown twice, with a bar for finding and replacing.
 //!   editor FILE
 
 const std = @import("std");
@@ -68,7 +68,7 @@ fn color(_: ?*anyopaque, _: u32, line: []const u8, out: []u8) u32 {
 var buffer: flitz.TextBuffer = undefined;
 var sides: [2]*flitz.TextDisplay = undefined;
 var status: *flitz.StatusBar = undefined;
-var search: *flitz.ComboBox = undefined;
+var finding: *flitz.FindBar = undefined;
 
 fn showPlace(w: *flitz.Widget, _: ?*anyopaque) void {
     const d: *flitz.TextDisplay = @alignCast(@fieldParentPtr("group", w.asGroup().?));
@@ -81,13 +81,18 @@ fn wrap(w: *flitz.Widget, _: ?*anyopaque) void {
     for (sides) |d| d.setWrap(w.flags.state, 0);
 }
 
+/// In the side that has the cursor, or had it last.
+fn open(replaces: bool) void {
+    for (sides) |d| if (d.group.widget.isFocused()) finding.setDisplay(d) catch |err| flitz.app.fail(err);
+    finding.open(replaces) catch |err| flitz.app.fail(err);
+}
+
 fn findText(_: *flitz.Widget, _: ?*anyopaque) void {
-    if (!sides[0].findNext(search.text(), .{})) {
-        // Again from the beginning.
-        sides[0].select(0, 0);
-        if (!sides[0].findNext(search.text(), .{})) return status.set(.center, "Not found", .{}) catch |err| flitz.app.fail(err);
-    }
-    status.set(.center, "", .{}) catch |err| flitz.app.fail(err);
+    open(false);
+}
+
+fn replaceText(_: *flitz.Widget, _: ?*anyopaque) void {
+    open(true);
 }
 
 pub fn main(process: std.process.Init) !void {
@@ -112,17 +117,26 @@ pub fn main(process: std.process.Init) !void {
     sides[1].columns = 30;
     try tiles.setTiles(row(&.{ grow(sides[0]), fixed(sides[1]) }));
 
-    search = try .create(&window.group, .{}, "&Find:");
-    for ([_][]const u8{ "const", "std", "text" }) |word| try search.add(word);
-    search.group.widget.when = .{ .enter_key = true, .not_changed = true };
-    search.group.widget.setCallback(findText, null);
-    const wraps: *flitz.Button = try .createCheck(&window.group, .{}, "&Wrap lines");
+    finding = try .create(&window.group, .{}, sides[0]);
+    const find: *flitz.Button = try .create(&window.group, .{}, "Find...");
+    try find.widget.addShortcut(.{ .key = .char('f'), .ctrl = true });
+    const replace: *flitz.Button = try .create(&window.group, .{}, "Replace...");
+    try replace.widget.addShortcut(.{ .key = .char('h'), .ctrl = true });
+    find.widget.setCallback(findText, null);
+    replace.widget.setCallback(replaceText, null);
+    const wraps: *flitz.Button = try .createCheck(&window.group, .{}, "Wra&p lines");
     wraps.widget.setCallback(wrap, null);
     status = try .create(&window.group, .{});
     try window.group.setLayout(column(&.{
-        fixed(row(&.{ fixed(search), fixed(wraps), grow(flitz.layout.space) })),
+        fixed(row(&.{ fixed(find), fixed(replace), fixed(wraps), grow(flitz.layout.space) })),
         grow(tiles),
+        fixed(finding),
         fixed(status),
     }), .{ .border = 3, .spacing = 3 });
+    if (common.isPicture()) {
+        try finding.open(true);
+        try finding.field.setText("std");
+        _ = try finding.find(.next);
+    }
     try common.run(window);
 }

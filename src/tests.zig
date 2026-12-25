@@ -1409,6 +1409,10 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     const font_list: *flitz.FontChooser = try .create(g, .{}, "");
     const date: *flitz.DateInput = try .create(g, .{}, "Date:");
     const time: *flitz.TimeInput = try .create(g, .{}, "Time:");
+    const keys: *flitz.ShortcutInput = try .create(g, .{}, "Keys:");
+    keys.setValue(.{ .key = .f5 });
+    const finding: *flitz.FindBar = try .create(g, .{}, edited);
+    try finding.open(true);
     const table: *flitz.Table = try .create(g, .{}, "");
     try table.setColumns(&.{ .{ .label = "One", .width = 50 }, .{ .label = "Two", .width = 60 } });
     table.rows = 3;
@@ -1424,6 +1428,8 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(font_list),
         fixed(date),
         fixed(time),
+        fixed(keys),
+        fixed(finding),
         fixed(table),
         fixed(orders.table),
         fixed(belongs),
@@ -15015,4 +15021,309 @@ test "the pen of a tablet" {
         try expectEqual(wanted[1], seen.pen);
         try expectEqual(wanted[2], seen.pressure);
     }
+}
+
+const Held = flitz.event.Modifiers;
+
+const KeysTest = struct {
+    s: Setup,
+    window: *flitz.Window,
+    field: *flitz.ShortcutInput,
+    other: *flitz.Input,
+
+    fn start(x: *KeysTest) !void {
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.window = try .create(300, 100, "test");
+        errdefer x.window.destroy();
+        x.field = try .create(&x.window.group, .init(50, 10, 150, 24), "");
+        x.field.widget.setCallback(countCall, null);
+        x.other = try .create(&x.window.group, .init(50, 50, 150, 24), "");
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+        _ = x.field.widget.takeFocus();
+        calls = 0;
+    }
+
+    fn end(x: *KeysTest) void {
+        x.window.destroy();
+        flitz.deinit();
+    }
+
+    fn key(x: *KeysTest, k: flitz.event.Key, held: Held, down: bool) !void {
+        try x.s.headless.post(x.window, .{ .key = .{ .key = k, .down = down, .modifiers = held } });
+        try app.check();
+    }
+
+    fn shown(x: *KeysTest, buffer: *[64]u8) []const u8 {
+        return if (x.field.shown.key == .none) x.field.shown.writeHeld(buffer) else x.field.shown.write(buffer);
+    }
+};
+
+test "a field for a shortcut" {
+    var x: KeysTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.field;
+    var buffer: [64]u8 = undefined;
+    // Before it waits, keys do what they usually do.
+    try x.key(.char('s'), .{ .ctrl = true }, true);
+    try expectEqual(null, f.value);
+    try x.key(.tab, .{}, true);
+    try expect(x.other.widget.isFocused());
+    _ = f.widget.takeFocus();
+    try x.key(.enter, .{}, true);
+    try expect(f.is_waiting);
+    try x.s.headless.post(x.window, .{ .key = .{ .key = .enter, .down = true, .repeated = true } });
+    try app.check();
+    try expectText("", x.shown(&buffer));
+    // Whether the system counts a key that has just gone down or up, or not.
+    try x.key(.left_ctrl, .{}, true);
+    try expectText("Ctrl+", x.shown(&buffer));
+    try x.key(.left_shift, .{ .ctrl = true, .shift = true }, true);
+    try expectText("Ctrl+Shift+", x.shown(&buffer));
+    try x.key(.left_ctrl, .{ .ctrl = true, .shift = true }, false);
+    try expectText("Shift+", x.shown(&buffer));
+    // This would keep the user from typing.
+    try x.key(.char('s'), .{ .shift = true }, true);
+    try expectText("Shift+S", x.shown(&buffer));
+    try expect(f.is_waiting);
+    try expectEqual(0, calls);
+    // Also what would undo something, or go to another widget.
+    try x.key(.tab, .{ .ctrl = true }, true);
+    try expect(!f.is_waiting);
+    try expectText("Ctrl+Tab", f.value.?.write(&buffer));
+    try expectEqual(1, calls);
+    // While it is still held it does nothing else.
+    try x.s.headless.post(x.window, .{ .key = .{ .key = .tab, .down = true, .repeated = true } });
+    try app.check();
+    try expect(f.widget.isFocused());
+    try x.key(.tab, .{}, false);
+    try x.s.headless.post(x.window, .{ .key = .{ .key = .tab, .down = true, .repeated = true } });
+    try app.check();
+    try expect(!f.widget.isFocused());
+    _ = f.widget.takeFocus();
+    // The same one again is no change.
+    try x.key(.space, .{}, true);
+    try x.key(.tab, .{ .ctrl = true }, true);
+    try expectEqual(1, calls);
+    // Leaving it alone.
+    try x.key(.space, .{}, true);
+    try x.key(.escape, .{}, true);
+    try expect(!f.is_waiting);
+    try x.key(.space, .{}, true);
+    try x.key(.tab, .{}, true);
+    try expect(!f.is_waiting and x.other.widget.isFocused());
+    try expectText("Ctrl+Tab", f.value.?.write(&buffer));
+    _ = f.widget.takeFocus();
+    try x.key(.backspace, .{}, true);
+    try expectEqual(null, f.value);
+    try expectEqual(2, calls);
+
+    const isUsual = flitz.ShortcutInput.isUsual;
+    for ([_][]const u8{ "F5", "Shift+F3", "Alt+Left", "Ctrl+Delete", "Pause", "0x1008ff13" }) |t| try expect(isUsual(f, flitz.event.Shortcut.parse(t).?));
+    for ([_][]const u8{ "S", "Shift+S", "Left", "Delete", "Enter", "Keypad 7", "Space", "Home" }) |t| try expect(!isUsual(f, flitz.event.Shortcut.parse(t).?));
+}
+
+fn allowsNoS(_: *flitz.ShortcutInput, s: flitz.event.Shortcut) bool {
+    return s.key != flitz.event.Key.char('s');
+}
+
+test "a field for a shortcut and the mouse" {
+    var x: KeysTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.field;
+    f.allows = allowsNoS;
+    _ = x.other.widget.takeFocus();
+    // The first click makes it wait, and the next one stops that.
+    try x.s.headless.click(x.window, 80, 20);
+    try app.check();
+    try expect(f.is_waiting and f.widget.isFocused());
+    try x.s.headless.click(x.window, 80, 20);
+    try app.check();
+    try expect(!f.is_waiting);
+    try x.s.headless.click(x.window, 80, 20);
+    try app.check();
+    try x.key(.char('s'), .{ .ctrl = true }, true);
+    try expect(f.is_waiting);
+    try x.key(.char('d'), .{}, true);
+    try expectEqual(flitz.event.Shortcut{ .key = .char('d') }, f.value.?);
+    try expectEqual(1, calls);
+    // The cross, but not if the button goes up somewhere else.
+    for ([_]i32{ 80, 188 }) |up| {
+        for ([_]i32{ 188, up }, [_]bool{ true, false }) |at, down| {
+            try x.s.headless.post(x.window, .{ .pointer_move = .{ .x = at, .y = 20 } });
+            try x.s.headless.post(x.window, .{ .button = .{ .at = .{ .x = at, .y = 20 }, .button = .left, .down = down, .time_ms = 0 } });
+        }
+        try app.check();
+        try expectEqual(up == 188, f.value == null);
+        try expect(!f.is_waiting);
+    }
+    try expectEqual(2, calls);
+    // There is nothing to remove now.
+    try x.s.headless.click(x.window, 188, 20);
+    try app.check();
+    try expect(f.is_waiting);
+}
+
+const FindTest = struct {
+    s: Setup,
+    window: *flitz.Window,
+    d: *flitz.TextDisplay,
+    b: *flitz.FindBar,
+
+    fn start(x: *FindTest, text: []const u8) !void {
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.window = try .create(600, 300, "test");
+        errdefer x.window.destroy();
+        x.d = try .createEditor(&x.window.group, .{}, "");
+        try x.d.setText(text);
+        x.b = try .create(&x.window.group, .{}, x.d);
+        try x.window.group.setLayout(flitz.layout.column(&.{ grow(x.d), fixed(x.b) }), .{});
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        _ = x.d.group.widget.takeFocus();
+        try app.check();
+    }
+
+    fn end(x: *FindTest) void {
+        x.window.destroy();
+        flitz.deinit();
+    }
+
+    fn key(x: *FindTest, k: flitz.event.Key, held: Held) !void {
+        try x.s.headless.post(x.window, .{ .key = .{ .key = k, .down = true, .modifiers = held } });
+        try app.check();
+    }
+
+    fn expectAt(x: *FindTest, at: usize, end_: usize, count: []const u8) !void {
+        try expectEqual(@as([2]usize, .{ at, end_ }), .{ x.d.mark, x.d.cursor });
+        try expectText(count, x.b.count.label);
+    }
+};
+
+test "a bar that finds" {
+    var x: FindTest = undefined;
+    try x.start("one two One three\none tone");
+    defer x.end();
+    const b = x.b;
+    try expect(!b.group.widget.visible());
+    // From the cursor on, while the user types.
+    x.d.select(5, 5);
+    try b.open(false);
+    try expect(b.field.widget.isFocused() and !b.replacement.widget.visible());
+    try expect(b.next.widget.flags.inactive);
+    try typeText(&x.s, x.window, "o");
+    try x.expectAt(6, 7, "2 of 5");
+    try typeText(&x.s, x.window, "n");
+    try x.expectAt(8, 10, "2 of 4");
+    try x.key(.backspace, .{});
+    try x.expectAt(6, 7, "2 of 5");
+    try typeText(&x.s, x.window, "ne");
+    try x.expectAt(8, 11, "2 of 4");
+    // Around the end, and back.
+    for ([_]usize{ 18, 23, 0 }, [_][]const u8{ "3 of 4", "4 of 4", "1 of 4" }) |at, count| {
+        try x.key(.enter, .{});
+        try x.expectAt(at, at + 3, count);
+    }
+    try x.key(.enter, .{ .shift = true });
+    try x.expectAt(23, 26, "4 of 4");
+    try x.key(.f3, .{ .shift = true });
+    try x.expectAt(18, 21, "3 of 4");
+    // Large letters are others then, and it stays at the one that it has.
+    b.match_case.widget.flags.state = true;
+    b.match_case.widget.doCallback();
+    try x.expectAt(18, 21, "2 of 3");
+    // Nothing.
+    try typeText(&x.s, x.window, "x");
+    try x.expectAt(18, 18, "Not found");
+    try expectEqual(.red, b.field.widget.style.get(.text_color));
+    try x.key(.backspace, .{});
+    try x.expectAt(18, 21, "2 of 3");
+    try expect(b.field.widget.style.get(.text_color) != .red);
+    // The keys also work in the text, where the number could be wrong soon.
+    _ = x.d.group.widget.takeFocus();
+    try expectText("", b.count.label);
+    try x.key(.f3, .{});
+    try x.expectAt(23, 26, "3 of 3");
+    // This closes it, and does not undo what was typed.
+    _ = b.field.widget.takeFocus();
+    try x.key(.escape, .{});
+    try expect(!b.group.widget.visible() and x.d.group.widget.isFocused());
+    try expectText("one", b.field.text());
+    try x.key(.f3, .{});
+    try expectEqual(26, x.d.cursor);
+    // What is selected, but not several lines.
+    x.d.select(7, 4);
+    try b.open(false);
+    try x.expectAt(4, 7, "1 of 1");
+    try expectText("two", b.field.text());
+    x.d.select(20, 12);
+    try b.open(false);
+    try expectText("two", b.field.text());
+    // Without a text.
+    try b.setDisplay(null);
+    try expect(b.next.widget.flags.inactive);
+    try expect(!try b.find(.next));
+    try b.open(true);
+    b.close();
+}
+
+test "a bar that replaces" {
+    var x: FindTest = undefined;
+    try x.start("a b a b aa");
+    defer x.end();
+    const b = x.b;
+    try b.open(true);
+    try expect(b.replacement.widget.visible());
+    try typeText(&x.s, x.window, "a");
+    try x.expectAt(0, 1, "1 of 4");
+    try x.key(.tab, .{});
+    try expect(b.replacement.widget.isFocused());
+    // What it is replaced with is not found again.
+    try typeText(&x.s, x.window, "aa");
+    try x.key(.enter, .{});
+    try expectText("aa b a b aa", x.d.text());
+    try x.expectAt(5, 6, "3 of 5");
+    // The first time only finds one, if the user has gone somewhere else.
+    x.d.select(3, 3);
+    try b.replace();
+    try expectText("aa b a b aa", x.d.text());
+    try x.expectAt(5, 6, "3 of 5");
+    // All of them at once, and undone at once.
+    try expectEqual(5, try b.replaceAll());
+    try expectText("aaaa b aa b aaaa", x.d.text());
+    try expectText("5 replaced", b.count.label);
+    _ = try x.d.buffer.undo();
+    try expectText("aa b a b aa", x.d.text());
+    _ = try x.d.buffer.undo();
+    try expectText("a b a b aa", x.d.text());
+    try b.replacement.setText("");
+    try expectEqual(4, try b.replaceAll());
+    try expectText(" b  b ", x.d.text());
+    try expectEqual(0, try b.replaceAll());
+    try expectText("Not found", b.count.label);
+    // Only in an editor.
+    x.d.editable = false;
+    try b.open(true);
+    try expect(!b.replacement.widget.visible());
+    try b.field.setText("b");
+    try b.replace();
+    try expectEqual(0, try b.replaceAll());
+    try expectText(" b  b ", x.d.text());
+}
+
+test "a bar does not count without an end" {
+    var x: FindTest = undefined;
+    try x.start(&@as([1500]u8, @splat('x')));
+    defer x.end();
+    try x.b.open(false);
+    try typeText(&x.s, x.window, "x");
+    try x.expectAt(0, 1, "1 of 1000+");
+    x.d.select(1300, 1300);
+    _ = try x.b.find(.next);
+    try x.expectAt(1300, 1301, "1000+ found");
 }

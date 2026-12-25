@@ -66,6 +66,10 @@ pub const Calendar = @import("Calendar.zig");
 pub const DateInput = @import("DateInput.zig");
 pub const Time = @import("Time.zig");
 pub const TimeInput = @import("TimeInput.zig");
+/// For choosing a shortcut by pressing it.
+pub const ShortcutInput = @import("ShortcutInput.zig");
+/// For finding and replacing in a TextDisplay.
+pub const FindBar = @import("FindBar.zig");
 pub const MovingImage = @import("MovingImage.zig");
 /// Also moving ones.
 pub const Picture = @import("Picture.zig");

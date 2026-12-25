@@ -3,7 +3,7 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! Shows the name of each key that is pressed, and gives a button the shortcut that is typed into a field.
+//! Shows the name of each key that is pressed, and gives a button the shortcut that is chosen in a field.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -78,8 +78,7 @@ const Pad = struct {
 };
 
 const Choice = struct {
-    field: *flitz.Input,
-    read: *flitz.Input,
+    field: *flitz.ShortcutInput,
     button: *flitz.Button,
     count: u32 = 0,
 
@@ -90,10 +89,7 @@ const Choice = struct {
 
     fn update(c: *Choice) !void {
         c.button.widget.shortcuts.clearRetainingCapacity();
-        const shortcut = Shortcut.parse(c.field.text()) orelse return c.read.setText("This is no key");
-        var buffer: [64]u8 = undefined;
-        try c.read.setText(shortcut.write(&buffer));
-        try c.button.widget.addShortcut(shortcut);
+        if (c.field.value) |shortcut| try c.button.widget.addShortcut(shortcut);
     }
 
     fn pressed(w: *flitz.Widget, data: ?*anyopaque) void {
@@ -113,18 +109,16 @@ pub fn main(process: std.process.Init) !void {
     const pad: *Pad = try .create(g);
     var choice: Choice = .{
         .field = try .create(g, .{}, "&Shortcut:"),
-        .read = try .createOutput(g, .{}, "Read as:"),
         .button = try .create(g, .{}, "Pressed 0 times"),
     };
-    try choice.field.setText("ctrl-shift-pgup");
-    choice.field.widget.when = .{ .changed = true };
+    // As it would be read from the settings of the user.
+    choice.field.setValue(Shortcut.parse("ctrl-shift-pgup"));
     choice.field.widget.setCallback(Choice.changed, &choice);
     choice.button.widget.setCallback(Choice.pressed, &choice);
     try choice.update();
     try g.setLayout(column(&.{
         grow(pad),
         fixed(choice.field),
-        fixed(choice.read),
         fixed(row(&.{ fixed(choice.button), grow(space) })),
     }), .{});
     try common.run(window);
