@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -747,6 +747,30 @@ numbers. In fonts that treat alphabets differently a few that mix two alphabets 
 punctuation between them counts for the other one.
 
 `src/unicode_tables.py` makes src/unicode_tables.zig from the files of the Unicode Character Database.
+
+## Keys and shortcuts
+
+```zig
+const Shortcut = flitz.event.Shortcut;
+var buffer: [64]u8 = undefined;
+const name = (Shortcut{ .key = .page_up, .ctrl = true }).write(&buffer); // "Ctrl+Page up"
+const save = Shortcut.parse("Ctrl+S") orelse return error.NoKey;
+_ = try menu.add("&File/&Save", save, .{ .function = saveFile });
+```
+
+This is what FLTK 2 has `key_name()` and `key()` for, but `parse` reads everything that `write` gives, so shortcuts can be
+kept in the [preferences](#preferences). `flitz.event.Key` has the same two for a key alone. While a widget handles a key,
+`app.current.shortcut()` is what the user holds, such as to let them choose one.
+
+- Upper and lower case are the same, also for Latin, Greek and Cyrillic letters: "Ctrl+S" is without shift, and "Ctrl+Shift+S" with it.
+- "PageUp", "page_up" and "PgUp" are read, too, and "ctrl-s" and "Control + S". But not "#", "+" and "^" for alt, shift and
+  ctrl, as in FLTK 2.
+- Keys on the keypad are "Keypad 7" and "Keypad +". Those without a name are a number, such as "0x1008ff13".
+- With a keyboard layout that has no Latin letters, such as the Russian one, X11 gives the letter of the key, such as
+  "Ctrl+Ф". SDL on X11 gives the Latin letter in that place, "Ctrl+A".
+- "Cmd+S" is ctrl where there is no such key. On macOS the meta key is written as "Cmd".
+
+See examples/keys.zig.
 
 ## Input methods
 

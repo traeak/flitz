@@ -1785,16 +1785,8 @@ fn dispatchKey(b: *X11, shown: Shown, e: *x.KeyEvent) void {
             text = "";
         }
     }
-    key = switch (key) {
-        0xffeb => @backingInt(event.Key.left_meta),
-        0xffec => @backingInt(event.Key.right_meta),
-        0xfe03, 0xff7e => @backingInt(event.Key.right_alt),
-        // Shift and tab.
-        0xfe20 => @backingInt(event.Key.tab),
-        else => key,
-    };
     app.dispatch(window, .{ .key = .{
-        .key = @fromBackingInt(@intCast(@as(u32, @truncate(key)))),
+        .key = keyOf(key),
         .down = down,
         .repeated = repeated,
         .modifiers = modifiers(e.state),
@@ -1817,6 +1809,117 @@ fn lookUp(b: *X11, ic: *x.IC, e: *x.KeyEvent, typed: *x.KeySym, small: []u8, lar
     return if (std.unicode.utf8ValidateSlice(text)) text else "";
 }
 
+/// None if it is one of the few old ones that are not known here.
+fn keyOf(key: x.KeySym) event.Key {
+    return switch (key) {
+        0xffeb => .left_meta,
+        0xffec => .right_meta,
+        0xfe03, 0xff7e => .right_alt,
+        // Shift and tab.
+        0xfe20 => .tab,
+        0x20...0x7e, 0xa0...0xff, 0x20ac => .char(@intCast(key)),
+        0x01000100...0x0110ffff => .char(@intCast(key - 0x01000000)),
+        // Letters had numbers of their own before Unicode. Only the small ones, as shift does not count.
+        0x05ac...0x05f2 => .char(@intCast(key + 0x60)),
+        0x0ce0...0x0cfa => .char(@intCast(key - 0x0ce0 + 0x05d0)),
+        0x0da1...0x0df9 => .char(@intCast(key - 0x0da0 + 0x0e00)),
+        0x06a1...0x06af => .char(old_cyrillic_others[@intCast(key - 0x06a1)]),
+        0x06c0...0x06df => .char(old_cyrillic[@intCast(key - 0x06c0)]),
+        0x07e1...0x07f9 => .char(old_greek[@intCast(key - 0x07e1)]),
+        0xff00...0xff7d, 0xff7f...0xffea, 0xffed...0xffff, 0x01110000...0xffffffff => @fromBackingInt(@intCast(key)),
+        else => for (old_latin) |o| {
+            if (o[0] == key) break .char(o[1]);
+        } else .none,
+    };
+}
+
+const old_cyrillic_others = std.unicode.utf8ToUtf16LeStringLiteral("ђѓёєѕіїјљњћќґўџ");
+const old_cyrillic = std.unicode.utf8ToUtf16LeStringLiteral("юабцдефгхийклмнопярстужвьызшэщчъ");
+const old_greek = std.unicode.utf8ToUtf16LeStringLiteral("αβγδεζηθικλμνξοπρσςτυφχψω");
+const old_latin = [_]struct { u16, u21 }{
+    .{ 0x1b1, 'ą' },
+    .{ 0x1b3, 'ł' },
+    .{ 0x1b5, 'ľ' },
+    .{ 0x1b6, 'ś' },
+    .{ 0x1b9, 'š' },
+    .{ 0x1ba, 'ş' },
+    .{ 0x1bb, 'ť' },
+    .{ 0x1bc, 'ź' },
+    .{ 0x1be, 'ž' },
+    .{ 0x1bf, 'ż' },
+    .{ 0x1e0, 'ŕ' },
+    .{ 0x1e3, 'ă' },
+    .{ 0x1e5, 'ĺ' },
+    .{ 0x1e6, 'ć' },
+    .{ 0x1e8, 'č' },
+    .{ 0x1ea, 'ę' },
+    .{ 0x1ec, 'ě' },
+    .{ 0x1ef, 'ď' },
+    .{ 0x1f0, 'đ' },
+    .{ 0x1f1, 'ń' },
+    .{ 0x1f2, 'ň' },
+    .{ 0x1f5, 'ő' },
+    .{ 0x1f8, 'ř' },
+    .{ 0x1f9, 'ů' },
+    .{ 0x1fb, 'ű' },
+    .{ 0x1fe, 'ţ' },
+    .{ 0x2b1, 'ħ' },
+    .{ 0x2b6, 'ĥ' },
+    .{ 0x2b9, 'ı' },
+    .{ 0x2bb, 'ğ' },
+    .{ 0x2bc, 'ĵ' },
+    .{ 0x2e5, 'ċ' },
+    .{ 0x2e6, 'ĉ' },
+    .{ 0x2f5, 'ġ' },
+    .{ 0x2f8, 'ĝ' },
+    .{ 0x2fd, 'ŭ' },
+    .{ 0x2fe, 'ŝ' },
+    .{ 0x3ba, 'ē' },
+    .{ 0x3e0, 'ā' },
+    .{ 0x3e7, 'į' },
+    .{ 0x3ec, 'ė' },
+    .{ 0x3ef, 'ī' },
+    .{ 0x3b6, 'ļ' },
+    .{ 0x3bb, 'ģ' },
+    .{ 0x3f1, 'ņ' },
+    .{ 0x3f3, 'ķ' },
+    .{ 0x3f9, 'ų' },
+    .{ 0x3fe, 'ū' },
+    .{ 0x13bd, 'œ' },
+    .{ 0x3a2, 'ĸ' },
+    .{ 0x3b3, 'ŗ' },
+    .{ 0x3b5, 'ĩ' },
+    .{ 0x3bc, 'ŧ' },
+    .{ 0x3bf, 'ŋ' },
+    .{ 0x3f2, 'ō' },
+    .{ 0x3fd, 'ũ' },
+    .{ 0x7b1, 'ά' },
+    .{ 0x7b2, 'έ' },
+    .{ 0x7b3, 'ή' },
+    .{ 0x7b4, 'ί' },
+    .{ 0x7b5, 'ϊ' },
+    .{ 0x7b6, 'ΐ' },
+    .{ 0x7b7, 'ό' },
+    .{ 0x7b8, 'ύ' },
+    .{ 0x7b9, 'ϋ' },
+    .{ 0x7ba, 'ΰ' },
+    .{ 0x7bb, 'ώ' },
+    .{ 0x8f6, 'ƒ' },
+};
+
+test keyOf {
+    const expectEqual = std.testing.expectEqual;
+    for ([_]x.KeySym{ 'a', 0xe4, 0x1b3, 0x6c6, 0x6a3, 0x7f3, 0xce0, 0x5c7, 0xda1, 0x20ac, 0x01000444, 0x0101f600 }, [_]u21{ 'a', 'ä', 'ł', 'ф', 'ё', 'ς', 'א', 0x627, 0xe01, '€', 'ф', 0x1f600 }) |key, c| {
+        try expectEqual(event.Key.char(c), keyOf(key));
+        try expectEqual(c, keyOf(key).character());
+    }
+    try expectEqual(event.Key.keypad_7, keyOf(0xffb7));
+    try expectEqual(event.Key.f35, keyOf(0xffe0));
+    // A key for the volume, and a dead one.
+    try expectEqual(@as(u32, 0x1008ff13), @backingInt(keyOf(0x1008ff13)));
+    try expectEqual(event.Key.none, keyOf(0xfe51));
+}
+
 /// What a key types, for when there is no input method.
 fn character(key: x.KeySym) ?u21 {
     return switch (key) {
@@ -1825,7 +1928,7 @@ fn character(key: x.KeySym) ?u21 {
         0x20ac => 0x20ac,
         0xff08, 0xff09, 0xff0d, 0xff1b => @intCast(key & 0x7f),
         0xff8d => '\r',
-        0xffaa...0xffaf, 0xffb0...0xffb9 => @intCast(key - 0xff80),
+        0xffaa...0xffaf, 0xffb0...0xffb9, 0xffbd => @intCast(key - 0xff80),
         0xffff => 127,
         else => null,
     };

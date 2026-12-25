@@ -971,8 +971,7 @@ fn translate(key: u32, num_lock: bool, text: []const u8) event.Key {
         27 => .escape,
         127 => .delete,
         ' '...126, 128...0xfeff => @fromBackingInt(@intCast(key)),
-        // As X11 does, away from the keys that are no characters.
-        0xff00...0x10ffff => @fromBackingInt(@intCast(key + 0x01000000)),
+        0xff00...0x10ffff => .char(@intCast(key)),
         0x40000039 => .caps_lock,
         0x4000003a...0x40000045 => @fromBackingInt(@intCast(@backingInt(event.Key.f1) + key - 0x4000003a)),
         0x40000046 => .print,
@@ -1000,6 +999,8 @@ fn translate(key: u32, num_lock: bool, text: []const u8) event.Key {
             break :number if (num_lock or 0 < text.len) keypad("1234567890."[i]) else cursor[i];
         },
         0x40000065, 0x40000076 => .menu,
+        0x40000067 => .keypad_equal,
+        0x40000075 => .help,
         0x40000068...0x40000073 => @fromBackingInt(@intCast(first_f13 + key - 0x40000068)),
         0x400000e0 => .left_ctrl,
         0x400000e1 => .left_shift,
@@ -1029,6 +1030,10 @@ test translate {
     try expectEqual(event.Key.insert, translate(0x40000062, false, ""));
     try expectEqual(@as(u32, 0xffae), @backingInt(translate(0x40000063, true, ".")));
     try expectEqual(event.Key.none, translate(0x40000110, false, ""));
+    try expectEqual(event.Key.f14, translate(0x40000069, false, ""));
+    try expectEqual(event.Key.keypad_equal, translate(0x40000067, false, "="));
+    try expectEqual(event.Key.help, translate(0x40000075, false, ""));
+    try expectEqual(0x1f600, translate(0x1f600, false, "").character());
 }
 
 /// The few parts of SDL that are used.

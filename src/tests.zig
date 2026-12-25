@@ -14838,3 +14838,98 @@ test "monitors, and windows that go to one of them" {
     try inside.setFullscreenOn(list[0]);
     try expectEqual(flitz.Rectangle.init(1, 2, 20, 20), inside.widget().rect);
 }
+
+var pressed_shortcut: ?flitz.event.Shortcut = null;
+fn notePressed(_: *flitz.Widget, _: ?*anyopaque) void {
+    pressed_shortcut = app.current.shortcut();
+    calls += 1;
+}
+
+test "names for keys" {
+    const Key = flitz.event.Key;
+    const Shortcut = flitz.event.Shortcut;
+    var buffer: [64]u8 = undefined;
+    const names = [_]struct { Key, []const u8 }{
+        .{ .char('s'), "S" },               .{ .char('+'), "+" },
+        .{ .char('ф'), "Ф" },
+        .{ .space, "Space" },               .{ .page_up, "Page up" },
+        .{ .left_shift, "Left shift" },     .{ .f1, "F1" },
+        .{ .f35, "F35" },                   .{ .keypad_7, "Keypad 7" },
+        .{ .keypad_add, "Keypad +" },       .{ .keypad_equal, "Keypad =" },
+        .{ .keypad_enter, "Keypad enter" }, .{ .none, "" },
+        .{ .char(0xa0), "0xa0" },           .{ .char(0x1f600), "\u{1f600}" },
+        .{ .char(0xff21), "\u{ff21}" },     .{ @fromBackingInt(0x1008ff13), "0x1008ff13" },
+    };
+    for (names) |n| try std.testing.expectEqualStrings(n[1], n[0].write(&buffer));
+    // What is written can be read, with and without modifiers.
+    for (names) |n| if (n[0] != .none) try expectEqual(n[0], Key.parse(n[1]).?);
+    for (std.meta.fieldNames(Key)) |tag| {
+        const key = std.meta.stringToEnum(Key, tag).?;
+        try expectEqual(if (key == .none) null else key, Key.parse(tag));
+        try expectEqual(if (key == .none) null else key, Key.parse(key.write(&buffer)));
+    }
+    for (' '..127) |c| for (0..16) |held| {
+        if (std.ascii.isUpper(@intCast(c))) continue;
+        const s: Shortcut = .{ .key = .char(@intCast(c)), .shift = held & 1 != 0, .ctrl = held & 2 != 0, .alt = held & 4 != 0, .meta = held & 8 != 0 };
+        try expectEqual(s, Shortcut.parse(s.write(&buffer)).?);
+    };
+
+    // Letters are small in keys and large in names.
+    var small = (try std.unicode.Utf8View.init("säþąłźžŋωάήόύώςфёґß€")).iterator();
+    var large = (try std.unicode.Utf8View.init("SÄÞĄŁŹŽŊΩΆΉΌΎΏςФЁҐß€")).iterator();
+    while (small.nextCodepoint()) |c| {
+        const start = large.i;
+        _ = large.nextCodepoint().?;
+        const name = large.bytes[start..large.i];
+        try std.testing.expectEqualStrings(name, Key.char(c).write(&buffer));
+        try expectEqual(Key.char(c), Key.parse(name).?);
+    }
+    try expectEqual(null, large.nextCodepoint());
+
+    // What people write.
+    const ctrl_s: Shortcut = .{ .key = .char('s'), .ctrl = true };
+    for ([_][]const u8{ "Ctrl+S", "ctrl+s", "CTRL-S", " Control + s " }) |text| try expectEqual(ctrl_s, Shortcut.parse(text).?);
+    const others = [_]struct { []const u8, Shortcut }{
+        .{ "shift+PageUp", .{ .key = .page_up, .shift = true } },
+        .{ "Alt+page_up", .{ .key = .page_up, .alt = true } },
+        .{ "PgUp", .{ .key = .page_up } },
+        .{ "Return", .{ .key = .enter } },
+        .{ "esc", .{ .key = .escape } },
+        .{ "f11", .{ .key = .f11 } },
+        .{ "F", .{ .key = .char('f') } },
+        .{ "Ctrl++", .{ .key = .char('+'), .ctrl = true } },
+        .{ "Ctrl--", .{ .key = .char('-'), .ctrl = true } },
+        .{ "Ctrl + +", .{ .key = .char('+'), .ctrl = true } },
+        .{ "-", .{ .key = .char('-') } },
+        .{ "Ctrl+ ", .{ .key = .space, .ctrl = true } },
+        .{ "ctrl+keypad -", .{ .key = .keypad_subtract, .ctrl = true } },
+        .{ "KeypadEnter", .{ .key = .keypad_enter } },
+        .{ "keypad*", .{ .key = .keypad_multiply } },
+        .{ "Meta+0XFF1B", .{ .key = .escape, .meta = true } },
+    };
+    for (others) |o| try expectEqual(o[1], Shortcut.parse(o[0]).?);
+    for ([_][]const u8{ "", "  ", "Ctrl", "Ctrl+", "Ctrl+Foo", "Foo+S", "None", "F0", "F36", "ab", "Page", "Page upp", "0x", "0x0", "0xg", "0x123456789", "Keypad x", "Keypad", "\n", "\xff", "+S", "Ctrl+S+", "a\xcc" }) |text|
+        try expectEqual(null, Shortcut.parse(text));
+
+    // The one of a menu item comes from text, and works.
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
+    defer window.destroy();
+    const button: *flitz.Button = try .create(&window.group, .init(10, 10, 100, 24), "Save");
+    button.widget.setCallback(notePressed, null);
+    try button.widget.addShortcut(Shortcut.parse("Ctrl+Shift+ф").?);
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    calls = 0;
+    const t: Typist = .{ .s = &s, .window = window };
+    try t.key(.char('ф'), ctrl);
+    try expectEqual(0, calls);
+    try t.key(.char('ф'), .{ .ctrl = true, .shift = true, .num_lock = true });
+    try expectEqual(1, calls);
+    try expectEqual(button.widget.shortcuts.items[0], pressed_shortcut.?);
+    // Not while there is only a modifier.
+    for ([_]Key{ .none, .left_ctrl, .right_meta, .caps_lock }) |key|
+        try expectEqual(null, (flitz.event.State{ .key = key, .modifiers = ctrl }).shortcut());
+}

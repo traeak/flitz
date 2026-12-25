@@ -5,6 +5,7 @@
 
 //! What widgets get in handle(), and the details of the current event.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const Widget = @import("Widget.zig");
 
@@ -79,8 +80,26 @@ pub const Key = enum(u32) {
     print = 0xff61,
     insert = 0xff63,
     menu = 0xff67,
+    help = 0xff68,
     num_lock = 0xff7f,
     keypad_enter = 0xff8d,
+    keypad_multiply = 0xffaa,
+    keypad_add = 0xffab,
+    keypad_separator = 0xffac,
+    keypad_subtract = 0xffad,
+    keypad_decimal = 0xffae,
+    keypad_divide = 0xffaf,
+    keypad_0 = 0xffb0,
+    keypad_1 = 0xffb1,
+    keypad_2 = 0xffb2,
+    keypad_3 = 0xffb3,
+    keypad_4 = 0xffb4,
+    keypad_5 = 0xffb5,
+    keypad_6 = 0xffb6,
+    keypad_7 = 0xffb7,
+    keypad_8 = 0xffb8,
+    keypad_9 = 0xffb9,
+    keypad_equal = 0xffbd,
     f1 = 0xffbe,
     f2 = 0xffbf,
     f3 = 0xffc0,
@@ -93,6 +112,29 @@ pub const Key = enum(u32) {
     f10 = 0xffc7,
     f11 = 0xffc8,
     f12 = 0xffc9,
+    f13 = 0xffca,
+    f14 = 0xffcb,
+    f15 = 0xffcc,
+    f16 = 0xffcd,
+    f17 = 0xffce,
+    f18 = 0xffcf,
+    f19 = 0xffd0,
+    f20 = 0xffd1,
+    f21 = 0xffd2,
+    f22 = 0xffd3,
+    f23 = 0xffd4,
+    f24 = 0xffd5,
+    f25 = 0xffd6,
+    f26 = 0xffd7,
+    f27 = 0xffd8,
+    f28 = 0xffd9,
+    f29 = 0xffda,
+    f30 = 0xffdb,
+    f31 = 0xffdc,
+    f32 = 0xffdd,
+    f33 = 0xffde,
+    f34 = 0xffdf,
+    f35 = 0xffe0,
     left_shift = 0xffe1,
     right_shift = 0xffe2,
     left_ctrl = 0xffe3,
@@ -105,12 +147,131 @@ pub const Key = enum(u32) {
     delete = 0xffff,
     _,
 
+    /// Characters from here on are moved away from the keys that are none.
+    const first_moved = 0xff00;
+    const moved_by = 0x01000000;
+
     pub fn char(c: u21) Key {
-        return @fromBackingInt(@intCast(c));
+        return @fromBackingInt(if (c < first_moved) c else @as(u32, c) + moved_by);
     }
     pub fn character(k: Key) ?u21 {
         const v: u32 = @backingInt(k);
-        return if (' ' <= v and v < 0xff00) @intCast(v) else null;
+        return switch (v) {
+            ' '...first_moved - 1 => @intCast(v),
+            moved_by + first_moved...moved_by + 0x10ffff => @intCast(v - moved_by),
+            else => null,
+        };
+    }
+
+    /// Such as "S", "Page up", "F5" or "Keypad 7", and a number like "0x1008ff13" if it has no name. Empty for `none`.
+    pub fn write(k: Key, buffer: *[64]u8) []const u8 {
+        var w: std.Io.Writer = .fixed(buffer);
+        k.writeTo(&w) catch {};
+        return w.buffered();
+    }
+
+    /// Takes all that write() gives, "PageUp" and "page_up", and a few other usual names such as "Esc". Upper and
+    /// lower case are the same. Null if there is no such key.
+    pub fn parse(name: []const u8) ?Key {
+        // Before the spaces around it go.
+        if (std.mem.eql(u8, name, " ")) return .space;
+        const text = std.mem.trim(u8, name, " ");
+        if (only(text)) |c| return if (hasPicture(c)) .char(small(c)) else null;
+        if (std.ascii.startsWithIgnoreCase(text, "0x")) {
+            const v = std.fmt.parseInt(u32, text[2..], 16) catch return null;
+            return if (v == 0) null else @fromBackingInt(v);
+        }
+        const keypad = "Keypad";
+        if (std.ascii.startsWithIgnoreCase(text, keypad)) {
+            if (only(std.mem.trim(u8, text[keypad.len..], " _"))) |c| return switch (c) {
+                '*'...'9', '=' => @fromBackingInt(@as(u32, 0xff80) + c),
+                else => null,
+            };
+        }
+        for (std.meta.fieldNames(Key)) |tag| if (isSame(tag, text)) {
+            const k = std.meta.stringToEnum(Key, tag).?;
+            return if (k == .none) null else k;
+        };
+        for (other_names) |o| if (isSame(o[0], text)) return o[1];
+        return null;
+    }
+
+    const other_names = [_]struct { []const u8, Key }{
+        .{ "return", .enter },     .{ "esc", .escape },         .{ "del", .delete },
+        .{ "ins", .insert },       .{ "pgup", .page_up },       .{ "pgdn", .page_down },
+        .{ "pgdown", .page_down }, .{ "print screen", .print }, .{ "break", .pause },
+    };
+
+    /// The one character in there.
+    fn only(text: []const u8) ?u21 {
+        const n = std.unicode.utf8ByteSequenceLength(if (0 < text.len) text[0] else return null) catch return null;
+        return if (n == text.len) std.unicode.utf8Decode(text) catch null else null;
+    }
+
+    /// Spaces and control characters do not.
+    fn hasPicture(c: u21) bool {
+        return switch (c) {
+            0...' ', 127...0xa0, 0xad, 0xd800...0xdfff => false,
+            else => true,
+        };
+    }
+
+    /// Keys are small letters. Knows those that are on keyboards in Europe.
+    fn small(c: u21) u21 {
+        return switch (c) {
+            'A'...'Z', 0xc0...0xd6, 0xd8...0xde => c + 0x20,
+            0x100...0x12f, 0x132...0x137, 0x14a...0x177 => c | 1,
+            0x139...0x148, 0x179...0x17e => c + (c & 1),
+            0x386 => 0x3ac,
+            0x388...0x38a => c + 0x25,
+            0x38c => 0x3cc,
+            0x38e, 0x38f => c + 0x3f,
+            0x391...0x3a1, 0x3a3...0x3ab, 0x410...0x42f => c + 0x20,
+            0x400...0x40f => c + 0x50,
+            0x460...0x481, 0x48a...0x4bf, 0x4d0...0x52f => c | 1,
+            else => c,
+        };
+    }
+
+    fn large(c: u21) u21 {
+        for ([_]u21{ 0x20, 1, 0x50, 0x25, 0x26, 0x3f, 0x40 }) |far| {
+            if (far <= c and c - far != c and small(c - far) == c) return c - far;
+        }
+        return c;
+    }
+
+    fn isSame(tag: []const u8, text: []const u8) bool {
+        var i: usize = 0;
+        for (text) |c| {
+            if (c == ' ' or c == '_') continue;
+            while (i < tag.len and (tag[i] == '_' or tag[i] == ' ')) i += 1;
+            if (i == tag.len or tag[i] != std.ascii.toLower(c)) return false;
+            i += 1;
+        }
+        return i == tag.len;
+    }
+
+    fn writeTo(k: Key, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        if (k == .none) return;
+        if (k.character()) |c| if (hasPicture(c)) {
+            return w.print("{u}", .{large(c)});
+        };
+        const v: u32 = @backingInt(k);
+        switch (v) {
+            0xffaa...0xffb9, 0xffbd => return w.print("Keypad {c}", .{@as(u8, @intCast(v - 0xff80))}),
+            else => {},
+        }
+        const name = std.enums.tagName(Key, k) orelse return w.print("0x{x}", .{v});
+        for (name, 0..) |c, i| try w.writeByte(if (c == '_') ' ' else if (i == 0) std.ascii.toUpper(c) else c);
+    }
+
+    /// Shift, ctrl and the like, which are only held for others.
+    pub fn isModifier(k: Key) bool {
+        return switch (k) {
+            .left_shift, .right_shift, .left_ctrl, .right_ctrl, .left_alt, .right_alt, .left_meta, .right_meta => true,
+            .caps_lock, .num_lock, .scroll_lock => true,
+            else => false,
+        };
     }
 };
 
@@ -139,17 +300,42 @@ pub const Shortcut = struct {
         return w.buffered();
     }
 
+    /// Reads what write() gives, such as from the settings of the user. Upper and lower case are the same, so shift has to
+    /// be there if it is meant. Also "ctrl-s", "Control + S", and "Cmd+S", which is with ctrl where there is no such key.
+    /// Null if it is something else.
+    pub fn parse(text: []const u8) ?Shortcut {
+        var s: Shortcut = .{ .key = .none };
+        var rest = text;
+        while (std.mem.findAny(u8, rest, "+-")) |i| {
+            const word = std.mem.trim(u8, rest[0..i], " ");
+            const held = for (held_names) |h| {
+                if (std.ascii.eqlIgnoreCase(h[0], word)) break h[1];
+            } else break;
+            switch (held) {
+                .shift => s.shift = true,
+                .ctrl => s.ctrl = true,
+                .alt => s.alt = true,
+                .meta => s.meta = true,
+            }
+            rest = rest[i + 1 ..];
+        }
+        s.key = Key.parse(rest) orelse return null;
+        return s;
+    }
+
+    const has_cmd = builtin.os.tag.isDarwin();
+    const Held = enum { shift, ctrl, alt, meta };
+    const held_names = [_]struct { []const u8, Held }{
+        .{ "shift", .shift }, .{ "ctrl", .ctrl }, .{ "control", .ctrl },
+        .{ "alt", .alt },     .{ "meta", .meta }, .{ "cmd", if (has_cmd) .meta else .ctrl },
+    };
+
     fn print(s: Shortcut, w: *std.Io.Writer) std.Io.Writer.Error!void {
-        if (s.meta) try w.writeAll("Meta+");
+        if (s.meta) try w.writeAll(if (has_cmd) "Cmd+" else "Meta+");
         if (s.alt) try w.writeAll("Alt+");
         if (s.ctrl) try w.writeAll("Ctrl+");
         if (s.shift) try w.writeAll("Shift+");
-        if (s.key != .space) if (s.key.character()) |c| {
-            if (c < 128) return w.writeByte(std.ascii.toUpper(@intCast(c)));
-            return w.print("{u}", .{c});
-        };
-        const name = std.enums.tagName(Key, s.key) orelse return w.writeAll("?");
-        for (name, 0..) |c, i| try w.writeByte(if (c == '_') ' ' else if (i == 0) std.ascii.toUpper(c) else c);
+        try s.key.writeTo(w);
     }
 };
 
@@ -184,6 +370,13 @@ pub const State = struct {
     files: []const []const u8 = &.{},
     /// Where what is dragged is from, if that is a widget of this program.
     dragged_from: ?*Widget = null,
+
+    /// The key with what is held, such as to let the user choose one. Null if it is only shift or the like.
+    pub fn shortcut(s: *const State) ?Shortcut {
+        if (s.key == .none or s.key.isModifier()) return null;
+        const m = s.modifiers;
+        return .{ .key = s.key, .shift = m.shift, .ctrl = m.ctrl, .alt = m.alt, .meta = m.meta };
+    }
 
     /// The key as one ASCII character, also if held modifiers keep it from
     /// typing that.
