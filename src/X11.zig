@@ -14,6 +14,7 @@ const GpuView = @import("GpuView.zig");
 const files = @import("files.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const Monitor = @import("Monitor.zig");
+const X11Pens = @import("X11Pens.zig");
 const Surface = @import("Surface.zig");
 const Window = @import("Window.zig");
 const X11 = @This();
@@ -70,6 +71,8 @@ focused: x.Id = 0,
 /// When a key or text last came, by app.now().
 last_key: i96 = 0,
 grabbed: bool = false,
+
+pens: X11Pens = .{},
 
 /// Opened when a window first needs a shape, such that programs without one do
 /// not depend on it. Never closed, as the display still uses it.
@@ -283,6 +286,7 @@ pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
         .pipe = pipe,
     };
     b.openInput();
+    b.pens.open(display, root);
     return .{ .context = b, .vtable = &.{
         .waits_for_files = true,
         .deinit = deinit,
@@ -438,6 +442,7 @@ fn createWindow(context: *anyopaque, options: platform.Options) Error!platform.H
     b.shown.appendAssumeCapacity(.{ .id = id, .window = options.window, .kind = options.kind, .rect = r });
 
     _ = x.XSetWMProtocols(b.display, id, &b.atoms.WM_DELETE_WINDOW, 1);
+    b.pens.select(b.display, id);
     if (managed) {
         const version: x.Atom = xdnd_version;
         _ = x.XChangeProperty(b.display, id, b.atoms.XdndAware, x.XA_ATOM, 32, 0, &version, 1);
@@ -1032,6 +1037,10 @@ fn dispatch(b: *X11, e: *x.Event) void {
         _ = x.XRefreshKeyboardMapping(&e.mapping);
         return;
     }
+    if (e.type == x.GenericEvent) {
+        if (b.pens.take(b.display, &e.cookie)) for (b.shown.items) |s| b.pens.select(b.display, s.id);
+        return;
+    }
     if (e.any.window == b.clip_window) return b.dispatchClipboard(e);
     if (e.type == x.Expose) for (b.views.items) |v| if (v.inner == e.any.window) {
         if (e.expose.count == 0) v.view.redraw();
@@ -1086,11 +1095,11 @@ fn dispatch(b: *X11, e: *x.Event) void {
             if (e.type == x.FocusIn) app.dispatch(shown.window, .focus_in);
             return;
         },
-        x.EnterNotify => .{ .pointer_enter = b.at(e.crossing.x, e.crossing.y, e.crossing.state) },
+        x.EnterNotify => .{ .pointer_enter = b.at(e.crossing.x, e.crossing.y, e.crossing.state, e.crossing.time) },
         x.LeaveNotify => if (e.crossing.detail == x.NotifyInferior) return else .pointer_leave,
-        x.MotionNotify => .{ .pointer_move = b.at(e.motion.x, e.motion.y, e.motion.state) },
+        x.MotionNotify => .{ .pointer_move = b.at(e.motion.x, e.motion.y, e.motion.state, e.motion.time) },
         x.ButtonPress, x.ButtonRelease => press: {
-            const p = b.at(e.button.x, e.button.y, e.button.state);
+            const p = b.at(e.button.x, e.button.y, e.button.state, e.button.time);
             const down = e.type == x.ButtonPress;
             const button: event.Button = switch (e.button.button) {
                 1 => .left,
@@ -1748,8 +1757,13 @@ fn short(v: c_ulong) i32 {
     return @as(i16, @truncate(@as(c_long, @bitCast(v))));
 }
 
-fn at(b: *const X11, px: c_int, py: c_int, state: c_uint) platform.Incoming.Pointer {
-    return .{ .x = b.units.pointBack(@floatFromInt(px)), .y = b.units.pointBack(@floatFromInt(py)), .modifiers = modifiers(state) };
+fn at(b: *const X11, px: c_int, py: c_int, state: c_uint, time: x.Time) platform.Incoming.Pointer {
+    return .{
+        .x = b.units.pointBack(@floatFromInt(px)),
+        .y = b.units.pointBack(@floatFromInt(py)),
+        .modifiers = modifiers(state),
+        .pen = b.pens.at(time),
+    };
 }
 
 fn modifiers(state: c_uint) event.Modifiers {
@@ -2197,9 +2211,11 @@ const x = struct {
         configure: ConfigureEvent,
         client: ClientMessageEvent,
         mapping: MappingEvent,
+        cookie: X11Pens.Cookie,
         pad: [24]c_long,
     };
 
+    const GenericEvent = 35;
     const KeyPress = 2;
     const KeyRelease = 3;
     const ButtonPress = 4;

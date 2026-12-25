@@ -1211,6 +1211,7 @@ fn pointer(window: *Window, p: platform.Incoming.Pointer) void {
     current.x_root = r.x + p.x;
     current.y_root = r.y + p.y;
     current.modifiers = p.modifiers;
+    current.pen = p.pen;
     if (3 < @abs(current.x_root - last_push.x) + @abs(current.y_root - last_push.y)) current.is_click = false;
 }
 

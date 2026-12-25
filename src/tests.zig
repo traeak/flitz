@@ -14973,3 +14973,46 @@ test "moving the mouse" {
         }
     }
 }
+
+var pens_seen: [8]struct { e: flitz.Event, pen: ?flitz.event.Pen, pressure: f32 } = undefined;
+var pens_count: usize = 0;
+fn notePen(_: *flitz.Widget, e: flitz.Event) bool {
+    if (e == .push or e == .drag or e == .release or e == .move) {
+        pens_seen[pens_count] = .{ .e = e, .pen = app.current.pen, .pressure = app.current.pressure() };
+        pens_count += 1;
+    }
+    return e != .shortcut;
+}
+
+test "the pen of a tablet" {
+    const Pen = flitz.event.Pen;
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
+    defer window.destroy();
+    const w: *flitz.Widget = try .create(&window.group, .init(0, 0, 200, 100), "");
+    const usual = w.vtable;
+    defer w.vtable = usual;
+    var noting = usual.*;
+    noting.handle = notePen;
+    w.vtable = &noting;
+    try window.show();
+    pens_count = 0;
+    const soft: Pen = .{ .pressure = 0.25, .tilt_x = 10 };
+    const hard: Pen = .{ .pressure = 0.75, .is_eraser = true };
+    try s.headless.post(window, .{ .pointer_enter = .{ .x = 5, .y = 5 } });
+    try s.headless.post(window, .{ .button = .{ .at = .{ .x = 5, .y = 5, .pen = soft }, .button = .left, .down = true, .time_ms = 0 } });
+    // It does not have to move.
+    try s.headless.post(window, .{ .pointer_move = .{ .x = 5, .y = 5, .pen = hard } });
+    try s.headless.post(window, .{ .button = .{ .at = .{ .x = 5, .y = 5, .pen = .{} }, .button = .left, .down = false, .time_ms = 9 } });
+    // And now the mouse.
+    try s.headless.click(window, 8, 8);
+    try app.check();
+    try expectEqual(6, pens_count);
+    for ([_]struct { flitz.Event, ?Pen, f32 }{ .{ .push, soft, 0.25 }, .{ .drag, hard, 0.75 }, .{ .release, .{}, 0 }, .{ .move, null, 0 }, .{ .push, null, 1 }, .{ .release, null, 0 } }, pens_seen[0..6]) |wanted, seen| {
+        try expectEqual(wanted[0], seen.e);
+        try expectEqual(wanted[1], seen.pen);
+        try expectEqual(wanted[2], seen.pressure);
+    }
+}

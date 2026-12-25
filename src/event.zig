@@ -344,6 +344,17 @@ pub const Shortcut = struct {
 /// without one may ignore it.
 pub const Clipboard = enum { clipboard, primary };
 
+/// How the pen of a tablet is held.
+pub const Pen = struct {
+    /// From 0 to 1. Zero while it is only near the tablet.
+    pressure: f32 = 0,
+    /// In degrees, from -90 to 90: to the right and towards the user. Zero if it is upright, or if that is not known.
+    tilt_x: f32 = 0,
+    tilt_y: f32 = 0,
+    /// The other end of it.
+    is_eraser: bool = false,
+};
+
 /// Valid while a widget handles an event. x and y are relative to it.
 pub const State = struct {
     x: i32 = 0,
@@ -354,6 +365,8 @@ pub const State = struct {
     dx: f32 = 0,
     dy: f32 = 0,
     modifiers: Modifiers = .{},
+    /// For what a pen does as the mouse. Null if it is the mouse itself.
+    pen: ?Pen = null,
     /// One bit per held mouse button.
     buttons: u8 = 0,
     button: Button = .left,
@@ -370,6 +383,12 @@ pub const State = struct {
     files: []const []const u8 = &.{},
     /// Where what is dragged is from, if that is a widget of this program.
     dragged_from: ?*Widget = null,
+
+    /// How hard the pen is pressed, from 0 to 1. For the mouse 1 while a button is held, or else 0.
+    pub fn pressure(s: *const State) f32 {
+        if (s.pen) |p| return p.pressure;
+        return if (s.buttons != 0) 1 else 0;
+    }
 
     /// The key with what is held, such as to let the user choose one. Null if it is only shift or the like.
     pub fn shortcut(s: *const State) ?Shortcut {

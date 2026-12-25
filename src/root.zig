@@ -137,5 +137,6 @@ test {
     // Only what needs no SDL or Xlib.
     _ = @import("Sdl3.zig");
     _ = @import("X11.zig");
+    _ = @import("X11Pens.zig");
     _ = @import("tests.zig");
 }

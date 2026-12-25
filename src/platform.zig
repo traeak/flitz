@@ -419,7 +419,8 @@ pub const Incoming = union(enum) {
     /// Closes the menu that is open.
     grab_lost,
 
-    pub const Pointer = struct { x: i32, y: i32, modifiers: event.Modifiers = .{} };
+    /// The pen of a tablet is the mouse, too, but tells more.
+    pub const Pointer = struct { x: i32, y: i32, modifiers: event.Modifiers = .{}, pen: ?event.Pen = null };
 };
 
 /// Not typed yet, such as sounds that are going to be Chinese or Japanese characters.

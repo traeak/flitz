@@ -41,6 +41,7 @@ picture_cursor: ?*sdl.Cursor = null,
 /// What another program drops, until all of it is there.
 dropped_files: std.ArrayList([]const u8) = .empty,
 dropped_text: std.ArrayList(u8) = .empty,
+pens: Pens = .{},
 /// Opened for the first GpuView.
 gpu_device: ?*anyopaque = null,
 /// When SDL last said that all keys were released, in nanoseconds.
@@ -732,9 +733,83 @@ fn wait(context: *anyopaque, timeout_ns: ?u64) Error!void {
     // One at a time, as a menu or dialog has its own loop that takes some. It
     // ends when those are done that were there, so that drawing gets its turn.
     while (sdl.SDL_PollEvent(&e)) b.dispatch(&e);
+    if (b.pens.takeHeld()) |held| b.dispatchFrom(&held.event, held.pen);
 }
 
+/// The pens of tablets. SDL also sends what they do as events of the mouse, but only after those comes how hard the pen is
+/// pressed. So they are held back until something else comes, or nothing.
+const Pens = struct {
+    /// SDL only tells what has changed.
+    list: [8]struct { id: u32 = 0, pen: event.Pen = .{} } = @splat(.{}),
+    /// Which one told something last.
+    last: usize = 0,
+    held: ?sdl.Event = null,
+
+    const Held = struct { event: sdl.Event, pen: ?event.Pen };
+
+    fn takeHeld(p: *Pens) ?Held {
+        const e = p.held orelse return null;
+        p.held = null;
+        return .{ .event = e, .pen = p.list[p.last].pen };
+    }
+
+    /// True if there is nothing more to do with it. Those before it go first.
+    fn take(p: *Pens, e: *const sdl.Event) bool {
+        switch (e.type) {
+            sdl.EVENT_PEN_PROXIMITY_IN...sdl.EVENT_PEN_AXIS => {
+                // All of them begin like this one.
+                p.choose(e.pen_axis.which);
+                const pen = &p.list[p.last].pen;
+                pen.is_eraser = e.pen_axis.pen_state & sdl.PEN_INPUT_ERASER_TIP != 0;
+                if (e.type != sdl.EVENT_PEN_AXIS) return true;
+                switch (e.pen_axis.axis) {
+                    0 => pen.pressure = std.math.clamp(e.pen_axis.value, 0, 1),
+                    1 => pen.tilt_x = std.math.clamp(e.pen_axis.value, -90, 90),
+                    2 => pen.tilt_y = std.math.clamp(e.pen_axis.value, -90, 90),
+                    else => return true,
+                }
+                // It is only pressed harder and does not move.
+                if (p.held == null) p.held = .{ .motion = .{
+                    .type = sdl.EVENT_MOUSE_MOTION,
+                    .reserved = 0,
+                    .timestamp = e.pen_axis.timestamp,
+                    .window_id = e.pen_axis.window_id,
+                    .which = sdl.PEN_MOUSEID,
+                    .state = 0,
+                    .x = e.pen_axis.x,
+                    .y = e.pen_axis.y,
+                    .xrel = 0,
+                    .yrel = 0,
+                } };
+                return true;
+            },
+            sdl.EVENT_MOUSE_MOTION, sdl.EVENT_MOUSE_BUTTON_DOWN, sdl.EVENT_MOUSE_BUTTON_UP => {
+                if (e.motion.which != sdl.PEN_MOUSEID) return false;
+                p.held = e.*;
+                return true;
+            },
+            else => return false,
+        }
+    }
+
+    fn choose(p: *Pens, id: u32) void {
+        for (p.list, 0..) |v, i| if (v.id == id) {
+            p.last = i;
+            return;
+        };
+        p.last = for (p.list, 0..) |v, i| {
+            if (v.id == 0) break i;
+        } else (p.last + 1) % p.list.len;
+        p.list[p.last] = .{ .id = id };
+    }
+};
+
 fn dispatch(b: *Sdl3, e: *const sdl.Event) void {
+    if (e.type != sdl.EVENT_PEN_AXIS) if (b.pens.takeHeld()) |held| b.dispatchFrom(&held.event, held.pen);
+    if (!b.pens.take(e)) b.dispatchFrom(e, null);
+}
+
+fn dispatchFrom(b: *Sdl3, e: *const sdl.Event, pen: ?event.Pen) void {
     if (e.type == b.wake_type) {
         b.woken.store(false, .release);
         return;
@@ -761,7 +836,7 @@ fn dispatch(b: *Sdl3, e: *const sdl.Event) void {
     const repeated = b.trackKey(e);
     const s = b.find(id) orelse return;
     const window = s.window;
-    const incoming: platform.Incoming = switch (e.type) {
+    var incoming: platform.Incoming = switch (e.type) {
         sdl.EVENT_WINDOW_EXPOSED => .{ .expose = .sized(s.rect.w, s.rect.h) },
         sdl.EVENT_WINDOW_MOVED, sdl.EVENT_WINDOW_RESIZED => return b.checkRect(s),
         // Another number of pixels, so all of it is drawn again.
@@ -826,6 +901,11 @@ fn dispatch(b: *Sdl3, e: *const sdl.Event) void {
         sdl.EVENT_MOUSE_WHEEL => .{ .wheel = .{ .at = at(b.unitsOf(s), e.wheel.mouse_x, e.wheel.mouse_y), .dx = e.wheel.x, .dy = -e.wheel.y } },
         else => return,
     };
+    switch (incoming) {
+        .pointer_move => |*p| p.pen = pen,
+        .button => |*v| v.at.pen = pen,
+        else => {},
+    }
     app.dispatch(window, incoming);
 }
 
@@ -1039,6 +1119,60 @@ fn keypad(c: u8) event.Key {
     return @fromBackingInt(@intCast(@as(u32, 0xff80) + c));
 }
 
+test Pens {
+    const expectEqual = std.testing.expectEqual;
+    var p: Pens = .{};
+    var moved: sdl.Event = .{ .padding = @splat(0) };
+    moved.motion.type = sdl.EVENT_MOUSE_MOTION;
+    try expectEqual(false, p.take(&moved));
+    try std.testing.expect(p.takeHeld() == null);
+
+    var pen: sdl.Event = .{ .padding = @splat(0) };
+    pen.pen_axis.which = 5;
+    pen.pen_axis.window_id = 3;
+    pen.type = sdl.EVENT_PEN_PROXIMITY_IN;
+    try expectEqual(true, p.take(&pen));
+    // It moves, and then tells how hard it is pressed.
+    moved.motion.which = sdl.PEN_MOUSEID;
+    moved.motion.x = 40;
+    try expectEqual(true, p.take(&moved));
+    pen.type = sdl.EVENT_PEN_AXIS;
+    for ([_]f32{ 0.5, 20, -120, 0.7 }, 0..) |v, axis| {
+        pen.pen_axis.axis = @intCast(axis);
+        pen.pen_axis.value = v;
+        try expectEqual(true, p.take(&pen));
+    }
+    var held = p.takeHeld().?;
+    try expectEqual(40, held.event.motion.x);
+    try expectEqual(event.Pen{ .pressure = 0.5, .tilt_x = 20, .tilt_y = -90 }, held.pen.?);
+    try std.testing.expect(p.takeHeld() == null);
+    // Pressed harder at the same place.
+    pen.pen_axis.axis = 0;
+    pen.pen_axis.value = 0.75;
+    pen.pen_axis.x = 41;
+    try expectEqual(true, p.take(&pen));
+    held = p.takeHeld().?;
+    try expectEqual(sdl.EVENT_MOUSE_MOTION, held.event.type);
+    try expectEqual(3, held.event.motion.window_id);
+    try expectEqual(41, held.event.motion.x);
+    try expectEqual(0.75, held.pen.?.pressure);
+    // Another one, and then the first one again, of which nothing is told that has not changed.
+    pen.pen_axis.which = 6;
+    pen.pen_axis.pen_state = sdl.PEN_INPUT_ERASER_TIP;
+    pen.type = sdl.EVENT_PEN_PROXIMITY_IN;
+    _ = p.take(&pen);
+    moved.type = sdl.EVENT_MOUSE_BUTTON_DOWN;
+    try expectEqual(true, p.take(&moved));
+    held = p.takeHeld().?;
+    try expectEqual(sdl.EVENT_MOUSE_BUTTON_DOWN, held.event.type);
+    try expectEqual(event.Pen{ .is_eraser = true }, held.pen.?);
+    pen.pen_axis.which = 5;
+    pen.pen_axis.pen_state = 0;
+    _ = p.take(&pen);
+    try expectEqual(true, p.take(&moved));
+    try expectEqual(event.Pen{ .pressure = 0.75, .tilt_x = 20, .tilt_y = -90 }, p.takeHeld().?.pen.?);
+}
+
 test translate {
     const expectEqual = std.testing.expectEqual;
     try expectEqual(event.Key.char('a'), translate('a', false, "A"));
@@ -1110,6 +1244,10 @@ const sdl = struct {
     const WINDOW_FULLSCREEN = 0x1;
     const WINDOW_MINIMIZED = 0x40;
     const WINDOW_MAXIMIZED = 0x80;
+    const EVENT_PEN_PROXIMITY_IN = 0x1300;
+    const EVENT_PEN_AXIS = 0x1307;
+    const PEN_INPUT_ERASER_TIP = 1 << 30;
+    const PEN_MOUSEID: u32 = 0xfffffffe;
     const EVENT_KEY_DOWN = 0x300;
     const EVENT_KEY_UP = 0x301;
     const EVENT_TEXT_EDITING = 0x302;
@@ -1178,6 +1316,18 @@ const sdl = struct {
         xrel: f32,
         yrel: f32,
     };
+    const PenAxisEvent = extern struct {
+        type: u32,
+        reserved: u32,
+        timestamp: u64,
+        window_id: WindowId,
+        which: u32,
+        pen_state: u32,
+        x: f32,
+        y: f32,
+        axis: c_uint,
+        value: f32,
+    };
     const MouseButtonEvent = extern struct {
         type: u32,
         reserved: u32,
@@ -1225,6 +1375,7 @@ const sdl = struct {
         motion: MouseMotionEvent,
         button: MouseButtonEvent,
         wheel: MouseWheelEvent,
+        pen_axis: PenAxisEvent,
         padding: [128]u8,
     };
 

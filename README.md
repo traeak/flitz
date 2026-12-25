@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -601,6 +601,27 @@ With Wayland neither works: the place is null, and `moveMouse` returns false. A 
 are. The X11 backend on a Wayland desktop cannot tell if the desktop follows it: `moveMouse` may do nothing and still return true.
 
 See examples/pointer.zig.
+
+### Pens
+
+The pen of a tablet does all that the mouse does. A widget that draws can ask how it is held:
+
+```zig
+.push, .drag => {
+    const width = 1 + 10 * flitz.app.current.pressure();
+    if (flitz.app.current.pen) |pen| if (pen.is_eraser) return erase();
+```
+
+`pressure()` is from 0 to 1, and always 1 while a button of the mouse is held. `pen` is null for the mouse; it also has the
+tilt.
+
+- Nothing has to be switched on, as with `enable_tablet_events()` of FLTK 2. A pen can be plugged in at any time.
+- The tilt is in degrees from -90 to 90, and not a part of the most that the tablet knows, as in FLTK 2.
+- When the pen only presses harder and does not move, SDL sends that as another `drag`. With X11 that depends on the driver.
+- The X11 backend needs libXi for it. Without that the pen is a mouse.
+- It was tested with events made by hand, but not yet with a real tablet.
+
+See examples/pen.zig.
 
 ## Preferences
 
