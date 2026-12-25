@@ -11,6 +11,8 @@ const std = @import("std");
 const app = @import("app.zig");
 const event = @import("event.zig");
 const platform = @import("platform.zig");
+const FileChooser = @import("FileChooser.zig");
+const Portal = @import("Portal.zig");
 const GpuView = @import("GpuView.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const Monitor = @import("Monitor.zig");
@@ -42,6 +44,9 @@ picture_cursor: ?*sdl.Cursor = null,
 dropped_files: std.ArrayList([]const u8) = .empty,
 dropped_text: std.ArrayList(u8) = .empty,
 pens: Pens = .{},
+/// While the user is asked for files, by SDL or by the desktop.
+question: ?*Question = null,
+portal: ?*Portal = null,
 /// Opened for the first GpuView.
 gpu_device: ?*anyopaque = null,
 /// When SDL last said that all keys were released, in nanoseconds.
@@ -116,6 +121,7 @@ pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
         .monitors = monitors,
         .mouse = mouse,
         .moveMouse = moveMouse,
+        .file_dialog = .{ .open = openFileDialog, .close = closeFileDialog },
         .screen = screenAt,
         .wait = wait,
         .wake = wake,
@@ -726,6 +732,9 @@ fn wait(context: *anyopaque, timeout_ns: ?u64) Error!void {
     var ms: i32 = if (app.damaged) 0 else if (timeout_ns) |ns| std.math.lossyCast(i32, (ns +| 999_999) / 1_000_000) else -1;
     // Such a press is no event. With Wayland it cannot be found out at all.
     if (b.grabbed and !b.is_wayland and (ms < 0 or 25 < ms)) ms = 25;
+    // SDL only looks for the answer when it is asked for events, and that is no event, either.
+    if (b.question != null and (ms < 0 or 50 < ms)) ms = 50;
+    defer if (b.question) |q| q.look();
     defer b.checkButtons();
     var e: sdl.Event = undefined;
     if (!sdl.SDL_WaitEventTimeout(&e, ms)) return;
@@ -734,6 +743,164 @@ fn wait(context: *anyopaque, timeout_ns: ?u64) Error!void {
     // ends when those are done that were there, so that drawing gets its turn.
     while (sdl.SDL_PollEvent(&e)) b.dispatch(&e);
     if (b.pens.takeHeld()) |held| b.dispatchFrom(&held.event, held.pen);
+}
+
+// The dialog for files
+
+/// SDL can also ask the portal, but it does not tell which filter was chosen, cannot close the dialog, and waits for ever
+/// if the portal ends. So its own way is for Windows and macOS.
+const has_portal = switch (@import("builtin").os.tag) {
+    .windows, .macos => false,
+    else => true,
+};
+
+/// The name of a window for the portal. The property for Wayland is not there if the desktop cannot do that.
+fn portalName(b: *Sdl3, handle: ?platform.Handle, buffer: *[256]u8) []const u8 {
+    const s = b.get(handle orelse return "") orelse return "";
+    const props = sdl.SDL_GetWindowProperties(s.sdl_window);
+    const name = if (b.is_wayland)
+        std.fmt.bufPrint(buffer, "wayland:{s}", .{sdl.SDL_GetStringProperty(props, "SDL.window.wayland.xdg_toplevel_export_handle", null) orelse return ""})
+    else x11: {
+        const id = sdl.SDL_GetNumberProperty(props, "SDL.window.x11.window", 0);
+        if (id <= 0) return "";
+        break :x11 std.fmt.bufPrint(buffer, "x11:{x}", .{@as(u64, @intCast(id))});
+    };
+    return name catch "";
+}
+
+/// SDL may call back from another thread, and after nobody wants to know any more. So this belongs to the callback
+/// until that has come. If it never comes this is never freed.
+const Question = struct {
+    /// Used by one thread after the other.
+    arena: std.heap.ArenaAllocator,
+    state: std.atomic.Value(State) = .init(.open),
+    filters: []sdl.DialogFileFilter = &.{},
+    answer: platform.FileAnswer = .failed,
+
+    const State = enum(u8) { open, answered, forgotten };
+
+    fn free(q: *Question) void {
+        q.arena.deinit();
+        std.heap.c_allocator.destroy(q);
+    }
+
+    /// Whoever comes second frees it.
+    fn answered(data: ?*anyopaque, list: ?[*:null]const ?[*:0]const u8, filter: c_int) callconv(.c) void {
+        const q: *Question = @ptrCast(@alignCast(data.?));
+        if (list) |all| q.answer = q.copy(std.mem.span(all), filter) catch .failed;
+        if (q.state.cmpxchgStrong(.open, .answered, .acq_rel, .acquire) != null) q.free();
+    }
+
+    fn copy(q: *Question, list: []const ?[*:0]const u8, filter: c_int) error{OutOfMemory}!platform.FileAnswer {
+        if (list.len == 0) return .canceled;
+        const paths = try q.arena.allocator().alloc([]const u8, list.len);
+        for (paths, list) |*to, path| to.* = try q.arena.allocator().dupe(u8, std.mem.span(path.?));
+        return .{ .chosen = .{ .paths = paths, .filter = if (0 <= filter and filter < q.filters.len) @intCast(filter) else null } };
+    }
+
+    fn look(q: *Question) void {
+        if (q.state.load(.acquire) == .answered) FileChooser.answer(q.answer);
+    }
+
+    fn forget(q: *Question) void {
+        if (q.state.cmpxchgStrong(.open, .forgotten, .acq_rel, .acquire) != null) q.free();
+    }
+};
+
+fn openFileDialog(context: *anyopaque, question: *const platform.FileQuestion) Error!bool {
+    const b = from(context);
+    if (has_portal) {
+        var buffer: [256]u8 = undefined;
+        b.portal = try .open(b.gpa, question, b.portalName(question.parent, &buffer));
+        return b.portal != null;
+    }
+    const q = try std.heap.c_allocator.create(Question);
+    q.* = .{ .arena = .init(std.heap.c_allocator) };
+    errdefer q.free();
+    const a = q.arena.allocator();
+    q.filters = try a.alloc(sdl.DialogFileFilter, question.filters.len);
+    for (q.filters, question.filters) |*to, f| to.* = .{
+        .name = try a.dupeSentinel(u8, f.label, 0),
+        // The other dialog can do it.
+        .pattern = try extensions(a, f.pattern) orelse {
+            q.free();
+            return false;
+        },
+    };
+    const props = sdl.SDL_CreateProperties();
+    // SDL has copied what it needs of them.
+    defer sdl.SDL_DestroyProperties(props);
+    if (0 < q.filters.len) {
+        _ = sdl.SDL_SetPointerProperty(props, "SDL.filedialog.filters", q.filters.ptr);
+        _ = sdl.SDL_SetNumberProperty(props, "SDL.filedialog.nfilters", @intCast(q.filters.len));
+    }
+    if (question.parent) |h| if (b.get(h)) |s| {
+        _ = sdl.SDL_SetPointerProperty(props, "SDL.filedialog.window", s.sdl_window);
+    };
+    const directory = question.directory;
+    // With a separator at the end it is a directory.
+    const between = if (std.fs.path.isSep(directory[directory.len - 1])) "" else std.fs.path.sep_str;
+    const place = try std.mem.concatWithSentinel(a, u8, &.{ directory, between, if (question.kind == .save) question.name else "" }, 0);
+    _ = sdl.SDL_SetStringProperty(props, "SDL.filedialog.location", place);
+    _ = sdl.SDL_SetBooleanProperty(props, "SDL.filedialog.many", question.kind == .open_many);
+    if (0 < question.title.len) _ = sdl.SDL_SetStringProperty(props, "SDL.filedialog.title", try a.dupeSentinel(u8, question.title, 0));
+    if (question.accept_label) |label| _ = sdl.SDL_SetStringProperty(props, "SDL.filedialog.accept", try withoutMnemonic(a, label));
+    b.question = q;
+    sdl.SDL_ShowFileDialogWithProperties(switch (question.kind) {
+        .open, .open_many => 0,
+        .save => 1,
+        .directory => 2,
+    }, Question.answered, q, props);
+    return true;
+}
+
+/// SDL cannot close its own. What the user chooses there does not matter any more.
+fn closeFileDialog(context: *anyopaque) void {
+    const b = from(context);
+    if (has_portal) if (b.portal) |p| p.close();
+    b.portal = null;
+    if (b.question) |q| q.forget();
+    b.question = null;
+}
+
+/// SDL knows nothing else, as in "png;jpg", or "*" for all. Null if the pattern is something else.
+fn extensions(a: std.mem.Allocator, pattern: []const u8) error{OutOfMemory}!?[:0]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (try @import("files.zig").expand(a, pattern) orelse return null) |p| {
+        if (std.mem.eql(u8, p, "*")) return "*";
+        if (p.len < 3 or !std.mem.startsWith(u8, p, "*.")) return null;
+        for (p[2..]) |c| switch (c) {
+            'a'...'z', 'A'...'Z', '0'...'9', '-', '_', '.' => {},
+            else => return null,
+        };
+        if (0 < out.items.len) try out.append(a, ';');
+        try out.appendSlice(a, p[2..]);
+    }
+    return try out.toOwnedSliceSentinel(a, 0);
+}
+
+/// The text of a label without what "&" does.
+fn withoutMnemonic(a: std.mem.Allocator, label: []const u8) error{OutOfMemory}![:0]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < label.len) : (i += 1) {
+        if (label[i] == '&') {
+            i += 1;
+            if (label.len <= i) break;
+        }
+        try out.append(a, label[i]);
+    }
+    return out.toOwnedSliceSentinel(a, 0);
+}
+
+test extensions {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("png;jpg;tar.gz", (try extensions(a, "*.{png,jpg,tar.gz}")).?);
+    try std.testing.expectEqualStrings("*", (try extensions(a, "*")).?);
+    for ([_][]const u8{ "", "*.", "a*.c", "*.[ch]", "Makefile", "{*.c,Makefile}", "*.?" }) |p| try std.testing.expectEqual(null, try extensions(a, p));
+    try std.testing.expectEqualStrings("Save & go", try withoutMnemonic(a, "&Save && go&"));
 }
 
 /// The pens of tablets. SDL also sends what they do as events of the mouse, but only after those comes how hard the pen is
@@ -1428,6 +1595,10 @@ const sdl = struct {
     extern fn SDL_QuitSubSystem(u32) void;
     extern fn SDL_GetCurrentVideoDriver() ?[*:0]const u8;
 
+    const DialogFileFilter = extern struct { name: [*:0]const u8, pattern: [*:0]const u8 };
+    const DialogFileCallback = fn (?*anyopaque, ?[*:null]const ?[*:0]const u8, c_int) callconv(.c) void;
+    extern fn SDL_ShowFileDialogWithProperties(c_uint, *const DialogFileCallback, ?*anyopaque, PropertiesId) void;
+
     extern fn SDL_CreateProperties() PropertiesId;
     extern fn SDL_DestroyProperties(PropertiesId) void;
     extern fn SDL_SetPointerProperty(PropertiesId, [*:0]const u8, ?*anyopaque) bool;
@@ -1435,6 +1606,10 @@ const sdl = struct {
     extern fn SDL_SetNumberProperty(PropertiesId, [*:0]const u8, i64) bool;
     extern fn SDL_SetBooleanProperty(PropertiesId, [*:0]const u8, bool) bool;
     extern fn SDL_GetBooleanProperty(PropertiesId, [*:0]const u8, bool) bool;
+
+    extern fn SDL_GetNumberProperty(PropertiesId, [*:0]const u8, i64) i64;
+    extern fn SDL_GetStringProperty(PropertiesId, [*:0]const u8, ?[*:0]const u8) ?[*:0]const u8;
+    extern fn SDL_GetWindowProperties(*sdl.Window) PropertiesId;
 
     extern fn SDL_CreateWindowWithProperties(PropertiesId) ?*sdl.Window;
     extern fn SDL_DestroyWindow(*sdl.Window) void;

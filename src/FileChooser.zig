@@ -12,6 +12,8 @@
 //!     defer result.deinit();
 //!     open(result.path());
 //!
+//! With use_system it asks with the dialog of the system instead, where there is one.
+//!
 //! In the name field the user can also type a path, "~" for the home directory,
 //! or a pattern such as *.zig to see only those files.
 
@@ -37,6 +39,7 @@ const Window = @import("Window.zig");
 const dialog = @import("dialog.zig");
 const files = @import("files.zig");
 const layouts = @import("Layout.zig");
+const platform = @import("platform.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const row = layouts.row;
 const column = layouts.column;
@@ -68,6 +71,10 @@ pub const Options = struct {
     /// Such as "Import". If null it depends on the kind.
     accept_label: ?[]const u8 = null,
 };
+
+/// If ask() uses the dialog of the system. Where there is none it is this one as before. The system decides about
+/// the preview and the places, and always asks before a file is replaced.
+pub var use_system: bool = false;
 
 /// Shown below the home directory, for favorites of the program or the user.
 /// They must stay valid while there is a chooser.
@@ -440,7 +447,8 @@ fn addPlace(f: *FileChooser, label: []const u8, path: []const u8) Error!void {
     i.widget.callback.data = kept;
 }
 
-fn setFilters(f: *FileChooser, arena: std.mem.Allocator, wanted: []const Filter, first: usize) Error!void {
+/// With one for all files.
+fn completeFilters(arena: std.mem.Allocator, wanted: []const Filter) error{OutOfMemory}![]Filter {
     var all: std.ArrayList(Filter) = .empty;
     var has_all = false;
     for (wanted) |w| {
@@ -448,7 +456,11 @@ fn setFilters(f: *FileChooser, arena: std.mem.Allocator, wanted: []const Filter,
         try all.append(arena, .{ .label = try arena.dupe(u8, w.label), .pattern = try arena.dupe(u8, w.pattern) });
     }
     if (!has_all) try all.append(arena, .{ .label = try arena.dupe(u8, texts.all_files), .pattern = "*" });
-    f.filters = all.items;
+    return all.items;
+}
+
+fn setFilters(f: *FileChooser, arena: std.mem.Allocator, wanted: []const Filter, first: usize) Error!void {
+    f.filters = try completeFilters(arena, wanted);
     for (f.filters) |w| {
         const i: *Item = try .create(&f.filter_menu.group, w.label, null);
         i.widget.flags.raw_label = true;
@@ -498,10 +510,14 @@ fn begin(f: *FileChooser, wanted: ?[]const u8) Error!void {
 
 /// The caller owns the result. Relative paths begin in the current directory.
 fn absolute(f: *const FileChooser, gpa: std.mem.Allocator, path: []const u8) error{OutOfMemory}![]u8 {
+    return absoluteFrom(gpa, f.directory, path);
+}
+
+fn absoluteFrom(gpa: std.mem.Allocator, directory: []const u8, path: []const u8) error{OutOfMemory}![]u8 {
     if (0 < path.len and path[0] == '~' and (path.len == 1 or std.fs.path.isSep(path[1]))) if (files.home()) |home| {
         return std.fs.path.resolveAlloc(gpa, &.{ home, std.mem.trimStart(u8, path[1..], "/\\") });
     };
-    return std.fs.path.resolveAlloc(gpa, &.{ f.directory, path });
+    return std.fs.path.resolveAlloc(gpa, &.{ directory, path });
 }
 
 /// Shows another directory, or fails and stays in the old one.
@@ -1020,6 +1036,11 @@ pub const Result = struct {
 
 /// Waits until the user has chosen. Null for cancel.
 pub fn ask(title: []const u8, options: Options) app.Error!?Result {
+    if (use_system) switch (try askSystem(title, options)) {
+        .none => {},
+        .canceled => return null,
+        .chosen => |result| return result,
+    };
     const window: *Window = try .create(0, 0, title);
     defer window.destroy();
     const f: *FileChooser = try .create(&window.group, .{}, options);
@@ -1031,6 +1052,103 @@ pub fn ask(title: []const u8, options: Options) app.Error!?Result {
     errdefer arena.deinit();
     const paths = try copyPaths(arena.allocator(), f.paths);
     return .{ .arena = arena, .paths = paths, .filter = f.filter() };
+}
+
+// The dialog of the system
+
+const Asking = struct {
+    arena: std.mem.Allocator,
+    answer: ?platform.FileAnswer = null,
+};
+var asking: ?*Asking = null;
+
+const SystemResult = union(enum) { none, canceled, chosen: Result };
+
+fn askSystem(title: []const u8, options: Options) app.Error!SystemResult {
+    // A timeout may ask for something else while the user is choosing.
+    if (asking != null) return .none;
+    const system = app.backend.vtable.file_dialog orelse return .none;
+    var arena: std.heap.ArenaAllocator = .init(app.gpa);
+    var keep = false;
+    defer if (!keep) arena.deinit();
+    const a = arena.allocator();
+    const filters = try completeFilters(a, options.filters);
+    const first = @min(options.filter, filters.len - 1);
+    const question: platform.FileQuestion = .{
+        .kind = options.kind,
+        .title = title,
+        .directory = try firstDirectory(a, options.directory),
+        .name = std.fs.path.basename(options.name),
+        .accept_label = options.accept_label,
+        .filters = if (filters.len == 1 or options.kind == .directory) &.{} else filters,
+        .filter = first,
+        .parent = askingWindow(),
+    };
+
+    var state: Asking = .{ .arena = a };
+    asking = &state;
+    defer asking = null;
+    // Never shown, so nothing can close it. It only keeps input from the others.
+    const blocker: *Window = try .create(1, 1, "");
+    defer blocker.destroy();
+    if (!try system.open(app.backend.context, &question)) return .none;
+    defer system.close(app.backend.context);
+    {
+        const saved = app.modal();
+        app.setModal(blocker.widget());
+        defer app.setModal(saved);
+        while (state.answer == null and app.modal() == blocker.widget() and !app.exitingModal()) try app.wait(null);
+    }
+    switch (state.answer orelse .canceled) {
+        .failed => return .none,
+        .canceled => return .canceled,
+        .chosen => |c| {
+            const path = c.paths[0];
+            LastDirectory.set(if (options.kind == .directory) path else std.fs.path.dirname(path) orelse path);
+            keep = true;
+            return .{ .chosen = .{ .arena = arena, .paths = c.paths, .filter = if (c.filter) |i| @min(i, filters.len - 1) else first } };
+        },
+    }
+}
+
+/// For backends: what came of a platform.FileDialog. Copies it.
+pub fn answer(given: platform.FileAnswer) void {
+    const a = asking orelse return;
+    if (a.answer != null) return;
+    a.answer = switch (given) {
+        .failed, .canceled => given,
+        .chosen => |c| chosen: {
+            for (c.paths) |path| if (!std.fs.path.isAbsolute(path)) break :chosen .failed;
+            if (c.paths.len == 0) break :chosen .canceled;
+            const paths = copyPaths(a.arena, c.paths) catch |err| {
+                app.fail(err);
+                break :chosen .canceled;
+            };
+            break :chosen .{ .chosen = .{ .paths = paths, .filter = c.filter } };
+        },
+    };
+}
+
+/// Where the chooser would begin, see begin().
+fn firstDirectory(arena: std.mem.Allocator, wanted: ?[]const u8) error{OutOfMemory}![]const u8 {
+    const cwd: ?[]const u8 = std.Io.Dir.cwd().realPathFileAlloc(app.io, ".", arena) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => null,
+    };
+    const base = cwd orelse files.home() orelse "/";
+    for ([_]?[]const u8{ wanted, LastDirectory.get(), cwd, files.home() }) |try_path| {
+        const path = try absoluteFrom(arena, base, try_path orelse continue);
+        if (files.kindOf(app.io, path) == .directory) return path;
+    }
+    return "/";
+}
+
+/// The dialog stays above this one.
+fn askingWindow() ?platform.Handle {
+    if (app.modal()) |m| if (m.topWindow()) |w| if (w.kind == .normal) if (w.handle) |h| return h;
+    return for (app.windows.items) |w| {
+        if (w.kind == .normal) break w.handle;
+    } else null;
 }
 
 fn closeWindow(w: *Widget, _: ?*anyopaque) void {

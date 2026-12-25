@@ -152,6 +152,7 @@ test {
     _ = @import("Sdl3.zig");
     _ = @import("X11.zig");
     _ = @import("X11Pens.zig");
+    _ = @import("Portal.zig");
     _ = ColorInput;
     _ = @import("tests.zig");
 }

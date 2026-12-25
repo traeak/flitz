@@ -107,6 +107,72 @@ fn endOfOption(p: []const u8) usize {
     return p.len;
 }
 
+/// The patterns without braces that together are this one. Null if there are too many.
+pub fn expand(arena: std.mem.Allocator, pattern: []const u8) error{OutOfMemory}!?[]const []const u8 {
+    var all: std.ArrayList([]const u8) = .empty;
+    return if (try expandInto(arena, &all, "", pattern)) all.items else null;
+}
+
+const most_expanded = 200;
+
+fn expandInto(arena: std.mem.Allocator, all: *std.ArrayList([]const u8), start: []const u8, p: []const u8) error{OutOfMemory}!bool {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(arena, start);
+    var i: usize = 0;
+    while (i < p.len) {
+        var end = i + 1;
+        switch (p[i]) {
+            '\\' => end = @min(p.len, i + 2),
+            '[' => end = if (std.mem.indexOfScalarPos(u8, p, @min(p.len, i + 2), ']')) |e| e + 1 else p.len,
+            // As in match().
+            ',', '|' => break,
+            '}' => {
+                i = end;
+                continue;
+            },
+            '{' => {
+                const inside = p[end..];
+                var last: usize = 0;
+                while (nextOption(inside[last..])) |n| last += n;
+                const after = inside[last + closing(inside[last..]) ..];
+                var at: usize = 0;
+                while (true) {
+                    const option = inside[at..][0..endOfOption(inside[at..])];
+                    if (!try expandInto(arena, all, out.items, try std.mem.concat(arena, u8, &.{ option, after }))) return false;
+                    at += nextOption(inside[at..]) orelse return true;
+                }
+            },
+            else => {},
+        }
+        try out.appendSlice(arena, p[i..end]);
+        i = end;
+    }
+    if (most_expanded <= all.items.len) return false;
+    try all.append(arena, out.items);
+    return true;
+}
+
+test expand {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][2][]const u8{
+        .{ "*.zig", "*.zig" },
+        .{ "*.{png,jpg}", "*.png *.jpg" },
+        .{ "{a,b|c}{1,2}x", "a1x a2x b1x b2x c1x c2x" },
+        .{ "a{b,c{d,e}}f", "abf acdf acef" },
+        .{ "\\{a[{]\\,", "\\{a[{]\\," },
+        .{ "a{,b}", "a ab" },
+        .{ "a{b", "ab" },
+        .{ "a}b,c", "ab" },
+    }) |v| {
+        const all = (try expand(a, v[0])).?;
+        try std.testing.expectEqualStrings(v[1], try std.mem.join(a, " ", all));
+    }
+    try std.testing.expectEqual(null, try expand(a, "{a,b}" ++ "{a,b}" ++ "{a,b}" ++ "{a,b}" ++ "{a,b}" ++ "{a,b}" ++ "{a,b}" ++ "{a,b}"));
+    for ([_][]const u8{ "", "{", "{a,", "\\", "[", "[a", "a{b{" }) |p| _ = try expand(a, p);
+}
+
 /// Ignores case, and compares numbers by their value: a2 comes before a10.
 pub fn lessThan(a: []const u8, b: []const u8) bool {
     return order(a, b) == .lt;

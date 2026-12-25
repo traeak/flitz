@@ -14,6 +14,7 @@ const GpuView = @import("GpuView.zig");
 const files = @import("files.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const Monitor = @import("Monitor.zig");
+const Portal = @import("Portal.zig");
 const X11Pens = @import("X11Pens.zig");
 const Surface = @import("Surface.zig");
 const Window = @import("Window.zig");
@@ -45,6 +46,8 @@ dragged_files: std.ArrayList(u8) = .empty,
 drag_out: DragOut = .{},
 drag_in: DragIn = .{},
 dropping: Transfer = .{},
+/// While it asks the user for files.
+portal: ?*Portal = null,
 /// When the user last did something with the mouse.
 time: x.Time = x.CurrentTime,
 /// Which keys are down, to tell when one repeats.
@@ -312,6 +315,7 @@ pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
         .monitors = monitors,
         .mouse = mouse,
         .moveMouse = moveMouse,
+        .file_dialog = .{ .open = openFileDialog, .close = closeFileDialog },
         .screen = screenAt,
         .wait = wait,
         .wake = wake,
@@ -337,6 +341,20 @@ fn ignoreError(_: *x.Display, _: *anyopaque) callconv(.c) c_int {
 
 fn from(context: *anyopaque) *X11 {
     return @ptrCast(@alignCast(context));
+}
+
+fn openFileDialog(context: *anyopaque, question: *const platform.FileQuestion) Error!bool {
+    const b = from(context);
+    var buffer: [32]u8 = undefined;
+    const parent = if (question.parent) |h| std.fmt.bufPrint(&buffer, "x11:{x}", .{@backingInt(h)}) catch unreachable else "";
+    b.portal = try .open(b.gpa, question, parent);
+    return b.portal != null;
+}
+
+fn closeFileDialog(context: *anyopaque) void {
+    const b = from(context);
+    if (b.portal) |p| p.close();
+    b.portal = null;
 }
 
 fn deinit(context: *anyopaque) void {

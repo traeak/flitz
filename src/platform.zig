@@ -20,6 +20,7 @@ const Image = @import("image.zig").Image;
 const Monitor = @import("Monitor.zig");
 const Surface = @import("Surface.zig");
 const Window = @import("Window.zig");
+const FileChooser = @import("FileChooser.zig");
 const event = @import("event.zig");
 
 pub const Error = error{ OutOfMemory, BackendFailed };
@@ -305,6 +306,8 @@ pub const VTable = struct {
     mouse: ?*const fn (*anyopaque) ?Place = null,
     /// False if the system does not let programs do that. What it moves to is told as if the user did it.
     moveMouse: ?*const fn (*anyopaque, Place) bool = null,
+    /// The dialog of the system for files. There is only one at a time. Null if there is none.
+    file_dialog: ?FileDialog = null,
     /// The part of the screen around this point that menus may cover.
     screen: *const fn (*anyopaque, x: i32, y: i32) Rectangle,
     /// Dispatches what has arrived. If nothing has, waits until something
@@ -357,6 +360,40 @@ pub const Gpu = union(enum) {
         visual: *anyopaque,
         depth: c_int,
     };
+};
+
+/// For the dialog of the system. All of it stays valid until that is closed.
+pub const FileQuestion = struct {
+    kind: FileChooser.Kind,
+    title: []const u8,
+    /// Absolute, and it exists.
+    directory: []const u8,
+    /// Without a directory.
+    name: []const u8,
+    /// If null the system has its own. An "&" is before the letter for the keyboard.
+    accept_label: ?[]const u8,
+    /// Empty if there is nothing to choose from. See files.match for the patterns.
+    filters: []const FileChooser.Filter,
+    filter: usize,
+    /// The window that asks.
+    parent: ?Handle,
+};
+
+pub const FileAnswer = union(enum) {
+    /// There is no such dialog after all.
+    failed,
+    canceled,
+    /// The paths are absolute. The filter is null if the system does not tell.
+    chosen: struct { paths: []const []const u8, filter: ?usize = null },
+};
+
+pub const FileDialog = struct {
+    /// Returns at once. False if the system has none that can do this. Otherwise it calls FileChooser.answer() once,
+    /// from wait().
+    open: *const fn (*anyopaque, *const FileQuestion) Error!bool,
+    /// Always comes after an open() that was true. If there was no answer the user is not asked any more, as far as
+    /// the system can do that, and there must be none later.
+    close: *const fn (*anyopaque) void,
 };
 
 /// What is dragged and dropped.

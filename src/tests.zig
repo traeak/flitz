@@ -16306,3 +16306,200 @@ test "a progress bar that is busy" {
     try expectEqual(blue, window.surface.at(20, 10));
     try expect(!p.is_waiting);
 }
+
+const SystemDialogTest = struct {
+    s: Setup,
+    window: *flitz.Window,
+    button: *flitz.Button,
+    answer: ?flitz.platform.FileAnswer = null,
+    /// What was asked, copied.
+    question: ?flitz.platform.FileQuestion = null,
+    seen: u32 = 0,
+
+    fn run(data: ?*anyopaque) void {
+        const t: *@This() = @ptrCast(@alignCast(data.?));
+        t.seen += 1;
+        t.question = t.s.headless.file_question.?.*;
+        const a = t.answer orelse return app.exitModal();
+        flitz.FileChooser.answer(a);
+        // Only the first one counts.
+        flitz.FileChooser.answer(.canceled);
+    }
+    fn ask(t: *@This(), options: flitz.FileChooser.Options, a: ?flitz.platform.FileAnswer) !?flitz.FileChooser.Result {
+        t.answer = a;
+        try app.addTimeout(0, .{ .function = run, .data = t });
+        const result = try flitz.FileChooser.ask("Files", options);
+        try expectEqual(null, t.s.headless.file_question);
+        try expectEqual(null, app.modal());
+        return result;
+    }
+};
+
+test "the dialog of the system for files" {
+    const Chooser = flitz.FileChooser;
+    var t: SystemDialogTest = .{ .s = undefined, .window = undefined, .button = undefined };
+    try t.s.start();
+    defer flitz.deinit();
+    t.window = try .create(200, 100, "test");
+    defer t.window.destroy();
+    _ = try flitz.Button.create(&t.window.group, .init(10, 10, 80, 25), "One");
+    t.button = try .create(&t.window.group, .init(10, 40, 80, 25), "Two");
+    t.button.widget.setCallback(countCall, null);
+    try t.window.show();
+    try t.s.headless.post(t.window, .focus_in);
+    try app.check();
+    app.setFocus(&t.button.widget);
+    t.s.headless.has_file_dialog = true;
+    Chooser.use_system = true;
+    defer Chooser.use_system = false;
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const here = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(here);
+    const paths = [_][]const u8{ try std.fs.path.join(testing.allocator, &.{ here, "a.png" }), "/b.png" };
+    defer testing.allocator.free(paths[0]);
+    const filters = [_]Chooser.Filter{ .{ .label = "Pictures", .pattern = "*.{png,jpg}" }, .{ .label = "Zig", .pattern = "*.zig" } };
+
+    const chosen = (try t.ask(.{ .kind = .open_many, .directory = here, .filters = &filters, .filter = 9 }, .{ .chosen = .{ .paths = &paths, .filter = 1 } })).?;
+    defer chosen.deinit();
+    try expectEqual(2, chosen.paths.len);
+    try testing.expectEqualStrings(paths[0], chosen.path());
+    try testing.expectEqualStrings("/b.png", chosen.paths[1]);
+    try expectEqual(1, chosen.filter);
+    try expectEqual(t.window.handle, t.question.?.parent);
+    try expectEqual(2, t.question.?.filter);
+    // The keyboard is back where it was.
+    try expectEqual(&t.button.widget, app.focus());
+
+    // Without a directory it begins where the last file was. A system that does not tell the filter has that of the start.
+    const again = (try t.ask(.{ .filters = &filters }, .{ .chosen = .{ .paths = paths[0..1] } })).?;
+    defer again.deinit();
+    try expectEqual(0, again.filter);
+
+    try expectEqual(null, try t.ask(.{ .kind = .save, .name = "dir/x.txt" }, .canceled));
+    try expectEqual(null, try t.ask(.{}, .{ .chosen = .{ .paths = &.{} } }));
+    // As when a timeout ends it.
+    try expectEqual(null, try t.ask(.{}, null));
+    try expectEqual(5, t.seen);
+}
+
+const AskedTest = struct {
+    s: *Setup,
+    window: *flitz.Window,
+    wants: []const u8,
+    kind: enum { question, input, second, own },
+    fn run(data: ?*anyopaque) void {
+        const t: *@This() = @ptrCast(@alignCast(data.?));
+        t.look() catch |err| std.debug.panic("{}", .{err});
+    }
+    fn look(t: *@This()) !void {
+        const Chooser = flitz.FileChooser;
+        const q = t.s.headless.file_question.?;
+        switch (t.kind) {
+            .question => {
+                try testing.expectEqualStrings(t.wants, q.directory);
+                try testing.expectEqualStrings("x.txt", q.name);
+                try testing.expectEqualStrings("Files", q.title);
+                // All files alone are nothing to choose from.
+                try expectEqual(0, q.filters.len);
+                Chooser.answer(.canceled);
+            },
+            .input => {
+                // The windows are drawn, but get nothing.
+                try t.s.headless.click(t.window, 20, 50);
+                try t.s.headless.post(t.window, .{ .key = .{ .key = .escape, .down = true } });
+                try t.s.headless.post(t.window, .close);
+                try app.check();
+                try expectEqual(0, calls);
+                try expect(t.window.isShown());
+                // Nor does the escape key end it.
+                try expect(!app.exitingModal());
+                try expect(app.modal() != null);
+                Chooser.answer(.canceled);
+            },
+            .second => {
+                // Another one meanwhile is that of flitz.
+                try app.addTimeout(0, .{ .function = closeOwn });
+                try expectEqual(null, try Chooser.ask("Second", .{}));
+                try expectEqual(q, t.s.headless.file_question.?);
+                Chooser.answer(.canceled);
+            },
+            .own => {
+                try app.addTimeout(0, .{ .function = closeOwn });
+                Chooser.answer(.failed);
+            },
+        }
+    }
+    fn closeOwn(_: ?*anyopaque) void {
+        calls += 1;
+        const own = app.modal().?.topWindow().?;
+        if (!own.isShown()) std.debug.panic("not the own chooser", .{});
+        own.hide();
+    }
+};
+
+test "while the system asks for files" {
+    const Chooser = flitz.FileChooser;
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
+    defer window.destroy();
+    const button: *flitz.Button = try .create(&window.group, .init(10, 40, 80, 25), "Push");
+    button.widget.setCallback(countCall, null);
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    s.headless.has_file_dialog = true;
+    Chooser.use_system = true;
+    defer Chooser.use_system = false;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const here = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(here);
+
+    calls = 0;
+    var t: AskedTest = .{ .s = &s, .window = window, .wants = here, .kind = .question };
+    const callback: app.Callback = .{ .function = AskedTest.run, .data = &t };
+    try app.addTimeout(0, callback);
+    try expectEqual(null, try Chooser.ask("Files", .{ .kind = .save, .directory = here, .name = "dir/x.txt" }));
+    // One that is not there is not passed on.
+    const file = try std.fs.path.join(testing.allocator, &.{ here, "x.txt" });
+    defer testing.allocator.free(file);
+    const last = (try answerWith(file)).?;
+    last.deinit();
+    try app.addTimeout(0, callback);
+    try expectEqual(null, try Chooser.ask("Files", .{ .kind = .save, .directory = "/not/there", .name = "x.txt" }));
+
+    t.kind = .input;
+    try app.addTimeout(0, callback);
+    try expectEqual(null, try Chooser.ask("Files", .{}));
+    try s.headless.click(window, 20, 50);
+    try app.check();
+    try expectEqual(1, calls);
+
+    // If it turns out that there is none the own chooser opens.
+    for ([_]@TypeOf(t.kind){ .second, .own }) |kind| {
+        calls = 0;
+        t.kind = kind;
+        try app.addTimeout(0, callback);
+        try expectEqual(null, try Chooser.ask("Files", .{}));
+        try expectEqual(1, calls);
+    }
+    calls = 0;
+    s.headless.has_file_dialog = false;
+    try app.addTimeout(0, .{ .function = AskedTest.closeOwn });
+    try expectEqual(null, try Chooser.ask("Files", .{}));
+    try expectEqual(1, calls);
+}
+
+var answer_path: []const u8 = "";
+fn answerPath(_: ?*anyopaque) void {
+    flitz.FileChooser.answer(.{ .chosen = .{ .paths = &.{answer_path} } });
+}
+fn answerWith(path: []const u8) !?flitz.FileChooser.Result {
+    answer_path = path;
+    try app.addTimeout(0, .{ .function = answerPath });
+    return flitz.FileChooser.ask("Files", .{});
+}

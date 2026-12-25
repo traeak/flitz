@@ -5,7 +5,7 @@
 
 //! Windows that ask for something: messages, a color, a font and files.
 //!   choosers files DIRECTORY, choosers color, choosers font and choosers message open one of
-//!   them at once.
+//!   them at once. The check button uses the dialogs of the system for files.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -50,6 +50,10 @@ fn call(comptime function: fn () anyerror!void) fn (*flitz.Widget, ?*anyopaque) 
             function() catch |err| flitz.app.fail(if (err == error.OutOfMemory) error.OutOfMemory else error.BackendFailed);
         }
     }.callback;
+}
+
+fn systemChanged(w: *flitz.Widget, _: ?*anyopaque) void {
+    flitz.FileChooser.use_system = w.flags.state;
 }
 
 fn open() !void {
@@ -133,11 +137,13 @@ pub fn main(process: std.process.Init) !void {
         b.widget.setCallback(callback, null);
         cell.* = fixed(b);
     }
+    const system: *flitz.Button = try .createCheck(g, .{}, "Files with the dialog of the s&ystem");
+    system.widget.setCallback(systemChanged, null);
     sample = try .create(g, .{}, "");
     sample.wanted = .{ .w = 60, .h = 20 };
     try sample.setStyle(.color, color.color.?);
     status = try .createOutput(g, .{}, "Answer:");
     status.columns = 40;
-    try g.setLayout(column(&.{ grow(column(&cells)), fixed(row(&.{ grow(status), fixed(sample) })) }), .{});
+    try g.setLayout(column(&.{ grow(column(&cells)), fixed(system), fixed(row(&.{ grow(status), fixed(sample) })) }), .{});
     try common.run(window);
 }

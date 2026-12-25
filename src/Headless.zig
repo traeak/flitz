@@ -56,6 +56,11 @@ gpu_open: usize = 0,
 gpu_whole: Rectangle = .{},
 gpu_seen: Rectangle = .{},
 
+/// If FileChooser finds a dialog of the system.
+has_file_dialog: bool = false,
+/// What the open one asks. Call FileChooser.answer(), such as from a timeout.
+file_question: ?*const platform.FileQuestion = null,
+
 const Posted = struct { window: *Window, incoming: platform.Incoming };
 
 pub fn init(gpa: std.mem.Allocator, io: std.Io) Headless {
@@ -87,6 +92,7 @@ pub fn backend(h: *Headless) platform.Backend {
         .monitors = monitorsOf,
         .mouse = mouse,
         .moveMouse = moveMouse,
+        .file_dialog = .{ .open = openFileDialog, .close = closeFileDialog },
         .screen = screen,
         .wait = wait,
         .wake = wake,
@@ -113,6 +119,17 @@ fn deinit(context: *anyopaque) void {
     h.queue.deinit(h.gpa);
     h.gpa.free(h.mask.pixels);
     for (&h.clipboards.values) |*text| text.deinit(h.gpa);
+}
+
+fn openFileDialog(context: *anyopaque, question: *const platform.FileQuestion) Error!bool {
+    const h = from(context);
+    if (!h.has_file_dialog) return false;
+    h.file_question = question;
+    return true;
+}
+
+fn closeFileDialog(context: *anyopaque) void {
+    from(context).file_question = null;
 }
 
 fn setClipboard(context: *anyopaque, which: event.Clipboard, text: []const u8) Error!void {

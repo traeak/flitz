@@ -99,6 +99,13 @@ size and date sort the files. The name field completes names (except for saving)
 and takes paths, `~` and patterns such as `*.zig`. Saving asks before it replaces a
 file. Paths in the result are always absolute. See examples/choosers.zig.
 
+With `FileChooser.use_system = true` it asks with the dialog of the system instead. On Linux and BSD that is the one of
+the desktop, such as GNOME or KDE, which programs reach through D-Bus and xdg-desktop-portal; the library for D-Bus is
+only loaded then. On Windows and macOS SDL opens it, so that needs the SDL3 backend. Where there is no such dialog
+the chooser of flitz opens as before. The result is the same, but the system decides about places and previews, and always asks
+before it replaces a file. Filters on Windows and macOS are for the ends of names only, such as `*.{png,jpg}`; with others it
+is the chooser of flitz there. A program can only close the dialog early on Linux and BSD.
+
 With `FileChooser.favorites = &prefs` the user can add directories to the places, and
 the Preferences (see below) remember them. Without that there is no check button for it.
 
@@ -1102,7 +1109,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
 - Images other than PNG, GIF and JPEG, such as BMP and XPM.
-- The choosers of the system, such as the one of Windows.
+- The choosers of the system for colors and fonts. The one for files is there, but has not been tried on Windows and macOS.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,
   often 16 MB) to other programs. Pasting and dropping has no such limit.
 - Dragging pictures out that are not files, and dragging to windows
