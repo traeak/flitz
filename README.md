@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -563,6 +563,26 @@ title bar and the edges. `Window.default_icon` is the icon of all windows and `w
 of one. The `class` in the options of `flitz.init` should be the name of the program's
 .desktop file, or else some desktops show another icon and do not group its windows. See
 examples/window.zig.
+
+### Monitors
+
+```zig
+var buffer: flitz.Monitor.Buffer = undefined;
+for (flitz.Monitor.list(&buffer)) |m| std.debug.print("{any}\n", .{m.rect}); // The main one is the first.
+const here = flitz.Monitor.of(window);
+try window.setFullscreenOn(flitz.Monitor.main());
+try window.centerOn(here);
+```
+
+`rect` is where a monitor is, in the same places as windows, `work` leaves out the panels of the desktop, and `scale` is how many
+pixels a unit has there. `Monitor.at` finds one from a point and `Monitor.all` is the rectangle around all of them.
+
+- They are looked up each time, as the user may change them. There is no event for that.
+- The density in dots per inch and the depth, which FLTK 2 had, are left out.
+- With X11 the desktop only tells the work area of all monitors together, so `work` can be too large for some.
+- With Wayland the system decides where windows go. Filling a chosen monitor was not tested there.
+
+See examples/monitors.zig.
 
 ## Preferences
 

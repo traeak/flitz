@@ -858,7 +858,7 @@ pub fn dispatch(window: *Window, incoming: platform.Incoming) void {
     switch (incoming) {
         .close => if (!outsideModal(window.widget())) window.widget().doCallback(),
         .rect => |r| window.systemMoved(r),
-        .state => |new| window.state = new,
+        .state => |new| window.stateChanged(new),
         .expose => |r| window.exposed(r),
         .focus_in => {
             focus_window = window;

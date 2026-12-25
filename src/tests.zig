@@ -849,6 +849,30 @@ test "choice" {
     try app.check();
     try expectEqual(2, choice.value().?);
     try expectEqual(2, calls);
+
+    // Opened with a key: the system then tells that the mouse is elsewhere, which is no reason to go away from the item.
+    // If the user really moves it, that counts, also when it comes into the menu.
+    for ([_]enum { stays, moves, comes_in }{ .stays, .moves, .comes_in }, [_]usize{ 1, 0, 2 }, 0..) |what, wanted, i| {
+        choice.setValue(0);
+        try expect(choice.widget().takeFocus());
+        // It was elsewhere before.
+        try s.headless.post(window, .pointer_leave);
+        try s.headless.post(window, .{ .key = .{ .key = .space, .down = true, .text = " " } });
+        try s.headless.post(window, .{ .pointer_enter = .{ .x = -50, .y = -50 - 10 * @as(i32, @intCast(i)) } });
+        switch (what) {
+            .stays => {},
+            .moves => try s.headless.post(window, .{ .pointer_move = .{ .x = -50, .y = -90 } }),
+            .comes_in => {
+                try s.headless.post(window, .pointer_leave);
+                try s.headless.post(window, .{ .pointer_enter = .{ .x = 110, .y = 112 + 2 * 18 } });
+            },
+        }
+        if (what != .comes_in) try s.headless.post(window, .{ .key = .{ .key = .down, .down = true } });
+        try s.headless.post(window, .{ .key = .{ .key = .enter, .down = true } });
+        try app.check();
+        try expectEqual(wanted, choice.value().?);
+        try expect(!s.headless.grabbed);
+    }
 }
 
 fn closeAll(w: *flitz.Widget, _: ?*anyopaque) void {
@@ -14664,4 +14688,153 @@ test "boxes and lines that are set" {
         try expectEqual(5, c.line.width);
         try expect(c.line.dashes == .dot);
     }
+}
+
+test "monitors, and windows that go to one of them" {
+    const Monitor = flitz.Monitor;
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    var buffer: Monitor.Buffer = undefined;
+    // One if the backend knows nothing else.
+    try expectEqual(1, Monitor.list(&buffer).len);
+    try expectEqual(flitz.Rectangle.sized(1920, 1080), Monitor.main().rect);
+    try expectEqual(flitz.Rectangle.sized(1920, 1080), Monitor.main().work);
+
+    // One to the left of the main one, and a higher one to the right.
+    s.headless.monitors = &.{
+        .{ .rect = .sized(1000, 800), .work = .init(0, 30, 1000, 770) },
+        .{ .rect = .init(-600, 100, 600, 400), .work = .init(-600, 30, 5000, 5000), .scale = 2 },
+        .{ .rect = .init(1100, -100, 900, 1200), .work = .init(0, 30, 1000, 770) },
+    };
+    const list = Monitor.list(&buffer);
+    try expectEqual(3, list.len);
+    // Only what is on it, and all of it if nothing is.
+    try expectEqual(flitz.Rectangle.init(-600, 100, 600, 400), list[1].work);
+    try expectEqual(list[2].rect, list[2].work);
+    try expectEqual(2, list[1].scale);
+    try expectEqual(flitz.Rectangle.init(-600, -100, 2600, 1200), Monitor.all());
+    // The last one is beside all of them, and nearer to the second.
+    for ([_][2]i32{ .{ 0, 0 }, .{ 999, 799 }, .{ -1, 300 }, .{ 1100, 0 }, .{ 1040, 300 }, .{ 1060, 300 }, .{ -5000, 9000 } }, [_]usize{ 0, 0, 1, 2, 0, 2, 1 }) |p, i|
+        try expectEqual(list[i].rect, Monitor.at(p[0], p[1]).rect);
+    try expectEqual(list[1].rect, Monitor.at(std.math.minInt(i32), 0).rect);
+
+    // Before it is shown.
+    const window: *flitz.Window = try .create(200, 100, "test");
+    defer window.destroy();
+    try window.centerOn(list[0]);
+    try expect(window.placed);
+    try expectEqual(flitz.Rectangle.init(400, 365, 200, 100), window.widget().rect);
+    try window.setFullscreenOn(list[1]);
+    try expectEqual(flitz.Rectangle.init(-400, 250, 200, 100), window.widget().rect);
+    try expectEqual(.fullscreen, window.state);
+    try window.show();
+    try expectEqual(.fullscreen, s.headless.state);
+    try s.headless.post(window, .{ .state = .fullscreen });
+    try s.headless.post(window, .{ .rect = list[1].rect });
+    try app.check();
+    try expectEqual(list[1].rect, Monitor.of(window).rect);
+
+    // Already there, so nothing happens. Then on another one, with the size it had when it was normal.
+    s.headless.state = .normal;
+    try window.setFullscreenOn(list[1]);
+    try expectEqual(.normal, s.headless.state);
+    // The system has to make it normal before it can be moved.
+    s.headless.state = .minimized;
+    try window.setFullscreenOn(list[2]);
+    try expectEqual(.normal, s.headless.state);
+    try expectEqual(list[1].rect, window.widget().rect);
+    try s.headless.post(window, .{ .state = .normal });
+    try app.check();
+    try expectEqual(flitz.Rectangle.init(1450, 450, 200, 100), window.widget().rect);
+    // And then to move it. First it may come back to its old place.
+    for ([_]flitz.Rectangle{ .init(-400, 250, 200, 100), .init(1454, 474, 200, 100) }, [_]flitz.platform.State{ .normal, .fullscreen }) |r, state| {
+        try expectEqual(.normal, s.headless.state);
+        // Told twice, which means nothing.
+        try s.headless.post(window, .{ .state = .normal });
+        try app.check();
+        try expectEqual(.normal, s.headless.state);
+        try s.headless.post(window, .{ .rect = r });
+        try app.check();
+        try expectEqual(state, s.headless.state);
+    }
+    try expect(window.next_place == null);
+    try s.headless.post(window, .{ .state = .fullscreen });
+    try s.headless.post(window, .{ .rect = list[2].rect });
+    try app.check();
+    try window.centerOn(list[0]);
+    try s.headless.post(window, .{ .state = .normal });
+    try app.check();
+    try expectEqual(.normal, s.headless.state);
+    try expectEqual(flitz.Rectangle.init(400, 365, 200, 100), window.widget().rect);
+    // Something else was wanted before that.
+    try s.headless.post(window, .{ .state = .maximized });
+    try app.check();
+    try window.centerOn(list[2]);
+    window.setState(.normal);
+    try s.headless.post(window, .{ .state = .normal });
+    try app.check();
+    try expectEqual(flitz.Rectangle.init(400, 365, 200, 100), window.widget().rect);
+
+    // Not all desktops tell that it has moved.
+    try window.setFullscreenOn(list[1]);
+    try expectEqual(.normal, s.headless.state);
+    for (0..100) |_| {
+        if (s.headless.state == .fullscreen) break;
+        try app.wait(0.1);
+    } else return error.TestUnexpectedResult;
+    // Something else is wanted before that.
+    s.headless.state = .normal;
+    try window.setFullscreenOn(list[2]);
+    try expect(window.next_place != null);
+    try window.centerOn(list[0]);
+    try expect(window.next_place == null);
+    try app.wait(0.4);
+    try expectEqual(.normal, s.headless.state);
+    // Or it is destroyed.
+    const brief: *flitz.Window = try .create(100, 100, "brief");
+    try brief.show();
+    try app.check();
+    try brief.setFullscreenOn(list[1]);
+    try expect(brief.next_place != null);
+    brief.widget().destroy();
+    try app.wait(0.4);
+    // It may be closed meanwhile.
+    s.headless.state = .normal;
+    try window.setFullscreenOn(list[2]);
+    try expect(window.next_place != null);
+    window.hide();
+    try expect(window.next_place == null);
+    try app.wait(0.4);
+    try expectEqual(.normal, window.state);
+    try window.show();
+    try app.check();
+
+    // The user has made it larger before. One that is too large keeps its title on the monitor.
+    try s.headless.post(window, .{ .rect = .init(0, 0, 700, 300) });
+    try app.check();
+    try window.centerOn(list[1]);
+    try expectEqual(flitz.Rectangle.init(-600, 150, 700, 300), window.widget().rect);
+    // If it never was normal it gets a part of the monitor, but not less than it needs.
+    try s.headless.post(window, .{ .state = .maximized });
+    try app.check();
+    window.normal_size = null;
+    window.known_limits.min_w = 500;
+    try window.centerOn(list[1]);
+    try s.headless.post(window, .{ .state = .normal });
+    try app.check();
+    try expectEqual(flitz.Rectangle.init(-550, 167, 500, 266), window.widget().rect);
+    // As large as its contents if it has no size yet.
+    const other: *flitz.Window = try .create(0, 0, "other");
+    defer other.destroy();
+    const field: *flitz.Input = try .create(&other.group, .{}, "");
+    try other.group.setLayout(flitz.layout.column(&.{flitz.layout.fixed(field)}), .{});
+    try other.setFullscreenOn(list[0]);
+    const r = other.widget().rect;
+    try expect(!r.isEmpty());
+    try expect(@abs(r.centerX() - 500) <= 1 and @abs(r.centerY() - 415) <= 1);
+    // Not for those inside of others.
+    const inside: *flitz.Window = try .createInside(&window.group, .init(1, 2, 20, 20), "");
+    try inside.setFullscreenOn(list[0]);
+    try expectEqual(flitz.Rectangle.init(1, 2, 20, 20), inside.widget().rect);
 }

@@ -48,6 +48,8 @@ chosen: ?*Widget = null,
 /// Menus that open below the pointer should not think that it moved.
 last_x: i32,
 last_y: i32,
+/// Opened with a key, and nothing came from the mouse since then. Where it is may not be known yet.
+only_keys: bool,
 
 pub var active: ?*Popup = null;
 
@@ -62,6 +64,7 @@ pub fn run(menu: *Menu, anchor: Rectangle) Error!?*Widget {
         .anchor = anchor,
         .last_x = app.current.x_root,
         .last_y = app.current.y_root,
+        .only_keys = app.current.buttons == 0,
     };
     if (menu.group.focus_index) |i| if (i < menu.group.children.items.len) {
         p.index[0] = i;
@@ -216,7 +219,14 @@ pub fn handle(p: *Popup, e: event.Event) bool {
             if (p.inBar() and at.level == 0 and p.index[0] == at.index) p.finished = true;
             p.select(at.level, at.index);
         },
-        .move, .enter, .drag => p.track(),
+        .move, .enter, .drag => {
+            defer p.only_keys = false;
+            // The system tells where the mouse is once the menu has it. Nobody moved it.
+            if (e == .enter and p.only_keys) {
+                p.last_x = app.current.x_root;
+                p.last_y = app.current.y_root;
+            } else p.track();
+        },
         .release => {
             const was_opening = p.opening;
             p.opening = false;

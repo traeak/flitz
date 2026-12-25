@@ -19,6 +19,7 @@ const Style = @import("Style.zig");
 const Surface = @import("Surface.zig");
 const Widget = @import("Widget.zig");
 const boxes = @import("boxes.zig");
+const Monitor = @import("Monitor.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const Window = @This();
 
@@ -53,6 +54,10 @@ system_rect: Rectangle = .{},
 
 /// Use setState() to change it. The user may do that, too.
 state: platform.State = .normal,
+/// How large it was before it became something else than normal.
+normal_size: ?Rectangle = null,
+/// See centerOn(). Only while it still has to become normal, or to come to the monitor that it is going to fill.
+next_place: ?struct { rect: Rectangle, fills: bool, is_moving: bool = false } = null,
 /// Set this before showing the window. Without one the user cannot move or close it,
 /// except with keys.
 has_frame: bool = true,
@@ -266,6 +271,7 @@ fn close(w: *Window) void {
     }
     for (w.group.children.items) |child| _ = child.send(.hide);
     w.handle = null;
+    w.forgetPlace();
     const index = std.mem.indexOfScalar(*Window, app.windows.items, w).?;
     _ = app.windows.orderedRemove(index);
     w.widget().throwFocus();
@@ -330,11 +336,93 @@ pub fn setLimits(w: *Window, limits: platform.SizeLimits) void {
 /// back a minimized window.
 pub fn setState(w: *Window, state: platform.State) void {
     if (w.kind != .normal or w.widget().parent != null) return;
+    w.keepSize();
+    w.forgetPlace();
     const h = w.handle orelse {
         w.state = state;
         return;
     };
     if (app.backend.vtable.setState) |set| set(app.backend.context, h, state);
+}
+
+fn keepSize(w: *Window) void {
+    const r = w.widget().rect;
+    if (w.state == .normal and !r.isEmpty()) w.normal_size = .sized(r.w, r.h);
+}
+
+/// Puts the window in the middle of this one, not on the panels. It becomes normal for that. Works before it is shown,
+/// too. Like setState() it is only a wish, and with Wayland windows cannot choose their place.
+pub fn centerOn(w: *Window, monitor: Monitor) Error!void {
+    try w.moveTo(monitor, false);
+}
+
+fn moveTo(w: *Window, monitor: Monitor, fills: bool) Error!void {
+    const base = w.widget();
+    if (w.kind != .normal or base.parent != null) return;
+    w.forgetPlace();
+    if (base.rect.isEmpty()) try base.fit();
+    w.keepSize();
+    const m = monitor.work;
+    const least = w.known_limits;
+    const size: Rectangle = if (w.state == .normal)
+        base.rect
+    else
+        w.normal_size orelse .sized(@max(least.min_w, @divTrunc(m.w * 2, 3)), @max(least.min_h, @divTrunc(m.h * 2, 3)));
+    // Its title should be there even if it is larger.
+    const r: Rectangle = .init(m.x + @max(0, @divTrunc(m.w - size.w, 2)), m.y + @max(0, @divTrunc(m.h - size.h, 2)), size.w, size.h);
+    if (w.state != .normal) {
+        w.setState(.normal);
+        if (w.handle != null) {
+            // Before that the system may not move it.
+            w.next_place = .{ .rect = r, .fills = fills };
+            return;
+        }
+    }
+    w.putAt(r, fills);
+}
+
+fn putAt(w: *Window, r: Rectangle, fills: bool) void {
+    const stays = w.system_rect.eql(r);
+    w.widget().resize(r);
+    w.placed = true;
+    if (w.handle) |h| if (!stays) {
+        w.system_rect = r;
+        app.backend.vtable.setRect(app.backend.context, h, r);
+        // It fills the monitor that it is on, and some desktops take a while to move it.
+        if (fills) if (app.addTimeout(0.3, .{ .function = moveIsOver, .data = w })) |_| {
+            w.next_place = .{ .rect = r, .fills = true, .is_moving = true };
+            return;
+        } else |_| {};
+    };
+    if (fills) w.setState(.fullscreen);
+}
+
+/// Or nobody tells.
+fn moveIsOver(data: ?*anyopaque) void {
+    const w: *Window = @ptrCast(@alignCast(data.?));
+    w.setState(.fullscreen);
+}
+
+fn forgetPlace(w: *Window) void {
+    const next = w.next_place orelse return;
+    if (next.is_moving) app.removeTimeout(.{ .function = moveIsOver, .data = w });
+    w.next_place = null;
+}
+
+/// The system or the user has changed it.
+pub fn stateChanged(w: *Window, state: platform.State) void {
+    w.state = state;
+    if (state != .normal) return;
+    const next = w.next_place orelse return;
+    if (next.is_moving) return;
+    w.next_place = null;
+    w.putAt(next.rect, next.fills);
+}
+
+/// Like setState(.fullscreen), but on this one, and not where the window is. It comes back there, too.
+pub fn setFullscreenOn(w: *Window, monitor: Monitor) Error!void {
+    if (w.state == .fullscreen and w.handle != null and w.widget().rect.eql(monitor.rect)) return;
+    try w.moveTo(monitor, true);
 }
 
 /// For the title bar and lists of windows, if the desktop shows any there. 64 by 64 pixels
@@ -372,6 +460,8 @@ fn handleWidget(base: *Widget, e: Event) bool {
 pub fn systemMoved(w: *Window, r: Rectangle) void {
     w.system_rect = r;
     w.widget().resize(r);
+    // Not when it only comes back to where it was.
+    if (w.next_place) |next| if (next.is_moving and next.rect.contains(r.centerX(), r.centerY())) w.setState(.fullscreen);
 }
 
 /// The surface still has the pixels, they only have to be shown again.

@@ -15,6 +15,7 @@ pub const backend = @import("build_options").backend;
 pub const Widget = @import("Widget.zig");
 pub const Group = @import("Group.zig");
 pub const Window = @import("Window.zig");
+pub const Monitor = @import("Monitor.zig");
 pub const Button = @import("Button.zig");
 pub const Input = @import("Input.zig");
 pub const Valuator = @import("Valuator.zig");

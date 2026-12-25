@@ -11,6 +11,7 @@ const app = @import("app.zig");
 const platform = @import("platform.zig");
 const event = @import("event.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
+const Monitor = @import("Monitor.zig");
 const Surface = @import("Surface.zig");
 const Window = @import("Window.zig");
 const Headless = @This();
@@ -28,6 +29,8 @@ clipboards: std.EnumArray(event.Clipboard, std.ArrayList(u8)) = .initFill(.empty
 grabbed: bool = false,
 cursor: platform.Cursor = .default,
 screen_rect: Rectangle = .sized(1920, 1080),
+/// If there are any they go before screen_rect.
+monitors: []const Monitor = &.{},
 /// Pixels per unit.
 scale: f32 = 1,
 /// What a window was last asked to be. Post a `state` to make it happen.
@@ -79,6 +82,7 @@ pub fn backend(h: *Headless) platform.Backend {
         .setIcon = setIcon,
         .setTextSpot = setTextSpot,
         .endComposing = endComposing,
+        .monitors = monitorsOf,
         .screen = screen,
         .wait = wait,
         .wake = wake,
@@ -142,8 +146,14 @@ fn endComposing(context: *anyopaque, _: platform.Handle) error{OutOfMemory}!?[]u
 fn setIcon(context: *anyopaque, _: platform.Handle, icon: *const @import("image.zig").Image) Error!void {
     from(context).icon_size = .sized(@intCast(icon.width), @intCast(icon.height));
 }
-fn screen(context: *anyopaque, _: i32, _: i32) Rectangle {
-    return from(context).screen_rect;
+fn screen(context: *anyopaque, x: i32, y: i32) Rectangle {
+    const h = from(context);
+    return if (0 < h.monitors.len) Monitor.at(x, y).work else h.screen_rect;
+}
+fn monitorsOf(context: *anyopaque, list: *Monitor.Buffer) usize {
+    const all = from(context).monitors;
+    @memcpy(list[0..all.len], all);
+    return all.len;
 }
 
 fn scaleOf(context: *anyopaque, _: ?platform.Handle) f32 {

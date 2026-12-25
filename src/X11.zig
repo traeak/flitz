@@ -13,6 +13,7 @@ const platform = @import("platform.zig");
 const GpuView = @import("GpuView.zig");
 const files = @import("files.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
+const Monitor = @import("Monitor.zig");
 const Surface = @import("Surface.zig");
 const Window = @import("Window.zig");
 const X11 = @This();
@@ -229,6 +230,8 @@ const Atoms = struct {
     _NET_WM_STATE_FULLSCREEN: x.Atom,
     _NET_WM_STATE_MAXIMIZED_VERT: x.Atom,
     _NET_WM_STATE_MAXIMIZED_HORZ: x.Atom,
+    _NET_WORKAREA: x.Atom,
+    _NET_CURRENT_DESKTOP: x.Atom,
 };
 
 pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
@@ -302,6 +305,7 @@ pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
         .endComposing = endComposing,
         .drag = drag,
         .gpu = gpuOf,
+        .monitors = monitors,
         .screen = screenAt,
         .wait = wait,
         .wake = wake,
@@ -1365,17 +1369,22 @@ fn versionOf(b: *X11, id: x.Id) x.Atom {
 }
 
 fn readAtoms(b: *X11, id: x.Id, property: x.Atom, buffer: []x.Atom) []x.Atom {
+    return b.readLongs(id, property, x.XA_ATOM, 0, buffer);
+}
+
+/// From the place `start` on, as many as fit.
+fn readLongs(b: *X11, id: x.Id, property: x.Atom, wanted: x.Atom, start: c_long, buffer: []c_ulong) []c_ulong {
     var kind: x.Atom = 0;
     var format: c_int = 0;
     var count: c_ulong = 0;
     var after: c_ulong = 0;
     var data: ?[*]u8 = null;
-    const status = x.XGetWindowProperty(b.display, id, property, 0, @intCast(buffer.len), 0, x.XA_ATOM, &kind, &format, &count, &after, &data);
+    const status = x.XGetWindowProperty(b.display, id, property, start, @intCast(buffer.len), 0, wanted, &kind, &format, &count, &after, &data);
     defer if (data) |d| {
         _ = x.XFree(d);
     };
-    if (status != 0 or kind != x.XA_ATOM or format != 32) return &.{};
-    const all: [*]const x.Atom = @ptrCast(@alignCast(data orelse return &.{}));
+    if (status != 0 or kind != wanted or format != 32) return &.{};
+    const all: [*]const c_ulong = @ptrCast(@alignCast(data orelse return &.{}));
     const n = @min(count, buffer.len);
     @memcpy(buffer[0..n], all[0..n]);
     return buffer[0..n];
@@ -1651,42 +1660,70 @@ const CursorPicture = struct {
 /// The monitor there, or all of them together without libXinerama.
 fn screenAt(context: *anyopaque, px: i32, py: i32) Rectangle {
     const b = from(context);
-    const n = x.XDefaultScreen(b.display);
-    const u = b.units;
-    const all: Rectangle = .sized(x.XDisplayWidth(b.display, n), x.XDisplayHeight(b.display, n));
-    const r = b.monitorAt(u.place(px), u.place(py)) orelse all;
-    // Only what is there as a whole.
-    const left = u.lengthBack(r.x);
-    const top = u.lengthBack(r.y);
-    return .init(left, top, u.pointBack(@floatFromInt(r.right())) - left, u.pointBack(@floatFromInt(r.bottom())) - top);
+    var buffer: [Monitor.most]Rectangle = undefined;
+    var best: Rectangle = undefined;
+    var least: i64 = std.math.maxInt(i64);
+    for (b.monitorRects(&buffer)) |r| {
+        const d = Monitor.distance(r, b.units.place(px), b.units.place(py));
+        if (least <= d) continue;
+        least = d;
+        best = r;
+    }
+    return b.units.insideBack(best);
 }
 
-/// Asks each time, as they may change. In pixels. If the point is between them it is the
-/// nearest one.
-fn monitorAt(b: *X11, px: i32, py: i32) ?Rectangle {
+fn monitors(context: *anyopaque, list: *Monitor.Buffer) usize {
+    const b = from(context);
+    var buffer: [Monitor.most]Rectangle = undefined;
+    const rects = b.monitorRects(&buffer);
+    const work = b.workArea();
+    for (rects, list[0..rects.len]) |r, *m| m.* = .{
+        .rect = b.units.insideBack(r),
+        .work = b.units.insideBack(if (work) |w| w.intersect(r) else r),
+        .scale = b.units.scale,
+    };
+    return rects.len;
+}
+
+/// In pixels, and at least one. Asks each time, as they may change.
+fn monitorRects(b: *X11, buffer: *[Monitor.most]Rectangle) []Rectangle {
+    const n = x.XDefaultScreen(b.display);
+    buffer[0] = .sized(x.XDisplayWidth(b.display, n), x.XDisplayHeight(b.display, n));
     const query = b.monitors_function orelse find: {
         b.monitors_function = @as(?*const x.XineramaQueryScreens, null);
         var library = for ([_][]const u8{ "libXinerama.so.1", "libXinerama.so" }) |name| {
             break std.DynLib.open(name) catch continue;
-        } else return null;
+        } else return buffer[0..1];
         b.monitors_function = library.lookup(*const x.XineramaQueryScreens, "XineramaQueryScreens");
         break :find b.monitors_function.?;
     };
     var count: c_int = 0;
-    const list = (query orelse return null)(b.display, &count) orelse return null;
+    const list = (query orelse return buffer[0..1])(b.display, &count) orelse return buffer[0..1];
     defer _ = x.XFree(list);
-    var best: ?Rectangle = null;
-    var least: i64 = std.math.maxInt(i64);
+    var found: usize = 0;
     for (list[0..@intCast(count)]) |m| {
-        const r: Rectangle = .init(m.x, m.y, m.width, m.height);
-        if (r.isEmpty()) continue;
-        const dx: i64 = @max(r.x - px, px - (r.right() - 1), 0);
-        const dy: i64 = @max(r.y - py, py - (r.bottom() - 1), 0);
-        if (least <= dx * dx + dy * dy) continue;
-        least = dx * dx + dy * dy;
-        best = r;
+        if (m.width <= 0 or m.height <= 0 or found == buffer.len) continue;
+        buffer[found] = .init(m.x, m.y, m.width, m.height);
+        found += 1;
     }
-    return best;
+    return buffer[0..@max(1, found)];
+}
+
+/// What the panels leave free on this desktop, of all monitors together. In pixels.
+fn workArea(b: *X11) ?Rectangle {
+    var one: [1]c_ulong = undefined;
+    const desktops = b.readLongs(b.root, b.atoms._NET_CURRENT_DESKTOP, x.XA_CARDINAL, 0, &one);
+    const desktop: c_long = if (0 < desktops.len) std.math.lossyCast(u16, desktops[0]) else 0;
+    var buffer: [4]c_ulong = undefined;
+    const v = b.readLongs(b.root, b.atoms._NET_WORKAREA, x.XA_CARDINAL, 4 * desktop, &buffer);
+    if (v.len < 4) return null;
+    const r: Rectangle = .init(short(v[0]), short(v[1]), short(v[2]), short(v[3]));
+    return if (r.isEmpty()) null else r;
+}
+
+/// Places in X11 have 16 bits.
+fn short(v: c_ulong) i32 {
+    return @as(i16, @truncate(@as(c_long, @bitCast(v))));
 }
 
 fn at(b: *const X11, px: c_int, py: c_int, state: c_uint) platform.Incoming.Pointer {

@@ -13,6 +13,7 @@ const event = @import("event.zig");
 const platform = @import("platform.zig");
 const GpuView = @import("GpuView.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
+const Monitor = @import("Monitor.zig");
 const Surface = @import("Surface.zig");
 const Window = @import("Window.zig");
 const Sdl3 = @This();
@@ -111,6 +112,7 @@ pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
         .setTextSpot = setTextSpot,
         .endComposing = endComposing,
         .gpu = gpuOf,
+        .monitors = monitors,
         .screen = screenAt,
         .wait = wait,
         .wake = wake,
@@ -643,6 +645,37 @@ fn checkButtons(b: *Sdl3) void {
     }
 }
 
+fn monitors(context: *anyopaque, list: *Monitor.Buffer) usize {
+    const b = from(context);
+    var count: c_int = 0;
+    const ids = sdl.SDL_GetDisplays(&count) orelse return 0;
+    defer sdl.SDL_free(ids);
+    const main = sdl.SDL_GetPrimaryDisplay();
+    const units = b.screenUnits();
+    var n: usize = 0;
+    for ([_]bool{ true, false }) |is_main| for (ids[0..@intCast(count)]) |id| {
+        if ((id == main) != is_main or n == list.len) continue;
+        var r: sdl.Rect = undefined;
+        if (!sdl.SDL_GetDisplayBounds(id, &r)) continue;
+        const rect = insideOf(units, r);
+        if (rect.isEmpty()) continue;
+        list[n] = .{
+            .rect = rect,
+            .work = if (sdl.SDL_GetDisplayUsableBounds(id, &r)) insideOf(units, r) else rect,
+            .scale = app.forced_scale orelse usable(usable(sdl.SDL_GetDisplayContentScale(id)) * densityOf(id)),
+        };
+        n += 1;
+    };
+    return n;
+}
+
+/// Only what is there as a whole.
+fn insideOf(units: platform.Units, r: sdl.Rect) Rectangle {
+    const left = units.placeBack(r.x);
+    const top = units.placeBack(r.y);
+    return .init(left, top, units.pointBack(@floatFromInt(r.x + r.w)) - left, units.pointBack(@floatFromInt(r.y + r.h)) - top);
+}
+
 fn screenAt(context: *anyopaque, x: i32, y: i32) Rectangle {
     // The system will move menus that do not fit.
     if (from(context).is_wayland) return .init(x - 16000, y - 16000, 32000, 32000);
@@ -650,10 +683,7 @@ fn screenAt(context: *anyopaque, x: i32, y: i32) Rectangle {
     const units = from(context).screenUnits();
     const display = sdl.SDL_GetDisplayForPoint(&.{ .x = units.place(x), .y = units.place(y) });
     if (display == 0 or !sdl.SDL_GetDisplayUsableBounds(display, &r)) return .init(x - 16000, y - 16000, 32000, 32000);
-    // Only what is there as a whole.
-    const left = units.placeBack(r.x);
-    const top = units.placeBack(r.y);
-    return .init(left, top, units.pointBack(@floatFromInt(r.x + r.w)) - left, units.pointBack(@floatFromInt(r.y + r.h)) - top);
+    return insideOf(units, r);
 }
 
 // Events
@@ -1253,6 +1283,8 @@ const sdl = struct {
     extern fn SDL_GetDisplayForWindow(*sdl.Window) DisplayId;
     extern fn SDL_GetWindowDisplayScale(*sdl.Window) f32;
     extern fn SDL_GetPrimaryDisplay() DisplayId;
+    extern fn SDL_GetDisplays(*c_int) ?[*]DisplayId;
+    extern fn SDL_GetDisplayBounds(DisplayId, *Rect) bool;
     extern fn SDL_GetDisplayContentScale(DisplayId) f32;
     extern fn SDL_GetDesktopDisplayMode(DisplayId) ?*const DisplayMode;
     extern fn SDL_GetDisplayForPoint(*const Point) DisplayId;

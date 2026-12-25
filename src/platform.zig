@@ -17,6 +17,7 @@
 const std = @import("std");
 const Rectangle = @import("geometry.zig").Rectangle;
 const Image = @import("image.zig").Image;
+const Monitor = @import("Monitor.zig");
 const Surface = @import("Surface.zig");
 const Window = @import("Window.zig");
 const event = @import("event.zig");
@@ -212,6 +213,12 @@ pub const Units = struct {
         const y = u.pointBack(toFloat(r.y));
         return .init(x, y, u.lengthBack(r.right()) - x, u.lengthBack(r.bottom()) - y);
     }
+    /// All units that are in there as a whole.
+    pub fn insideBack(u: Units, r: Rectangle) Rectangle {
+        const x = u.lengthBack(r.x);
+        const y = u.lengthBack(r.y);
+        return .init(x, y, u.pointBack(toFloat(r.right())) - x, u.pointBack(toFloat(r.bottom())) - y);
+    }
     pub fn limits(u: Units, l: SizeLimits) SizeLimits {
         return .{ .min_w = u.length(l.min_w), .min_h = u.length(l.min_h), .max_w = u.length(l.max_w), .max_h = u.length(l.max_h) };
     }
@@ -283,6 +290,9 @@ pub const VTable = struct {
     drag: ?*const fn (*anyopaque, Drag) Error!Below = null,
     /// What a GpuView gives to the program. Null if there is nothing.
     gpu: ?*const fn (*anyopaque) ?Gpu = null,
+    /// Writes what is known about the monitors, the main one first, and returns how many there are. Null, or 0, if
+    /// that is not known. See Monitor.
+    monitors: ?*const fn (*anyopaque, *Monitor.Buffer) usize = null,
     /// The part of the screen around this point that menus may cover.
     screen: *const fn (*anyopaque, x: i32, y: i32) Rectangle,
     /// Dispatches what has arrived. If nothing has, waits until something
