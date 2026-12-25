@@ -294,8 +294,8 @@ See examples/editor.zig.
 
 `Dial` has three looks, and like `Clock` stays round if there is more room to one
 side; in FLTK 2 they became ellipses. A `ThumbWheel` is for numbers without an end:
-set its range to infinity. A `Clock` only wakes the program while it can be seen. On
-Windows, and without a C library, it shows UTC for now. `WizardGroup` has room
+set its range to infinity. A `Clock` only wakes the program while it can be seen. Without
+a C library it shows UTC. `WizardGroup` has room
 for the largest of its pages. A CycleButton is a `Menu` with the look `.cycle`. See
 examples/dials.zig.
 
@@ -342,7 +342,7 @@ if (d.value()) |date| ...; // Null while the text is no date, or not within the 
 - `Calendar.first_day`, `month_names` and `day_names` are for other countries and languages. The language of the system is not
   asked. `shows_weeks` adds the numbers of the weeks, by the rules of ISO.
 - `Calendar.ask` opens one at any widget and waits.
-- `Date` can count days and months, for the years from 1 to 9999. Like the clock, `Date.today` is in UTC on Windows and
+- `Date` can count days and months, for the years from 1 to 9999. Like the clock, `Date.today` is in UTC
   without a C library.
 
 `TimeInput` is a field for a time of the day, with two buttons like those of `ValueInput`:
@@ -1187,7 +1187,7 @@ files too sets `waits_for_files`, takes them from `app.listFiles` and calls `app
 `zig build -Dbackend=x11|sdl3|none` chooses. The default is x11 on Linux and BSD,
 and none elsewhere. What to know about SDL 3:
 
-- It was tested on Linux, with X11 and Wayland, but not yet on Windows and macOS.
+- It was tested on Linux, with X11 and Wayland, and as a Windows program in Wine, but not yet on Windows itself and on macOS.
 - With Wayland, menus that are taller than the screen cannot be scrolled, and a
   click on the empty desktop may not close a menu.
 - With SDL on X11, a window with a shape needs a compositor. Without one the rest of
@@ -1195,6 +1195,13 @@ and none elsewhere. What to know about SDL 3:
 - A key that is held while the program starts counts as pressed.
 - On X11 this turns off SDL's use of XInput2, which reported some clicks twice.
   Set SDL_VIDEO_X11_XINPUT2=1 in the environment to get it back.
+
+For Windows, also from another system, get the SDL3-devel package for MinGW and unpack it. In its
+x86_64-w64-mingw32/lib copy libSDL3.dll.a to libSDL3.a, the name that Zig looks for. Then:
+
+    zig build -Dbackend=sdl3 -Dtarget=x86_64-windows-gnu --search-prefix path/to/x86_64-w64-mingw32
+
+SDL3.dll from its bin has to be next to the programs. `app.addFile` is not there on Windows.
 
 The X11 backend knows separate monitors if libXinerama is there, and otherwise takes them as one.
 It ignores X errors in the whole process, as they are normal when
@@ -1210,7 +1217,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
 - Images other than PNG, GIF and JPEG, such as BMP and XPM.
-- The choosers of the system for colors and fonts. The one for files is there, but has not been tried on Windows and macOS.
+- The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,
   often 16 MB) to other programs. Pasting and dropping has no such limit.
 - Dragging pictures out that are not files, and dragging to windows

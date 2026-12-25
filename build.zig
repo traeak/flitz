@@ -21,6 +21,11 @@ pub fn build(b: *std.Build) void {
             .linux, .freebsd, .openbsd, .netbsd, .dragonfly, .illumos => Backend.x11,
             else => .none,
         };
+    // On Windows it is rarely there, and if this is built elsewhere it tells about the wrong SDL.
+    const sdl_pkg_config: std.Build.Module.SystemLib.UsePkgConfig = switch (target.result.os.tag) {
+        .linux, .windows => .no,
+        else => .yes,
+    };
     const options = b.addOptions();
     options.addOption(Backend, "backend", backend);
     const flitz = b.addModule("flitz", .{
@@ -33,7 +38,7 @@ pub fn build(b: *std.Build) void {
     switch (backend) {
         .x11 => flitz.linkSystemLibrary("X11", .{ .use_pkg_config = .no }),
         .sdl3 => flitz.linkSystemLibrary("SDL3", .{
-            .use_pkg_config = if (target.result.os.tag == .linux) .no else .yes,
+            .use_pkg_config = sdl_pkg_config,
         }),
         .none => {},
     }
@@ -61,8 +66,11 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = optimize,
         });
-        headers.linkSystemLibrary(if (backend == .x11) "vulkan" else "SDL3", .{
-            .use_pkg_config = if (target.result.os.tag == .linux) .no else .yes,
+        if (target.result.os.tag == .windows) {
+            // The library itself comes with flitz.
+            for (b.graph.search_prefixes.items) |prefix| headers.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include" }) });
+        } else headers.linkSystemLibrary(if (backend == .x11) "vulkan" else "SDL3", .{
+            .use_pkg_config = sdl_pkg_config,
         });
         const cube = b.addExecutable(.{
             .name = "cube",

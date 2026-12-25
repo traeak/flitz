@@ -363,7 +363,13 @@ fn addPlaces(f: *FileChooser) Error!void {
         }
     }
     const root = if (home) |path| std.fs.path.parsePath(path).root else "/";
-    if (@import("builtin").os.tag != .windows) try f.addPlace(texts.computer, root);
+    if (@import("builtin").os.tag == .windows) {
+        const all = files.drives();
+        for (0..26) |i| if (all >> @intCast(i) & 1 != 0) {
+            const name = try std.fmt.allocPrint(f.arena.allocator(), "{c}:\\", .{'A' + @as(u8, @intCast(i))});
+            try f.addPlace(name, name);
+        };
+    } else try f.addPlace(texts.computer, root);
     for (places) |p| try f.addPlace(p.label, p.path);
     f.fixed_places = f.place_list.items.children.items.len;
     const prefs = favorites orelse return;

@@ -334,12 +334,19 @@ pub fn writeSize(buffer: *[16]u8, size: u64) []const u8 {
     return "huge";
 }
 
-const has_local_time = builtin.link_libc and builtin.os.tag != .windows;
+const has_local_time = builtin.link_libc;
 
 const libc = struct {
     /// All systems have more fields after these, but not more than fit here.
     const Tm = extern struct { sec: c_int, min: c_int, hour: c_int, mday: c_int, mon: c_int, year: c_int, more: [16]c_long };
     extern "c" fn localtime_r(time: *const std.c.time_t, result: *Tm) ?*Tm;
+    extern "c" fn _localtime64_s(result: *Tm, time: *const i64) c_int;
+
+    fn localTime(seconds: i64, result: *Tm) bool {
+        if (builtin.os.tag == .windows) return _localtime64_s(result, &seconds) == 0;
+        const t = std.math.cast(std.c.time_t, seconds) orelse return false;
+        return localtime_r(&t, result) != null;
+    }
 };
 
 pub const LocalTime = struct { year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32 };
@@ -348,8 +355,7 @@ pub const LocalTime = struct { year: u32, month: u32, day: u32, hour: u32, minut
 pub fn localTime(seconds: i64) ?LocalTime {
     if (has_local_time) {
         var tm: libc.Tm = undefined;
-        const t = std.math.cast(std.c.time_t, seconds) orelse return null;
-        if (libc.localtime_r(&t, &tm) == null) return null;
+        if (!libc.localTime(seconds, &tm)) return null;
         return .{
             .year = std.math.cast(u32, @as(i64, tm.year) + 1900) orelse return null,
             .month = @intCast(tm.mon + 1),
@@ -383,6 +389,15 @@ pub fn writeTime(buffer: *[24]u8, seconds: i64) []const u8 {
 
 fn print(buffer: *[24]u8, year: u32, month: u32, day: u32, hour: u32, minute: u32) []const u8 {
     return std.fmt.bufPrint(buffer, "{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}", .{ year, month, day, hour, minute }) catch "";
+}
+
+/// Bit 0 is A:, and so on. Zero on other systems.
+pub fn drives() u32 {
+    if (builtin.os.tag != .windows) return 0;
+    const kernel32 = struct {
+        extern "kernel32" fn GetLogicalDrives() callconv(.winapi) u32;
+    };
+    return kernel32.GetLogicalDrives();
 }
 
 /// Null if it is not known.

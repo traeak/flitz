@@ -3243,7 +3243,8 @@ test "going to other directories" {
     try named.later();
     f.new_directory.widget.doCallback();
     try expect(std.mem.endsWith(u8, f.directory, "made"));
-    try x.tmp.dir.access(testing.io, "made", .{});
+    // access() of Wine does not know what is in an open directory.
+    try expectEqual(.directory, (try x.tmp.dir.statFile(testing.io, "made", .{})).kind);
     try f.go("..");
     try x.tmp.dir.deleteDir(testing.io, "made");
     f.reload();
@@ -5268,7 +5269,7 @@ test "a field for a file" {
     try f.setText(deep);
     try app.check();
     try single(&s, window, f.bar.parts[0].x + 5, 5, .{});
-    try expectText("/", f.text());
+    try expectText(std.fs.path.parsePath(root).root, f.text());
     try expectEqual(2, calls);
     try typeText(&s, window, "ab/c");
     try expectEqual(6, calls);
@@ -8247,7 +8248,7 @@ test "preferences: what is saved comes back" {
         const more = try p.dataDirectory(gpa);
         defer gpa.free(more);
         try expectText("app", std.fs.path.basename(more));
-        try tmp.dir.access(io, "new/dir/app", .{});
+        try expectEqual(.directory, (try tmp.dir.statFile(io, "new/dir/app", .{})).kind);
     }
     {
         var p: flitz.Preferences = try .openFile(gpa, io, path, "example.org", "app");
@@ -9504,6 +9505,8 @@ test "editing Hindi and Thai" {
     try s.start();
     defer flitz.deinit();
     try useTestFont();
+    // The font of the tests lacks the last one, which others usually have.
+    if ((try app.fonts.find(.helvetica, 0xe33)).glyph == 0) return error.SkipZigTest;
     // Ka, virama, ssa, i; ta, aa; ko kai, mai tho, sara am.
     const text = "\u{915}\u{94d}\u{937}\u{93f}\u{924}\u{93e}\u{e01}\u{e49}\u{e33}";
     const stops = [_]usize{ 0, 12, 18, text.len };
@@ -17622,4 +17625,21 @@ test "the callback of a field with tags may destroy it" {
         try expectEqual(1, calls);
         try expectEqual(1, x.window.group.children.items.len);
     }
+}
+
+test "drives" {
+    const all = @import("files.zig").drives();
+    if (@import("builtin").os.tag != .windows) return expectEqual(0, all);
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    // C: is always there.
+    try expect(all & 4 != 0);
+    var x: Fixture = try .init();
+    defer x.deinit();
+    const window, const f = try chooserWindow(&s, .{ .directory = x.path });
+    defer window.destroy();
+    for (f.place_list.items.children.items) |w| {
+        if (std.mem.eql(u8, w.label, "C:\\")) break;
+    } else return error.TestUnexpectedResult;
 }
