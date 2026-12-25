@@ -50,6 +50,8 @@ resizable: Resizable = .all,
 /// For groups without a layout that place their children themselves, from right to left if
 /// app.right_to_left is set. Then the arrow keys go the other way, too.
 mirrors: bool = false,
+/// Children without any area are not drawn, and the tab key leaves them out. For groups that have no room for all of them.
+skips_empty: bool = false,
 /// From setLayout. Then `resizable` is not used.
 kept_layout: ?layouts.Kept = null,
 /// What layout() works from, so that shrinking and growing again restores
@@ -334,16 +336,21 @@ pub fn drawWidget(w: *Widget, c: *Canvas) Error!void {
     // The box of a group does not react to the mouse.
     w.flags.highlight = false;
     if (!w.damage.own()) {
-        for (g.children.items) |child| if (child.damage.any()) try drawChild(child, c);
+        for (g.children.items) |child| if (child.damage.any() and !g.isSkipped(child)) try drawChild(child, c);
         return;
     }
     if (w.style.get(.box) == &boxes.none.symbol) try w.drawBackground(c) else try w.drawBox(c);
     try w.drawLabel(c);
     for (g.children.items) |child| {
+        if (g.isSkipped(child)) continue;
         child.damage = .{ .all = true, .expose = true };
         try drawChild(child, c);
         try g.drawOutsideLabel(child, c);
     }
+}
+
+fn isSkipped(g: *const Group, child: *const Widget) bool {
+    return g.skips_empty and child.rect.isEmpty();
 }
 
 /// For groups that draw themselves.
@@ -446,6 +453,7 @@ pub fn handleWidget(w: *Widget, e: Event) bool {
 }
 
 fn tryFocus(child: *Widget) bool {
+    if (child.parent) |g| if (g.isSkipped(child)) return false;
     return child.flags.tab_to_focus and child.takeFocus();
 }
 
@@ -465,7 +473,7 @@ fn handleFocus(g: *Group) bool {
             while (0 < i) : (i -= 1) if (tryFocus(all[i - 1])) return true;
         },
         else => {
-            if (g.focus_index) |i| if (all[i].takeFocus()) return true;
+            if (g.focus_index) |i| if (!g.isSkipped(all[i]) and all[i].takeFocus()) return true;
             for (all) |child| if (isPreferred(child) and tryFocus(child)) return true;
             for (all) |child| if (tryFocus(child)) return true;
         },

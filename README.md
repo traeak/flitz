@@ -149,6 +149,33 @@ something that uses it itself. Many window managers on X11 take alt and the mous
 moving windows, so there it never gets to the program. `drag_scrolls` turns it off. As in
 FLTK 2 a ScrollGroup does not follow the focus; `reveal` scrolls to a widget.
 
+### Tools without room, and messages
+
+```zig
+const tools: *flitz.ToolBar = try .create(&work.group, .{});
+const cut: *flitz.Button = try .createHighlight(&tools.group, .{}, "Cu&t");
+_ = try flitz.Divider.create(&tools.group);
+
+const telling: *flitz.MessageBar = try .create(&work.group, .{}); // Hidden until open() or tell().
+telling.group.widget.setCallback(told, null); // telling.chosen is the button, or null.
+try telling.open("The text is gone.", .{ .buttons = &.{"&Undo"}, .seconds = 10 });
+try telling.tell(.failure, "Cannot read {s}", .{name});
+```
+
+- What has no room in a `ToolBar` is in a menu, which an arrow at the end opens. Shortcuts work there, too. A button without
+  a label has its tooltip as text in the menu.
+- Only buttons and dividers can be in that menu. A field or a `ComboBox` that has no room cannot be used until there is some,
+  so put these first.
+- A `ToolBar` only measures as long as its arrow, so that a window can become smaller than all the buttons. What else is in the
+  window has to make it wide enough at the start, or `wanted.w` of the bar, which is then the least width, too.
+- A `MessageBar` does not take the focus and does not make the window wider, but higher if there is no room for it. If a
+  line is too long the tooltip has all of it. The escape key closes the bar only while the focus is in it.
+- With `seconds` it closes by itself, but not while the mouse is on it or the focus is in it. A new message replaces the old
+  one, which does not call back.
+- `Menu.fills` is called before a menu opens, for items that are only known then, such as the files that were open last.
+
+FLTK 2 has neither. See examples/bars.zig.
+
 ## Sections
 
 A `SectionGroup` has a heading that opens and closes what is below it:
@@ -1048,7 +1075,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   WizardGroup, Window, Button (also as a check, radio, light, highlight, arrow, repeat or
   return button), Input (also as an output field or for digits), ValueInput, ValueOutput,
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, GpuView, ProgressBar, ComboBox,
-  PackedGroup, BarGroup, SectionGroup, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
+  PackedGroup, BarGroup, SectionGroup, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Label, and the choosers above.
 - Images other than PNG, GIF and JPEG, such as BMP and XPM.

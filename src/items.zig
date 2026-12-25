@@ -106,7 +106,7 @@ fn sameTitle(a: []const u8, b: []const u8) bool {
     }
 }
 
-/// A line between items.
+/// A line between items, or between the buttons of a ToolBar.
 pub const Divider = struct {
     widget: Widget,
 
@@ -126,11 +126,24 @@ pub const Divider = struct {
         app.gpa.destroy(d);
     }
 
+    /// If the widget is one.
+    pub fn of(w: *Widget) ?*Divider {
+        return if (w.vtable == &vtable) @alignCast(@fieldParentPtr("widget", w)) else null;
+    }
+
     fn measureDivider(_: *const Widget) Error!Widget.Size {
         return .{ .w = 2, .h = 4 };
     }
 
     fn drawDivider(w: *Widget, c: *Canvas) Error!void {
+        if (w.rect.w < w.rect.h) {
+            const x = (w.rect.w - 2) >> 1;
+            c.color = .gray33;
+            c.fillRect(.init(x, 0, 1, w.rect.h));
+            c.color = .gray99;
+            c.fillRect(.init(x + 1, 0, 1, w.rect.h));
+            return;
+        }
         const y = (w.rect.h - 2) >> 1;
         c.color = .gray33;
         c.fillRect(.init(0, y, w.rect.w, 1));

@@ -347,9 +347,16 @@ fn handle(w: *Widget, e: Event) bool {
     const m = app.current.modifiers;
     switch (e) {
         .key => if (b.useKey(w) catch false) return true,
-        .shortcut => if (w.reallyVisible() and app.current.key == .f3 and !m.ctrl and !m.alt and !m.meta) {
-            _ = b.find(if (m.shift) .previous else .next) catch |err| app.fail(err);
-            return true;
+        .shortcut => {
+            // Groups send it to hidden widgets, too, but nobody expects that something is replaced then.
+            if (!w.reallyVisible()) return false;
+            if (app.current.key == .f3 and !m.ctrl and !m.alt and !m.meta) {
+                _ = b.find(if (m.shift) .previous else .next) catch |err| app.fail(err);
+                return true;
+            }
+            return for (b.group.children.items) |child| {
+                if (child.visible() and child.send(e)) break true;
+            } else false;
         },
         // The text may have changed since then.
         .focus_change => b.tell() catch |err| app.fail(err),

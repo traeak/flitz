@@ -55,6 +55,8 @@ look: Look,
 mouse_button: event.Button = .right,
 /// Opens below the place it is opened from, or above, but not over it.
 drops_down: bool = false,
+/// Called each time before it opens, for items that are made only then.
+fills: ?Widget.Callback = null,
 /// The one that was chosen, for the callback of the menu. It is null if that
 /// was called otherwise.
 item: ?*Widget = null,
@@ -166,6 +168,7 @@ pub fn open(m: *Menu, area: Rectangle) void {
     var r = area;
     var w: ?*Widget = m.widget();
     while (w) |v| : (w = v.parentWidget()) r = r.moved(v.rect.x, v.rect.y);
+    if (m.fills) |f| f.function(m.widget(), f.data);
     const chosen = Popup.run(m, r) catch |err| return app.fail(err);
     if (chosen) |item| m.pick(item);
 }

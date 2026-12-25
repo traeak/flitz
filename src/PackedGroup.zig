@@ -75,7 +75,8 @@ fn filling(g: *const Group) ?*Widget {
 }
 
 /// With the label, if that is outside.
-fn wholeSize(w: *const Widget) Error!Size {
+/// With the label beside it.
+pub fn wholeSize(w: *const Widget) Error!Size {
     const m = try w.labelMargins();
     const size = try w.measure();
     return .{ .w = size.w + m.left + m.right, .h = size.h + m.top + m.bottom };
@@ -141,7 +142,8 @@ fn layout(w: *Widget) Error!void {
     try g.layoutChildren();
 }
 
-fn place(w: *Widget, area: Rectangle) Error!void {
+/// Leaves room for the label in the area.
+pub fn place(w: *Widget, area: Rectangle) Error!void {
     var r = (try w.labelMargins()).apply(area);
     r.w = @max(0, r.w);
     r.h = @max(0, r.h);

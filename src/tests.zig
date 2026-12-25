@@ -1416,6 +1416,12 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     range.setValues(0.2, 0.6);
     const chosen_color: *flitz.ColorInput = try .create(g, .{}, "Color:");
     try chosen_color.setValue(.red);
+    const tools: *flitz.ToolBar = try .create(g, .{});
+    _ = try flitz.Button.createHighlight(&tools.group, .{}, "New");
+    _ = try flitz.Divider.create(&tools.group);
+    _ = try flitz.Button.create(&tools.group, .{}, "Open");
+    const telling: *flitz.MessageBar = try .create(g, .{});
+    try telling.open("Something has changed", .{ .kind = .warning, .buttons = &.{"Look"} });
     const finding: *flitz.FindBar = try .create(g, .{}, edited);
     try finding.open(true);
     const table: *flitz.Table = try .create(g, .{}, "");
@@ -1453,6 +1459,8 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(both),
         fixed(both_upright),
         fixed(clock),
+        fixed(tools),
+        fixed(telling),
         fixed(gpu),
         fixed(picture),
         fixed(light),
@@ -15610,4 +15618,385 @@ test "a field for a color is gone while its window is open" {
     try s.headless.click(window, 156, 22);
     try app.check();
     try expectEqual(0, window.group.children.items.len);
+}
+
+// Bars for tools and messages
+
+const Tools = struct {
+    s: Setup,
+    window: *flitz.Window,
+    bar: *flitz.ToolBar,
+    buttons: [5]*flitz.Button,
+    keys: []const flitz.event.Key = &.{},
+    rows: usize = 0,
+
+    /// Two buttons, a line, a check button, and two radio buttons.
+    fn start(t: *Tools) !void {
+        try t.s.start();
+        t.keys = &.{};
+        t.window = try .create(0, 0, "test");
+        t.bar = try .create(&t.window.group, .{});
+        const g = &t.bar.group;
+        t.buttons[0] = try .createHighlight(g, .{}, "&New");
+        t.buttons[1] = try .createHighlight(g, .{}, "&Open");
+        _ = try flitz.Divider.create(g);
+        t.buttons[2] = try .createCheck(g, .{}, "&Grid");
+        t.buttons[3] = try .createRadio(g, .{}, "&Left");
+        t.buttons[4] = try .createRadio(g, .{}, "&Right");
+        for (t.buttons) |b| b.widget.setCallback(countCall, null);
+        calls = 0;
+        try t.window.group.setLayout(flitz.layout.column(&.{ flitz.layout.fixed(t.bar), flitz.layout.grow(flitz.layout.space) }), .{ .border = 0 });
+    }
+    fn width(t: *Tools, w: i32) !void {
+        const r = t.window.widget().rect;
+        t.window.widget().resize(.init(r.x, r.y, w, r.h));
+        try app.check();
+    }
+    fn expectRoom(t: *Tools, wanted: [5]bool) !void {
+        for (t.buttons, wanted) |b, on| try expectEqual(on, flitz.ToolBar.hasRoom(&b.widget));
+    }
+    /// Opens the menu and presses the keys in it.
+    fn choose(t: *Tools, keys: []const flitz.event.Key) !void {
+        t.keys = keys;
+        try app.addTimeout(0, .{ .function = answer, .data = t });
+        const r = t.bar.more.widget().rect;
+        try t.s.headless.click(t.window, r.x + 5, r.y + 5);
+        try app.check();
+    }
+    fn answer(data: ?*anyopaque) void {
+        const t: *Tools = @ptrCast(@alignCast(data.?));
+        t.rows = t.bar.more.group.children.items.len;
+        for (t.keys) |key| press(&t.s, t.window, key, "") catch unreachable;
+    }
+};
+
+test "a bar with tools that have no room" {
+    var t: Tools = undefined;
+    try t.start();
+    defer flitz.deinit();
+    defer t.window.destroy();
+    const least = try t.bar.group.widget.measure();
+    try t.window.show();
+    try app.check();
+    // The window may be small, and nothing has room.
+    try expectEqual(least.w, t.window.known_limits.min_w);
+    try t.expectRoom(@splat(false));
+    try expect(flitz.ToolBar.hasRoom(t.bar.more.widget()));
+
+    try t.width(600);
+    try t.expectRoom(@splat(true));
+    try expect(!flitz.ToolBar.hasRoom(t.bar.more.widget()));
+    try expectEqual(least, try t.bar.group.widget.measure());
+    // Exactly enough, and one less.
+    const last = t.buttons[4].widget.rect;
+    try t.width(last.right() + t.bar.border);
+    try t.expectRoom(@splat(true));
+    try t.width(last.right() + t.bar.border - 1);
+    try expect(!flitz.ToolBar.hasRoom(&t.buttons[4].widget));
+    const more = t.bar.more.widget().rect;
+    try expectEqual(last.right() - 1, more.right());
+    for (t.buttons) |b| if (flitz.ToolBar.hasRoom(&b.widget)) try expect(b.widget.rect.right() <= more.x);
+
+    // The tab key leaves out those in the menu, and one that goes there loses the focus.
+    const narrow = t.buttons[1].widget.rect.right() + 40;
+    try expect(t.buttons[3].widget.takeFocus());
+    try t.width(narrow);
+    try t.expectRoom(.{ true, true, false, false, false });
+    try expect(app.focus() == null or !t.buttons[3].widget.isFocused());
+    try t.s.headless.post(t.window, .focus_in);
+    try app.check();
+    // The arrow comes after the buttons. The window has nothing else.
+    try expectEqual(t.bar.more.widget(), t.bar.group.children.getLast());
+    try expect(t.buttons[0].widget.takeFocus());
+    for ([_]*flitz.Widget{ &t.buttons[1].widget, t.bar.more.widget(), &t.buttons[0].widget }) |next| {
+        try press(&t.s, t.window, .tab, "");
+        try expect(next.isFocused());
+    }
+
+    // The line before the first of them is not in the menu.
+    try t.choose(&.{ .down, .enter });
+    try expectEqual(3, t.rows);
+    try expect(t.buttons[2].value());
+    try expectEqual(1, calls);
+    try t.choose(&.{ .down, .down, .down, .enter });
+    try expect(t.buttons[4].value() and !t.buttons[3].value());
+    try t.choose(&.{ .down, .down, .enter });
+    try expect(!t.buttons[4].value() and t.buttons[3].value());
+    try expectEqual(3, calls);
+    try t.choose(&.{.escape});
+    try expectEqual(3, calls);
+
+    // Their shortcuts work.
+    try t.s.headless.post(t.window, .{ .key = .{ .key = .char('g'), .down = true, .modifiers = .{ .alt = true } } });
+    try app.check();
+    try expect(!t.buttons[2].value());
+
+    // One that the program hides is nowhere, also not after there is room again.
+    t.buttons[3].widget.hide();
+    t.buttons[4].widget.deactivate();
+    try app.check();
+    try t.choose(&.{ .down, .down, .enter });
+    try expectEqual(2, t.rows);
+    try expect(!t.buttons[4].value());
+    try t.width(600);
+    try expect(!t.buttons[3].widget.visible());
+    t.buttons[3].widget.show();
+    try app.check();
+    try t.expectRoom(@splat(true));
+}
+
+test "a bar with tools and what else can be in it" {
+    var t: Tools = undefined;
+    try t.start();
+    defer flitz.deinit();
+    defer t.window.destroy();
+    try t.window.show();
+    // A field cannot be in the menu, and gets no focus while it has no room.
+    const field: *flitz.Input = try .create(&t.bar.group, .{}, "&Size:");
+    try t.width(120);
+    const alt_s: flitz.platform.Incoming = .{ .key = .{ .key = .char('s'), .down = true, .modifiers = .{ .alt = true } } };
+    try t.s.headless.post(t.window, alt_s);
+    try app.check();
+    try expect(!field.widget.isFocused());
+    try t.choose(&.{.escape});
+    const rows = t.rows;
+    // One is destroyed while it has no room.
+    t.buttons[4].widget.destroy();
+    try app.check();
+    try t.choose(&.{.escape});
+    try expectEqual(rows - 1, t.rows);
+    try t.width(700);
+    // The label is beside it.
+    try expect(t.buttons[3].widget.rect.right() + 20 < field.widget.rect.x);
+    try t.s.headless.post(t.window, alt_s);
+    try app.check();
+    try expect(field.widget.isFocused());
+
+    // From outside the tab key goes to the first button, and back from there to the arrow.
+    const outside: *flitz.Button = try .create(&t.window.group, .{}, "Outside");
+    try t.width(150);
+    try t.s.headless.post(t.window, .focus_in);
+    try app.check();
+    try expect(outside.widget.takeFocus());
+    try press(&t.s, t.window, .tab, "");
+    try expect(t.buttons[0].widget.isFocused());
+    try expect(outside.widget.takeFocus());
+    try t.s.headless.post(t.window, .{ .key = .{ .key = .tab, .down = true, .modifiers = .{ .shift = true } } });
+    try app.check();
+    try expect(t.bar.more.widget().isFocused());
+
+    // From right to left the arrow is at the left.
+    app.right_to_left = true;
+    defer app.right_to_left = false;
+    t.bar.group.widget.relayout();
+    try t.width(150);
+    try expectEqual(t.bar.border, t.bar.more.widget().rect.x);
+    try expectEqual(150 - t.bar.border, t.buttons[0].widget.rect.right());
+
+    // An upright one.
+    app.right_to_left = false;
+    const upright: *flitz.ToolBar = try .create(&t.window.group, .{});
+    upright.group.widget.side = .left;
+    for (0..4) |_| _ = try flitz.Button.create(&upright.group, .{}, "Tool");
+    upright.group.widget.resize(.init(0, 40, 60, 70));
+    try upright.group.widget.layout();
+    const all = upright.group.children.items;
+    try expect(flitz.ToolBar.hasRoom(all[0]) and !flitz.ToolBar.hasRoom(all[3]));
+    try expectEqual(70 - upright.border, all[4].rect.bottom());
+    try expect(all[0].rect.bottom() <= all[4].rect.y);
+}
+
+test "a tool in the menu destroys the bar" {
+    var t: Tools = undefined;
+    try t.start();
+    defer flitz.deinit();
+    defer t.window.destroy();
+    try t.window.show();
+    try t.width(100);
+    for (t.buttons) |b| b.widget.setCallback(destroyOther, &t.bar.group.widget);
+    try t.choose(&.{ .down, .enter });
+    try expectEqual(0, t.window.group.children.items.len);
+}
+
+test "a bar that tells something" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const bar: *flitz.MessageBar = try .create(&window.group, .{});
+    const field: *flitz.Input = try .create(&window.group, .{}, "");
+    field.columns = 60;
+    try window.group.setLayout(flitz.layout.column(&.{ flitz.layout.fixed(bar), flitz.layout.fixed(field), flitz.layout.grow(flitz.layout.space) }), .{});
+    const w = &bar.group.widget;
+    calls = 0;
+    w.setCallback(countCall, null);
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    try expect(!bar.isOpen());
+    window.widget().resize(.init(0, 0, window.widget().rect.w, 200));
+    try app.check();
+    const before = window.widget().rect;
+    try expect(field.widget.isFocused());
+
+    // A long one does not change the window, and nothing takes the focus. All of it is in the tooltip.
+    try bar.tell(.failure, "{s} & @more", .{@as([]const u8, "A long text that has no room in the window. A long text that has no room in the window. A long text that has no room in the window. A long text that has no room.")});
+    try app.check();
+    try expect(bar.isOpen());
+    try expectEqual(before, window.widget().rect);
+    try expect(field.widget.isFocused());
+    try testing.expectEqualStrings(bar.text, w.tooltip);
+    try expect(w.rect.bottom() < field.widget.rect.y);
+    try bar.tell(.message, "Short", .{});
+    try app.check();
+    try testing.expectEqualStrings("", w.tooltip);
+    try expectEqual(0, calls);
+
+    // The buttons.
+    try bar.open("Deleted", .{ .buttons = &.{ "&Undo", "&More" } });
+    try app.check();
+    const more = bar.buttons[1].widget.rect;
+    try expect(bar.buttons[0].widget.rect.right() < more.x and more.right() < bar.close_button.widget.rect.x);
+    try expect(!bar.buttons[2].widget.visible());
+    try s.headless.click(window, w.rect.x + more.x + 5, w.rect.y + more.y + 5);
+    try app.check();
+    try expectEqual(1, calls);
+    try expectEqual(1, bar.chosen);
+    try expect(!bar.isOpen());
+    try expectEqual(before, window.widget().rect);
+
+    // The letter of a button that is not there any more does nothing.
+    try bar.open("Deleted", .{ .buttons = &.{"Undo"} });
+    try s.headless.post(window, .{ .key = .{ .key = .char('m'), .down = true, .modifiers = .{ .alt = true } } });
+    try app.check();
+    try expect(bar.isOpen());
+    try expectEqual(1, calls);
+
+    // The tooltip of the old text goes away with it.
+    const saved = flitz.Tooltip.delay;
+    defer flitz.Tooltip.delay = saved;
+    flitz.Tooltip.delay = 0;
+    try bar.tell(.warning, "{s}", .{"One that is too long for this window. " ++ "One that is too long for this window. " ++ "One that is too long for this window. "});
+    try app.check();
+    try moveTo(&s, window, w.rect.x + 40, w.rect.y + 8);
+    try testing.expectEqualStrings(bar.text, flitz.Tooltip.shown().?.widget().label);
+    try bar.tell(.message, "Short", .{});
+    try app.check();
+    try expectEqual(null, flitz.Tooltip.shown());
+    flitz.Tooltip.delay = saved;
+
+    // The escape key, and then the focus goes back.
+    try bar.open("Deleted", .{ .buttons = &.{"Undo"} });
+    try app.check();
+    try expect(bar.buttons[0].widget.takeFocus());
+    // Another one while the focus is in it.
+    try bar.open("Saved", .{});
+    try expect(bar.close_button.widget.isFocused());
+    try press(&s, window, .escape, "");
+    try app.check();
+    try expectEqual(2, calls);
+    try expectEqual(null, bar.chosen);
+    try expect(!bar.isOpen() and field.widget.isFocused());
+
+    // It closes by itself, but not while the mouse is on it.
+    try moveTo(&s, window, 5, 190);
+    try bar.open("Saved", .{ .seconds = 0 });
+    try app.check();
+    try app.check();
+    try expect(!bar.isOpen());
+    try expectEqual(3, calls);
+    try bar.open("Saved", .{});
+    try app.check();
+    try moveTo(&s, window, w.rect.x + 30, w.rect.y + 8);
+    try expect(w.containsOptional(app.belowMouse()));
+    try bar.open("Saved", .{ .seconds = 0 });
+    try app.check();
+    try app.check();
+    try expect(bar.isOpen());
+    bar.close();
+    try expectEqual(3, calls);
+    // Another one without a time stays.
+    try moveTo(&s, window, 5, 190);
+    try bar.open("Saved", .{ .seconds = 0 });
+    try bar.open("Saved", .{});
+    try app.check();
+    try expect(bar.isOpen());
+
+    // The callback may destroy it.
+    w.setCallback(destroyOther, w);
+    const close = bar.close_button.widget.rect;
+    try s.headless.click(window, w.rect.x + close.x + 5, w.rect.y + close.y + 5);
+    try app.check();
+    try expectEqual(1, window.group.children.items.len);
+}
+
+test "the letters of a find bar that is not there" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(500, 200, "test");
+    defer window.destroy();
+    const editor: *flitz.TextDisplay = try .createEditor(&window.group, .init(0, 60, 500, 140), "");
+    const bar: *flitz.FindBar = try .create(&window.group, .init(0, 0, 500, 60), editor);
+    try editor.buffer.setText("one two one");
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    const alt = struct {
+        fn press(setup: *Setup, to: *flitz.Window, letter: u8) !void {
+            try setup.headless.post(to, .{ .key = .{ .key = .char(letter), .down = true, .modifiers = .{ .alt = true } } });
+            try app.check();
+        }
+    };
+    try bar.field.setText("one");
+    // Open for finding only, and closed.
+    for (0..2) |i| {
+        if (i == 0) try bar.open(false) else bar.close();
+        try app.check();
+        try alt.press(&s, window, 'a');
+        try alt.press(&s, window, 'r');
+        try expectEqual(11, editor.buffer.len());
+    }
+    try alt.press(&s, window, 'm');
+    try expect(!bar.match_case.value());
+    // They work when it is there.
+    try bar.open(true);
+    try app.check();
+    try alt.press(&s, window, 'm');
+    try expect(bar.match_case.value());
+    try alt.press(&s, window, 'a');
+    try expectEqual(5, editor.buffer.len());
+}
+
+test "a message that is too long keeps its beginning" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    defer app.right_to_left = false;
+    const window: *flitz.Window = try .create(260, 40, "test");
+    defer window.destroy();
+    const bar: *flitz.MessageBar = try .create(&window.group, .init(0, 0, 260, 40));
+    try window.show();
+    const latin = "The beginning of a text that is too long for this " ++ "small window, and has ";
+    const hebrew = "\u{5d0}\u{5d1}\u{5d2}\u{5d3} \u{5d4}\u{5d5}\u{5d6}\u{5d7} " ++ "\u{5d8}\u{5d9}\u{5db}\u{5dc} \u{5de}\u{5e0}\u{5e1}\u{5e2} " ++
+        "\u{5d0}\u{5d1}\u{5d2}\u{5d3} \u{5d4}\u{5d5}\u{5d6}\u{5d7} " ++ "\u{5d8}\u{5d9}\u{5db}\u{5dc} \u{5de}\u{5e0}\u{5e1}\u{5e2} ";
+    for ([_]bool{ false, true }) |right_to_left| {
+        app.right_to_left = right_to_left;
+        for ([_][]const u8{ latin, hebrew }) |start| {
+            var seen: [3][]u32 = undefined;
+            var n: usize = 0;
+            defer for (seen[0..n]) |p| testing.allocator.free(p);
+            // The last one has another beginning.
+            for ([_][3][]const u8{ .{ "", start, "one end" }, .{ "", start, "quite another end here" }, .{ if (start.ptr == latin.ptr) "Not " else "\u{5ea}\u{5ea}\u{5ea} ", start, "one end" } }) |parts| {
+                try bar.tell(.message, "{s}{s}{s}", .{ parts[0], parts[1], parts[2] });
+                try app.check();
+                try expect(0 < bar.group.widget.tooltip.len);
+                seen[n] = try testing.allocator.dupe(u32, window.surface.pixels);
+                n += 1;
+            }
+            try testing.expectEqualSlices(u32, seen[0], seen[1]);
+            try expect(!std.mem.eql(u32, seen[0], seen[2]));
+        }
+    }
 }

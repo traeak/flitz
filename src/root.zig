@@ -72,6 +72,10 @@ pub const Time = @import("Time.zig");
 pub const TimeInput = @import("TimeInput.zig");
 /// For choosing a shortcut by pressing it.
 pub const ShortcutInput = @import("ShortcutInput.zig");
+/// Buttons, with a menu for those that have no room.
+pub const ToolBar = @import("ToolBar.zig");
+/// Tells something without stopping the user.
+pub const MessageBar = @import("MessageBar.zig");
 /// For finding and replacing in a TextDisplay.
 pub const FindBar = @import("FindBar.zig");
 pub const MovingImage = @import("MovingImage.zig");

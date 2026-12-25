@@ -348,6 +348,7 @@ const kinds = [_]Kind{
     .{ "ColorInput", @import("ColorInput.zig") },   .{ "RangeSlider", @import("RangeSlider.zig") },
     .{ "ColorMap", @import("ColorMap.zig") },       .{ "ComboBox", @import("ComboBox.zig") },
     .{ "Dial", @import("Dial.zig") },               .{ "dialog", @import("dialog.zig") },
+    .{ "ToolBar", @import("ToolBar.zig") },         .{ "MessageBar", @import("MessageBar.zig") },
     .{ "FindBar", @import("FindBar.zig") },         .{ "ShortcutInput", @import("ShortcutInput.zig") },
     .{ "FileInput", @import("FileInput.zig") },     .{ "FilePreview", @import("FilePreview.zig") },
     .{ "GpuView", @import("GpuView.zig") },         .{ "Group", @import("Group.zig") },
