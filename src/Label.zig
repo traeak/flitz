@@ -57,6 +57,11 @@ pub fn createLeading(group: *Group, text: []const u8, target: *Widget) Widget.Er
     return l;
 }
 
+/// Null if it is something else.
+pub fn of(w: *Widget) ?*Label {
+    return if (w.vtable == &vtable) from(w) else null;
+}
+
 fn from(w: *Widget) *Label {
     return @alignCast(@fieldParentPtr("widget", w));
 }

@@ -1515,6 +1515,12 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     defer orders.list.deinit(testing.allocator);
     try orders.start(g, .{}, 5);
     orders.table.rows = 2;
+    const chart: *flitz.Chart = try .create(g, .{}, "");
+    try chart.setNames(&.{ "One", "Two" });
+    for ([_][]const u8{ "First", "Second" }) |name| _ = try chart.addSeries(name, &.{ 3, 4.5 });
+    const properties: *flitz.PropertyList = try .create(g, .{});
+    _ = try properties.addHeading("Heading");
+    _ = try properties.add("Name", try flitz.Input.create(&properties.group, .{}, ""));
     const belongs: *flitz.Label = try .create(g, "Belongs to it", &check.widget);
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
     const cells = [_]flitz.layout.Cell{
@@ -1531,6 +1537,8 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(table),
         fixed(orders.table),
         fixed(belongs),
+        fixed(chart),
+        fixed(properties),
         fixed(leads),
         fixed(help),
         fixed(digits),
@@ -3915,6 +3923,237 @@ test "the focus in a section that is closed" {
         try expect(x.below.widget.takeFocus());
         _ = s.setOpen(false);
         try expect(x.below.widget.isFocused());
+    }
+}
+
+/// How many pixels have this color in a part of the window.
+fn pixelsOf(window: *flitz.Window, r: flitz.Rectangle, color: flitz.Color) usize {
+    var n: usize = 0;
+    var y = r.y;
+    while (y < r.bottom()) : (y += 1) for (window.surface.row(r.x, y, r.w)) |pixel| {
+        n += @intFromBool(pixel == color.pixel());
+    };
+    return n;
+}
+
+test "property list" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const p: *flitz.PropertyList = try .create(&window.group, .{});
+    const g = &p.group;
+    // All of them are there before their rows.
+    const a: *flitz.Input = try .create(g, .{}, "");
+    const check: *flitz.Button = try .createCheck(g, .{}, "");
+    const b: *flitz.Input = try .create(&window.group, .{}, "");
+    const first = try p.add("&Name", a);
+    const heading = try p.addHeading("&More");
+    const second = try p.add("A much longer name", b);
+    const third = try p.add("&Check", check);
+    try window.group.setLayout(layout.column(&.{ grow(p), fixed(try flitz.Button.create(&window.group, .{}, "OK")) }), .{ .border = 0 });
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    try expect(b.widget.parent == g);
+    const wide = (try second.widget.measure()).w;
+    const start = a.widget.rect.x;
+    try expect(wide < start);
+    for ([_]*flitz.Label{ first, second, third }) |l| try expectRect(0, l.widget.rect.y, wide, l.widget.rect.h, &l.widget);
+    for ([_]*flitz.Widget{ &a.widget, &b.widget, &check.widget }) |w| try expectEqual(.{ start, g.widget.rect.w - start }, .{ w.rect.x, w.rect.w });
+    try expect(a.widget.rect.bottom() < heading.widget.rect.y and heading.widget.rect.bottom() < b.widget.rect.y);
+    const open_height = (try g.widget.measure()).h;
+
+    // The tab key follows the rows.
+    _ = a.widget.takeFocus();
+    for ([_]*flitz.Widget{ &heading.widget, &b.widget, &check.widget }) |w| {
+        try press(&s, window, .tab, "");
+        try expect(w.isFocused());
+    }
+    // Closing it takes the focus out, and what is in there does nothing then.
+    calls = 0;
+    g.widget.setCallback(countCall, null);
+    try single(&s, window, 20, heading.widget.rect.centerY(), .{});
+    try expectEqual(1, calls);
+    try expect(heading.widget.isFocused() and check.widget.rect.isEmpty() and second.widget.rect.isEmpty());
+    try expectEqual(b.widget.rect.y, 0);
+    try expect((try g.widget.measure()).h < open_height);
+    try expectEqual(g.widget.rect.w, (try g.widget.measure()).w);
+    try s.headless.post(window, .{ .key = .{ .key = .char('c'), .down = true, .text = "", .modifiers = .{ .alt = true } } });
+    try app.check();
+    try expect(!check.widget.flags.state);
+    try press(&s, window, .tab, "");
+    try expect(!b.widget.isFocused() and !check.widget.isFocused());
+    _ = heading.widget.takeFocus();
+    try press(&s, window, .right, "");
+    try expect(heading.widget.flags.state and calls == 2);
+    try expectEqual(open_height, (try g.widget.measure()).h);
+    try s.headless.post(window, .{ .key = .{ .key = .char('c'), .down = true, .text = "", .modifiers = .{ .alt = true } } });
+    try app.check();
+    try expect(check.widget.flags.state);
+
+    // The edge, which stops where one side would have no room.
+    const y = first.widget.rect.centerY();
+    try moveTo(&s, window, wide + 3, y);
+    try expectEqual(.we, g.widget.cursor.?);
+    try dragTo(&s, window, wide + 3, y, wide + 3 - 30, y);
+    try expectEqual(.{ wide - 30, start - 30 }, .{ first.widget.rect.w, b.widget.rect.x });
+    try dragTo(&s, window, wide - 30 + 3, y, -500, y);
+    try expectEqual(24, first.widget.rect.w);
+    try dragTo(&s, window, 24 + 3, y, 5000, y);
+    try expectEqual(24, a.widget.rect.w);
+    p.names_width = null;
+    g.widget.relayout();
+    try app.check();
+    try expectEqual(start, a.widget.rect.x);
+
+    // A row goes with its widget, and is hidden with it.
+    check.widget.hide();
+    try app.check();
+    try expect(third.widget.rect.isEmpty());
+    check.widget.show();
+    try app.check();
+    try expect(!third.widget.rect.isEmpty());
+    b.widget.destroy();
+    try app.check();
+    try expect(second.widget.rect.isEmpty());
+    try expect(start != a.widget.rect.x and a.widget.rect.y == 0);
+
+    // From right to left it is the mirror image.
+    const old = .{ first.widget.rect, a.widget.rect };
+    app.setRightToLeft(true);
+    try app.check();
+    try expect(first.widget.rect.eql(old[0].mirroredIn(.sized(g.widget.rect.w, 0))));
+    try expect(a.widget.rect.eql(old[1].mirroredIn(.sized(g.widget.rect.w, 0))));
+    const edge = first.widget.rect.x - 3;
+    try dragTo(&s, window, edge, y, edge + 10, y);
+    try expectEqual(old[0].w - 10, first.widget.rect.w);
+}
+
+test "chart" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const k: *flitz.Chart = try .create(&window.group, .{}, "");
+    const w = &k.widget;
+    w.setCallback(countCall, null);
+    try window.group.setLayout(layout.column(&.{grow(k)}), .{ .border = 0 });
+    const empty = try w.measure();
+    try expect(0 < empty.w and 0 < empty.h);
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    // With nothing in it there is nothing to choose.
+    _ = w.takeFocus();
+    try press(&s, window, .right, "");
+    try expect(k.current == null);
+    _ = w.throwFocus();
+
+    try expectEqual(0, try k.addSeries("", &.{ 10, 20, 40, 0 }));
+    try app.check();
+    const blue = flitz.Chart.colors[0];
+    const all = window.widget().rect;
+    const one = pixelsOf(window, .sized(all.w, all.h), blue);
+    try expect(0 < one);
+    // Twice as high is twice as many pixels, and all of them stand on the same line.
+    try k.setValues(0, &.{ 40, 40, 40, 40 });
+    try app.check();
+    const four = pixelsOf(window, .sized(all.w, all.h), blue);
+    try expect(four * 70 < one * 4 * 40 + 4 * 70 * 40 and one * 16 < four * 8);
+    // Below zero they go down from there.
+    try k.setValues(0, &.{ 40, -40, 40, -40 });
+    try app.check();
+    const half = @divTrunc(all.h, 2);
+    const above = pixelsOf(window, .init(0, 0, all.w, half), blue);
+    const below = pixelsOf(window, .init(0, half, all.w, all.h - half), blue);
+    try expect(0 < above and 0 < below);
+
+    // The keys and the mouse choose a group.
+    calls = 0;
+    _ = w.takeFocus();
+    try expectEqual(0, k.current.?);
+    try press(&s, window, .right, "");
+    try expectEqual(1, k.current.?);
+    try press(&s, window, .end, "");
+    try press(&s, window, .right, "");
+    try expectEqual(3, k.current.?);
+    try press(&s, window, .enter, "");
+    try expectEqual(1, calls);
+    try moveTo(&s, window, @divTrunc(all.w * 4, 10), half);
+    try expectEqual(1, k.current.?);
+    try single(&s, window, all.w - 15, half, .{});
+    try expectEqual(.{ 3, 2 }, .{ k.current.?, calls });
+    // A group that is gone is not chosen any more.
+    try k.setValues(0, &.{ 1, 2, 3 });
+    try expect(k.current == null);
+    try app.check();
+
+    // A second series adds the names above. Each has a color of its own, and nine have no color twice.
+    const before = (try w.measure()).h;
+    _ = try k.addSeries("Second", &.{ 3, 4, 5 });
+    try expect(before < (try w.measure()).h);
+    try expectEqual(3, k.count());
+    for (0..8) |_| _ = try k.addSeries("Another", &.{1});
+    for (0..9) |i| for (0..i) |j| try expect(k.colorOf(i) != k.colorOf(j));
+    try w.setStyle(.color, .rgb(20, 20, 20));
+    try expectEqual(flitz.Chart.colors_on_dark[0], k.colorOf(0));
+    k.series.items[0].color = .red;
+    try expectEqual(flitz.Color.red, k.colorOf(0));
+    k.clear();
+    try expectEqual(0, k.count());
+
+    // The room comes from the font.
+    try k.setNames(&.{ "January", "February", "March" });
+    const small = try w.measure();
+    try w.setStyle(.text_size, 24);
+    const large = try w.measure();
+    try expect(3 * small.h < 2 * large.h and 3 * small.w < 2 * large.w);
+}
+
+test "chart: whatever numbers there are, and any size" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
+    defer window.destroy();
+    window.group.resizable = .all;
+    const k: *flitz.Chart = try .create(&window.group, .sized(300, 200), "");
+    try window.show();
+    const nan = std.math.nan(f64);
+    const inf = std.math.inf(f64);
+    const most = std.math.floatMax(f64);
+    const many = try testing.allocator.alloc(f64, 5000);
+    defer testing.allocator.free(many);
+    for (many, 0..) |*v, i| v.* = @floatFromInt(i % 97);
+    for ([_][]const f64{ &.{}, &.{0}, &.{ nan, nan }, &.{ inf, -inf, 1 }, &.{ most, -most, 1e-300 }, &.{ 5, nan, 5, nan, nan, 6, 7 }, many }) |values| {
+        k.clear();
+        for ([_][]const u8{ "One", "", "The third" }) |name| _ = try k.addSeries(name, values);
+        for (std.enums.values(flitz.Chart.Kind)) |kind| for ([_]bool{ false, true }) |mirrored| {
+            app.setRightToLeft(mirrored);
+            k.setKind(kind);
+            for ([_][2]i32{ .{ 300, 200 }, .{ 40, 200 }, .{ 300, 25 }, .{ 1, 1 } }) |size| {
+                window.widget().resize(.sized(size[0], size[1]));
+                k.current = if (0 < k.count()) k.count() - 1 else null;
+                k.widget.redraw();
+                try app.check();
+                try moveTo(&s, window, @divTrunc(size[0], 2), @divTrunc(size[1], 2));
+            }
+            _ = try k.widget.measure();
+        };
+    }
+    app.setRightToLeft(false);
+    window.widget().resize(.sized(300, 200));
+    // One number between two gaps can be seen, too, also as the last one.
+    for ([_][]const f64{ &.{ nan, 5, nan }, &.{ nan, 5 }, &.{5} }) |values| {
+        k.clear();
+        k.setKind(.lines);
+        _ = try k.addSeries("", values);
+        k.current = null;
+        try app.check();
+        try expect(3 < pixelsOf(window, .sized(300, 200), flitz.Chart.colors[0]));
     }
 }
 

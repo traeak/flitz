@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -87,6 +87,42 @@ In a `TiledGroup` the user can drag the edges between the children. `setTiles`
 takes the same rows and columns; what was dragged is kept when the window changes
 size or a tile is hidden for a while. As in FLTK 2 it also works with rectangles
 that cover the group. See examples/tiles.zig.
+
+## Properties and charts
+
+A `PropertyList` has names at the left, and at the right a widget to change each of them, which can be any. FLTK 2 has neither this nor charts:
+
+```zig
+const list: *flitz.PropertyList = try .create(&window.group, .{});
+_ = try list.addHeading("&Text"); // Closes and opens what follows.
+const size: *flitz.ValueInput = try .create(&list.group, .{}, "");
+_ = try list.add("&Size", size);
+```
+
+- The names are as wide as the widest one needs. The user can drag the edge behind them, and a double click there undoes that.
+- A row is hidden, shown and destroyed along with its widget. The callbacks are those of the widgets.
+- It is as high as its rows. Put it into a `ScrollGroup` if there are many. For thousands there is the `Table`.
+
+A `Chart` shows numbers as bars, as bars on top of each other, or as lines:
+
+```zig
+const chart: *flitz.Chart = try .create(&window.group, .{}, "Rain");
+try chart.setNames(&.{ "Jan", "Feb", "Mar" });
+const north = try chart.addSeries("North", &.{ 82, 61, 58 });
+try chart.setValues(north, &.{ 80, 65, 58 }); // It copies them.
+chart.setKind(.lines);
+```
+
+- The scale has round numbers with room for everything, and begins at zero for bars. `minimum` and `maximum` set its ends, and `format` writes the numbers.
+- The mouse and the arrow keys choose a group (`current`), and all its numbers are shown beside it. A click or the enter key calls back.
+- What is no finite number is a gap.
+- All sizes come from the `text_size` of its style. `rows` is how many lines of text high it wants to be.
+- There are eight colors, in an order in which neighbors also differ for people who see fewer of them, and other ones for a dark
+  background. Further series are gray. There is only one scale, as two of them suggest what is not there.
+- From right to left the first group and the numbers of the scale are at the right.
+- There are no pies, no dots without lines, no scale for time or logarithms, and no zooming.
+
+See examples/chart.zig.
 
 ## Messages and choosers
 
@@ -1138,7 +1174,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   WizardGroup, Window, Button (also as a check, radio, light, highlight, arrow, repeat or
   return button), Input (also as an output field or for digits), ValueInput, ValueOutput,
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, GpuView, ProgressBar, ComboBox,
-  PackedGroup, BarGroup, SectionGroup, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
+  PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
 - Images other than PNG, GIF and JPEG, such as BMP and XPM.

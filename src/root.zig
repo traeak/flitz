@@ -37,6 +37,10 @@ pub const ComboBox = @import("ComboBox.zig");
 pub const PackedGroup = @import("PackedGroup.zig");
 pub const BarGroup = @import("BarGroup.zig");
 pub const SectionGroup = @import("SectionGroup.zig");
+/// Names, and widgets that change what they stand for.
+pub const PropertyList = @import("PropertyList.zig");
+/// Bars and lines.
+pub const Chart = @import("Chart.zig");
 pub const StatusBar = @import("StatusBar.zig");
 pub const TextBuffer = @import("TextBuffer.zig");
 /// Also the text editor, see its createEditor().
