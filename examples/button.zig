@@ -8,6 +8,10 @@
 const std = @import("std");
 const flitz = @import("flitz");
 const common = @import("common.zig");
+const row = flitz.layout.row;
+const column = flitz.layout.column;
+const fixed = flitz.layout.fixed;
+const grow = flitz.layout.grow;
 
 var clicks: u32 = 0;
 
@@ -25,27 +29,31 @@ fn exit(w: *flitz.Widget, _: ?*anyopaque) void {
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
     defer flitz.deinit();
-    const window: *flitz.Window = try .create(440, 380, "button");
+    const window: *flitz.Window = try .create(0, 0, "button");
     defer window.destroy();
-    window.group.resizable = .all;
     const g = &window.group;
 
-    const click: *flitz.Button = try .create(g, .init(20, 20, 120, 25), "&Click me");
+    const click: *flitz.Button = try .create(g, .{}, "&Click me");
     click.widget.setCallback(count, null);
-    const toggle: *flitz.Button = try .create(g, .init(160, 20, 120, 25), "&Toggle");
+    const toggle: *flitz.Button = try .create(g, .{}, "&Toggle");
     toggle.widget.type = .toggle;
     try toggle.widget.setStyle(.selection_color, .yellow);
     _ = toggle.widget.setState(true);
-    const quit: *flitz.Button = try .create(g, .init(300, 20, 120, 25), "E&xit @->");
+    const quit: *flitz.Button = try .create(g, .{}, "E&xit @->");
     quit.widget.setCallback(exit, null);
 
-    const radios: *flitz.Group = try .create(g, .init(20, 60, 400, 25), "");
-    for ([_][]const u8{ "One", "Two", "Three (off)" }, 0..) |label, i| {
-        const b: *flitz.Button = try .create(radios, .init(@intCast(i * 140), 0, 120, 25), label);
-        b.widget.type = .radio;
-        if (i == 0) _ = b.widget.setState(true);
-        if (i == 2) b.widget.deactivate();
+    const radios: *flitz.Group = try .create(g, .{}, "");
+    var radio: [3]*flitz.Button = undefined;
+    for ([_][]const u8{ "One", "Two", "Three (off)" }, &radio, 0..) |label, *b, i| {
+        b.* = try .create(radios, .{}, label);
+        b.*.widget.type = .radio;
+        if (i == 0) _ = b.*.widget.setState(true);
+        if (i == 2) b.*.widget.deactivate();
     }
+    // The first one gets a longer text later, and the others are as wide.
+    click.widget.wanted.w = (try flitz.label.measureWith(click.widget.style.get(.label_font), click.widget.style.get(.label_size), "Clicked 1000", 0, .{})).w + 4 * flitz.Widget.padding;
+    try flitz.layout.sameWidth(&.{ &click.widget, &toggle.widget, &quit.widget, &radio[0].widget, &radio[1].widget, &radio[2].widget });
+    try radios.setLayout(row(&.{ grow(radio[0]), grow(radio[1]), grow(radio[2]) }), .{ .border = 0, .spacing = 20 });
 
     const boxes = [_]struct { []const u8, *const flitz.Symbol }{
         .{ "up", &flitz.boxes.up.symbol },                           .{ "down", &flitz.boxes.down.symbol },
@@ -56,12 +64,29 @@ pub fn main(process: std.process.Init) !void {
         .{ "rounded_\nshadow", &flitz.boxes.rounded_shadow.symbol }, .{ "rounded_flat", &flitz.boxes.rounded_flat.symbol },
         .{ "diamond_up", &flitz.boxes.diamond_up.symbol },           .{ "diamond_down", &flitz.boxes.diamond_down.symbol },
     };
-    for (boxes, 0..) |box, i| {
-        const x: i32 = @intCast(20 + i % 4 * 102);
-        const y: i32 = @intCast(110 + i / 4 * 65);
-        const b: *flitz.Button = try .create(g, .init(x, y, 94, 50), box[0]);
-        try b.widget.setStyle(.button_box, box[1]);
-        if (box[1] == &flitz.boxes.rounded_flat.symbol) try b.widget.setStyle(.color, .gray90);
+    var samples: [boxes.len]*flitz.Button = undefined;
+    var widest: i32 = 0;
+    for (boxes, &samples) |box, *b| {
+        b.* = try .create(g, .{}, box[0]);
+        try b.*.widget.setStyle(.button_box, box[1]);
+        if (box[1] == &flitz.boxes.rounded_flat.symbol) try b.*.widget.setStyle(.color, .gray90);
+        widest = @max(widest, (try b.*.widget.measureLabel()).w);
     }
+    // All the same, with room for the corners: half as much again as the widest text, and four lines.
+    const style = click.widget.style;
+    const m = try flitz.app.fonts.metrics(style.get(.label_font), style.get(.label_size));
+    for (samples) |b| b.widget.wanted = .{ .w = @divTrunc(3 * widest, 2), .h = @intFromFloat(@ceil(4 * (m.ascent + m.descent))) };
+
+    var rows: [4]flitz.layout.Cell = undefined;
+    var cells: [4][4]flitz.layout.Cell = @splat(@splat(grow(flitz.layout.space)));
+    for (samples, 0..) |b, i| cells[i / 4][i % 4] = grow(b);
+    // What has no box yet is as wide as one.
+    for (cells[3][2..]) |*cell| cell.* = grow(flitz.layout.gap(@divTrunc(3 * widest, 2), 0));
+    for (&rows, &cells) |*r, *c| r.* = grow(row(c));
+    try g.setLayout(column(&.{
+        fixed(row(&.{ grow(click), grow(toggle), grow(quit) })),
+        fixed(radios),
+        grow(column(&rows)),
+    }), .{ .border = 20, .spacing = 20 });
     try common.run(window);
 }

@@ -40,8 +40,17 @@ const Map = struct {
         flitz.app.gpa.destroy(from(w));
     }
 
-    fn measure(_: *const flitz.Widget) !flitz.Widget.Size {
-        return .{ .w = 420, .h = 220 };
+    fn measure(w: *const flitz.Widget) !flitz.Widget.Size {
+        // So large that the text fits in the smallest one, unless that is tiny next to the others.
+        const text = try common.textRoom(w, "0000 x 0000 at -0000, 0000", 5);
+        const all = Monitor.all();
+        var size = text;
+        var buffer: Monitor.Buffer = undefined;
+        for (Monitor.list(&buffer)) |v| {
+            size.w = @max(size.w, @divTrunc(text.w * all.w, @max(1, v.rect.w)));
+            size.h = @max(size.h, @divTrunc(text.h * all.h, @max(1, v.rect.h)));
+        }
+        return .{ .w = @min(size.w, 4 * text.w) + 30, .h = @min(size.h, 4 * text.h) + 30 };
     }
 
     /// Nobody tells when the monitors change, so this looks for it.

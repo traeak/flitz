@@ -37,8 +37,9 @@ const Target = struct {
         flitz.app.gpa.destroy(@as(*Target, @fieldParentPtr("widget", w)));
     }
 
-    fn measure(_: *const flitz.Widget) !flitz.Widget.Size {
-        return .{ .w = 160, .h = 90 };
+    fn measure(w: *const flitz.Widget) !flitz.Widget.Size {
+        // For the names of a few files. Longer ones are divided.
+        return w.withPadding(try common.textRoom(w, "Some name of a file.png", 6), w.style.get(.box));
     }
 
     fn handle(w: *flitz.Widget, e: flitz.Event) bool {

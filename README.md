@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -23,10 +23,11 @@ const flitz = @import("flitz");
 pub fn main(process: std.process.Init) !void {
     try flitz.init(process.gpa, process.io, .{});
     defer flitz.deinit();
-    const window: *flitz.Window = try .create(200, 100, "example");
+    const window: *flitz.Window = try .create(0, 0, "example"); // as large as its contents
     defer window.destroy();
-    const button: *flitz.Button = try .create(&window.group, .init(20, 20, 100, 25), "&Close");
+    const button: *flitz.Button = try .create(&window.group, .{}, "&Close");
     button.widget.setCallback(close, null);
+    try window.group.setLayout(flitz.layout.column(&.{flitz.layout.fixed(button)}), .{ .border = 20 });
     try window.show();
     try flitz.run();
 }
@@ -67,6 +68,18 @@ be made smaller. The layout follows when labels change or widgets are hidden.
 Labels to the left of the widgets in a column line up. Compared to fltkl:
 `presize` is `measure` and `fit`, `GroupStack` is `stack`, `presizeToMaxWide` is
 `sameWidth`, and brackets in a `LayoutAdder` are `grow`. See src/Layout.zig.
+
+Sizes that depend on text come from the font, and not from numbers of pixels:
+
+```zig
+const m = try flitz.app.fonts.metrics(font, size); // ascent and descent
+const wide = try flitz.app.fonts.width(font, size, "00000.00");
+total.wanted = .{ .w = @intFromFloat(@ceil(wide)), .h = @intFromFloat(@ceil(2 * (m.ascent + m.descent))) };
+```
+
+A widget that draws text itself does the same in its `measure`, and calls `relayout` when the font changes. All of these are in
+units, see [High resolution screens](#high-resolution-screens). What does not follow the font are the `spacing` and `border` of a layout, which are 5
+if nothing else is said. examples/metrics.zig has two such widgets and lets the font change; most other examples have layouts, too.
 
 In a `TiledGroup` the user can drag the edges between the children. `setTiles`
 takes the same rows and columns; what was dragged is kept when the window changes

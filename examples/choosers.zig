@@ -140,7 +140,9 @@ pub fn main(process: std.process.Init) !void {
     const system: *flitz.Button = try .createCheck(g, .{}, "Files with the dialog of the s&ystem");
     system.widget.setCallback(systemChanged, null);
     sample = try .create(g, .{}, "");
-    sample.wanted = .{ .w = 60, .h = 20 };
+    // As high as a line of the text beside it, and three times as wide.
+    const line = (try common.textRoom(sample, "", 1)).h;
+    sample.wanted = .{ .w = 3 * line, .h = line };
     try sample.setStyle(.color, color.color.?);
     status = try .createOutput(g, .{}, "Answer:");
     status.columns = 40;

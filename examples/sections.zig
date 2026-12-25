@@ -28,7 +28,8 @@ pub fn main(process: std.process.Init) !void {
     const scroll: *flitz.ScrollGroup = try .create(&window.group, .{}, "");
     // The sections are as wide as there is room.
     scroll.area.horizontal = .never;
-    scroll.group.widget.wanted.h = 280;
+    // Twenty lines can be seen at once.
+    scroll.group.widget.wanted.h = (try common.textRoom(&scroll.group.widget, "", 20)).h;
     const g = scroll.content;
 
     const person: *flitz.SectionGroup = try .create(g, .{}, "&Person");

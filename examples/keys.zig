@@ -42,8 +42,9 @@ const Pad = struct {
         app.gpa.destroy(from(w));
     }
 
-    fn measure(_: *const flitz.Widget) !flitz.Widget.Size {
-        return .{ .w = 360, .h = 90 };
+    fn measure(w: *const flitz.Widget) !flitz.Widget.Size {
+        // Two lines, and as much above and below them. No name should be much longer.
+        return w.withPadding(try common.textRoom(w, "Ctrl+Alt+Shift+Meta+Keypad Page Down", 6), w.style.get(.box));
     }
 
     fn handle(w: *flitz.Widget, e: flitz.Event) bool {

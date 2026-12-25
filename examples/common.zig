@@ -26,6 +26,18 @@ pub fn init(process: std.process.Init) !void {
     return flitz.init(process.gpa, process.io, .{ .right_to_left = right_to_left });
 }
 
+/// The room for some lines in the text font of a widget, the widest of which is like this one. For widgets that draw
+/// their text themselves; the others know it already.
+pub fn textRoom(w: *const flitz.Widget, widest: []const u8, lines: i32) !flitz.Widget.Size {
+    const font = w.style.get(.text_font);
+    const size = w.style.get(.text_size);
+    const m = try flitz.app.fonts.metrics(font, size);
+    return .{
+        .w = @intFromFloat(@ceil(try flitz.app.fonts.width(font, size, widest))),
+        .h = lines * @as(i32, @intFromFloat(@ceil(m.ascent + m.descent))),
+    };
+}
+
 pub fn isPicture() bool {
     return picture != null;
 }

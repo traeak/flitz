@@ -83,12 +83,14 @@ pub fn main(process: std.process.Init) !void {
         fixed(row(&.{ grow(frameless), fixed(close) })),
     }), .{});
 
-    plain = try .create(200, 80, "plain");
+    plain = try .create(0, 0, "plain");
     defer plain.destroy();
     plain.has_frame = false;
     plain.child_of = window;
-    const away: *flitz.Button = try .create(&plain.group, .init(20, 20, 160, 40), "Go away");
+    const away: *flitz.Button = try .create(&plain.group, .{}, "Go away");
     away.widget.setCallback(hideIt, null);
+    // Without a frame there is nothing else to take hold of, so there is plenty of room around it.
+    try plain.group.setLayout(column(&.{fixed(away)}), .{ .border = 20 });
 
     try flitz.app.addCheck(.{ .function = showState });
     showState(null);
