@@ -8615,7 +8615,7 @@ test "characters that only change others" {
     defer flitz.deinit();
     const plain = try app.fonts.width(.helvetica, 14, "ab");
     try expectEqual(plain, try app.fonts.width(.helvetica, 14, "a\u{200d}\u{fe0f}\u{feff}b"));
-    try expectEqual(0, (try app.fonts.glyphBitmap(.helvetica, 14, 0xfe0f, 0)).width);
+    try expectEqual(0, (try app.fonts.glyphBitmap(.helvetica, 14, 0xfe0f, 0, 0)).width);
 }
 
 test "wrapping Chinese and Japanese text" {
@@ -8976,15 +8976,15 @@ test "installed fonts by name" {
 
     // Characters it does not have come from others, and bitmaps are not mixed up.
     try expect(0 < try f.width(beta, 1000, "Z"));
-    const thin = try f.glyphBitmap(beta, 50, 'A', 0);
-    try expectEqual(thin.width, (try f.glyphBitmap(beta, 50, 'A', 0)).width);
-    try expect(thin.width != (try f.glyphBitmap(.helvetica, 50, 'A', 0)).width);
+    const thin = try f.glyphBitmap(beta, 50, 'A', 0, 0);
+    try expectEqual(thin.width, (try f.glyphBitmap(beta, 50, 'A', 0, 0)).width);
+    try expect(thin.width != (try f.glyphBitmap(.helvetica, 50, 'A', 0, 0)).width);
     // Ligatures and kerning, but not where columns have to stay below each other.
     const shaping = (try f.get("Shaping")).?;
     var at: usize = 0;
     try testing.expectApproxEqAbs(495, try f.widthAt(shaping, 1000, "fi", &at), 0.01);
     const piece = (try f.pieceAt(shaping, "fi", 0)).?;
-    try expect(0 < (try f.pieceBitmap(piece.face, 50, piece.glyphs[0].glyph, 0)).width);
+    try expect(0 < (try f.pieceBitmap(piece.face, 50, piece.glyphs[0].glyph, 0, 0)).width);
     // Letters that join are remembered for each font.
     for (std.enums.values(flitz.Font)) |font| _ = try f.pieceAt(font, "\u{633}\u{628}", 0);
     const joined = (try f.pieceAt(shaping, "\u{633}\u{628}", 0)).?;
@@ -16502,4 +16502,167 @@ fn answerWith(path: []const u8) !?flitz.FileChooser.Result {
     answer_path = path;
     try app.addTimeout(0, .{ .function = answerPath });
     return flitz.FileChooser.ask("Files", .{});
+}
+
+/// The only fonts for what the usual ones lack.
+fn useFallback(d: *const FontDir, names: []const []const u8) !void {
+    app.fonts.fallback.deinit();
+    app.fonts.fallback = .{ .gpa = testing.allocator, .io = testing.io, .sorted = true };
+    for (names) |name| {
+        const path = try d.file(name);
+        defer testing.allocator.free(path);
+        try app.fonts.fallback.add(path);
+    }
+    app.fonts.forgetGlyphs();
+}
+
+const emoji_fonts = .{ "emoji_colr.ttf", "emoji_cbdt.ttf", "emoji_sbix.ttf" };
+
+fn putEmoji(d: *FontDir) !void {
+    inline for (emoji_fonts) |name| try d.tmp.dir.writeFile(testing.io, .{ .sub_path = name, .data = @embedFile("testdata/" ++ name) });
+}
+
+/// If any pixel has this color.
+fn hasColor(surface: *const flitz.Surface, color: u32) bool {
+    return std.mem.indexOfScalar(u32, surface.pixels, color) != null;
+}
+
+test "emoji in colors" {
+    var d: FontDir = try .init();
+    defer d.deinit();
+    try putEmoji(&d);
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    inline for (emoji_fonts, .{ 0x00ff00, 0x00ff00, 0x00ff00 }) |name, color| {
+        try useFallback(&d, &.{name});
+        var surface: flitz.Surface = .{};
+        defer surface.deinit(testing.allocator);
+        try surface.resize(testing.allocator, 100, 30);
+        var c: flitz.Canvas = .init(testing.allocator, &surface, &app.fonts);
+        defer c.deinit();
+        c.size = 16;
+        c.color = .rgb(255, 255, 255);
+        const Case = struct { []const u8, bool };
+        for ([_]Case{
+            .{ "\u{1f468}\u{200d}\u{1f469}", true },
+            // Shown like letters: a heart, as it is no picture by itself, and one that has to be text.
+            .{ "\u{2764}", false },
+            .{ "\u{1f600}\u{fe0e}", false },
+        }) |case| {
+            @memset(surface.pixels, 0);
+            try c.drawText(case[0], 0, 20);
+            try expectEqual(case[1], hasColor(&surface, color));
+            for (surface.pixels) |p| if (!case[1]) try expectEqual(p & 0xff, p >> 16);
+        }
+        // No other font has this one. Better in colors than a box.
+        @memset(surface.pixels, 0);
+        try c.drawText("\u{1f468}\u{fe0e}", 0, 20);
+        try expectEqual(comptime std.mem.eql(u8, name, "emoji_colr.ttf"), hasColor(&surface, 0xff0000));
+        // As wide as the font says, and no wider because of the characters that are not seen.
+        try expectEqual(16, try app.fonts.width(.helvetica, 16, "\u{1f468}\u{200d}\u{1f469}"));
+        try expectEqual(16, try app.fonts.width(.helvetica, 16, "\u{1f600}"));
+        // Where it is cut off, and paler for something inactive.
+        @memset(surface.pixels, 0);
+        c.flags.inactive_r = true;
+        try c.pushClip(.init(0, 0, 14, 30));
+        try c.drawText("\u{1f468}\u{200d}\u{1f469}", 0, 20);
+        c.popClip();
+        try expectEqual(0x008000, surface.at(12, 15));
+        try expectEqual(0, surface.at(14, 15));
+    }
+    // Text in its own color, also after another.
+    try useFallback(&d, &.{"emoji_colr.ttf"});
+    for ([_]flitz.Color{ .rgb(0, 0, 0), .rgb(1, 2, 250), .rgb(0, 200, 7), .rgb(1, 2, 250) }) |ink| {
+        var surface: flitz.Surface = .{};
+        defer surface.deinit(testing.allocator);
+        try surface.resize(testing.allocator, 30, 30);
+        @memset(surface.pixels, 0xffffff);
+        var c: flitz.Canvas = .init(testing.allocator, &surface, &app.fonts);
+        defer c.deinit();
+        c.size = 16;
+        c.color = ink;
+        try c.drawText("\u{1f608}", 0, 20);
+        try expectEqual(ink.pixel(), surface.at(1, 18));
+    }
+}
+
+test "a font with colors that a program chose" {
+    var d: FontDir = try .init();
+    defer d.deinit();
+    try putEmoji(&d);
+    var headless: flitz.Headless = undefined;
+    try d.start(&headless);
+    defer flitz.deinit();
+    const own = (try app.fonts.get("emoji_colr")).?;
+    _ = try app.fonts.width(own, 16, "a");
+    // It does not need the others.
+    try useFallback(&d, &.{});
+    const p = (try app.fonts.pieceAt(own, "\u{1f600}", 0)).?;
+    try expect(0 < (try app.fonts.pieceBitmap(p.face, 16, p.glyphs[0].glyph, 0, 0)).pixels.len);
+    // Not from anywhere else, and then it is text.
+    try expectEqual(null, try app.fonts.pieceAt(.helvetica, "\u{1f600}", 0));
+}
+
+test "moving over emoji and deleting them" {
+    var d: FontDir = try .init();
+    defer d.deinit();
+    try putEmoji(&d);
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const couple = "\u{1f468}\u{200d}\u{1f469}";
+    const text = "a" ++ couple ++ "\u{1f1e9}\u{1f1ea}b";
+    const places = [_]usize{ 0, 1, 12, 20, 21 };
+    // Without a font for them the parts are shown, and each goes by itself.
+    for ([_]bool{ true, false }) |has_font| {
+        try useFallback(&d, if (has_font) &.{"emoji_colr.ttf"} else &.{});
+        const window: *flitz.Window = try .create(300, 100, "test");
+        defer window.destroy();
+        const input: *flitz.Input = try .create(&window.group, .init(0, 0, 300, 25), "");
+        const editor: *flitz.TextDisplay = try .createEditor(&window.group, .init(0, 30, 300, 70), "");
+        try window.show();
+        try s.headless.post(window, .focus_in);
+        inline for (.{ input, editor }) |w| {
+            try w.setText(text);
+            const widget = if (@TypeOf(w) == *flitz.Input) &input.widget else &editor.group.widget;
+            _ = widget.takeFocus();
+            w.select(0, 0);
+            try app.check();
+            if (has_font) {
+                for (places[1..]) |at| {
+                    try press(&s, window, .right, "");
+                    try expectEqual(at, w.cursor);
+                }
+                for (1..places.len) |n| {
+                    try press(&s, window, .left, "");
+                    try expectEqual(places[places.len - 1 - n], w.cursor);
+                }
+            }
+            // From behind the flag, and from in front of the couple.
+            w.select(20, 20);
+            try press(&s, window, .backspace, "");
+            w.select(1, 1);
+            try press(&s, window, .delete, "");
+            const left = if (@TypeOf(w) == *flitz.Input) w.buffer.items else w.text();
+            try expectText(if (has_font) "ab" else "a\u{200d}\u{1f469}\u{1f1e9}b", left);
+        }
+    }
+}
+
+test "emoji in a terminal" {
+    var d: FontDir = try .init();
+    defer d.deinit();
+    try putEmoji(&d);
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    try useFallback(&d, &.{"emoji_cbdt.ttf"});
+    const window, const a = try ansiWindow(300, 120);
+    defer window.destroy();
+    const before = a.x;
+    try a.print("\u{1f600}");
+    try expectEqual(before + a.widget.style.get(.text_size), a.x);
+    try expectEqual(a.x - before, try a.textWidth("\u{1f600}"));
+    try expect(hasColor(&a.picture, 0x00ff00) or hasColor(&a.picture, 0x0000ff));
 }

@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const Cff = @import("Cff.zig");
+const ColorFont = @import("ColorFont.zig");
 const OpenType = @import("OpenType.zig");
 const Raster = @import("Raster.zig");
 const TrueType = @This();
@@ -15,7 +16,9 @@ const TrueType = @This();
 pub const Error = error{InvalidFont};
 
 data: []const u8,
-outlines: union(enum) { glyf: Glyf, cff: Cff },
+/// Some fonts have only pictures.
+outlines: union(enum) { glyf: Glyf, cff: Cff, none },
+colors: ?ColorFont = null,
 hmtx: []const u8,
 /// The chosen cmap subtable.
 cmap: []const u8,
@@ -31,7 +34,7 @@ descent: f32,
 const Glyf = struct { data: []const u8, loca: []const u8, long_loca: bool, count: u32 };
 
 pub fn int(comptime T: type, data: []const u8, offset: usize) Error!T {
-    const size = @sizeOf(T);
+    const size = @divExact(@bitSizeOf(T), 8);
     if (data.len < offset or data.len - offset < size) return error.InvalidFont;
     return std.mem.readInt(T, data[offset..][0..size], .big);
 }
@@ -66,14 +69,23 @@ pub fn init(data: []const u8, index: u32) Error!TrueType {
     const hhea = try table(data, start, "hhea");
     const units = try int(u16, head, 18);
     if (units == 0) return error.InvalidFont;
+    const Tables = struct {
+        data: []const u8,
+        start: usize,
+        fn find(t: @This(), tag: *const [4]u8) Error![]const u8 {
+            return table(t.data, t.start, tag);
+        }
+    };
+    const colors: ?ColorFont = .init(Tables{ .data = data, .start = start }, Tables.find);
     return .{
+        .colors = colors,
         .data = data,
-        .outlines = if (table(data, start, "CFF ")) |cff| .{ .cff = try .init(cff) } else |_| .{ .glyf = .{
-            .data = try table(data, start, "glyf"),
+        .outlines = if (table(data, start, "CFF ")) |cff| .{ .cff = try .init(cff) } else |_| if (table(data, start, "glyf")) |glyf| .{ .glyf = .{
+            .data = glyf,
             .loca = try table(data, start, "loca"),
             .long_loca = try int(i16, head, 50) != 0,
             .count = try int(u16, try table(data, start, "maxp"), 4),
-        } },
+        } } else |err| if (colors != null) .none else return err,
         .hmtx = try table(data, start, "hmtx"),
         .cmap = try pickCmap(try table(data, start, "cmap")),
         .metric_count = try int(u16, hhea, 34),
@@ -255,6 +267,7 @@ pub const Box = struct { x0: f32, y0: f32, x1: f32, y1: f32 };
 pub fn bounds(f: *const TrueType, glyph: u32) Error!?Box {
     const outlines = switch (f.outlines) {
         .cff => |*c| return c.bounds(glyph),
+        .none => return null,
         .glyf => |*g| g,
     };
     const g = try glyphData(outlines, glyph);
@@ -281,7 +294,7 @@ pub const Transform = struct {
     }
 
     /// First `inner`, then `outer`.
-    fn compose(outer: Transform, inner: Transform) Transform {
+    pub fn compose(outer: Transform, inner: Transform) Transform {
         const origin = outer.apply(.{ .x = inner.dx, .y = inner.dy });
         return .{
             .xx = outer.xx * inner.xx + outer.xy * inner.yx,
@@ -297,6 +310,7 @@ pub const Transform = struct {
 pub fn draw(f: *const TrueType, glyph: u32, t: Transform, out: *Raster) Error!void {
     switch (f.outlines) {
         .cff => |*c| return c.draw(glyph, t, out),
+        .none => {},
         .glyf => |*g| return drawNested(g, glyph, t, out, 0),
     }
 }

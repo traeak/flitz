@@ -24,6 +24,9 @@ const Source = struct {
     rank: u32 = 0,
     /// Null until the file was looked at. Empty if it cannot be used.
     coverage: ?[]TrueType.Range = null,
+    /// In the tables, once it was looked at.
+    has_outlines: bool = false,
+    has_colors: bool = false,
     bytes: []u8 = &.{},
     font: ?TrueType = null,
 
@@ -198,7 +201,38 @@ pub fn find(f: *Fallback, c: u21) error{OutOfMemory}!?Found {
         f.found.putAssumeCapacity(c, @intCast(i));
         return .{ .face = face, .glyph = glyph };
     }
-    f.found.putAssumeCapacity(c, null);
+    // Better in colors than not at all.
+    const last = try f.findPicture(&.{c}) orelse {
+        f.found.putAssumeCapacity(c, null);
+        return null;
+    };
+    f.found.putAssumeCapacity(c, @intCast(last));
+    const face = &f.sources.items[last].font.?;
+    return .{ .face = face, .glyph = face.glyphIndex(c) };
+}
+
+/// The number of a font that has all of these as pictures in colors, or null.
+pub fn findPicture(f: *Fallback, codes: []const u21) error{OutOfMemory}!?usize {
+    if (!f.sorted) f.sort(systemLanguage());
+    // Most fonts for this say so in their names, and then the others need not be opened.
+    for ([_]bool{ true, false }) |is_named| next: for (f.sources.items, 0..) |*s, i| {
+        const name = std.fs.path.basename(s.path);
+        const says_so = for ([_][]const u8{ "emoji", "color", "colr", "seguiemj" }) |word| {
+            if (std.ascii.findIgnoreCase(name, word) != null) break true;
+        } else false;
+        if (says_so != is_named or (s.coverage != null and !s.has_colors)) continue;
+        try f.look(s);
+        if (!s.has_colors) continue;
+        const face = try f.faceWith(s, codes) orelse continue;
+        const colors = &(face.colors orelse continue);
+        for (codes) |c| {
+            const glyph = face.glyphIndex(c);
+            if (glyph == 0) continue :next;
+            // One alone has to have a picture. Parts of others, such as the letters of flags, need not.
+            if (codes.len == 1 and !colors.has(glyph)) continue :next;
+        }
+        return i;
+    };
     return null;
 }
 
@@ -207,18 +241,27 @@ pub fn findAll(f: *Fallback, codes: []const u21, from: usize) error{OutOfMemory}
     if (!f.sorted) f.sort(systemLanguage());
     next: for (from..f.sources.items.len) |i| {
         const face = try f.faceWith(&f.sources.items[i], codes) orelse continue;
+        if (!f.sources.items[i].has_outlines) continue;
         for (codes) |c| if (face.glyphIndex(c) == 0) continue :next;
         return i;
     }
     return null;
 }
 
-/// Loads it if it says that it has all of these.
-fn faceWith(f: *Fallback, s: *Source, codes: []const u21) error{OutOfMemory}!?*const TrueType {
+fn look(f: *Fallback, s: *Source) error{OutOfMemory}!void {
     if (s.coverage == null) s.coverage = f.examine(s) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => &.{},
+        else => none: {
+            s.has_outlines = false;
+            s.has_colors = false;
+            break :none &.{};
+        },
     };
+}
+
+/// Loads it if it says that it has all of these.
+fn faceWith(f: *Fallback, s: *Source, codes: []const u21) error{OutOfMemory}!?*const TrueType {
+    try f.look(s);
     for (codes) |c| if (!s.has(c)) return null;
     if (s.font == null) f.load(s) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -237,7 +280,7 @@ fn isSpace(c: u21) bool {
 }
 
 /// Reads only what is needed to know the characters, as there may be hundreds of files.
-fn examine(f: *Fallback, s: *const Source) ![]TrueType.Range {
+fn examine(f: *Fallback, s: *Source) ![]TrueType.Range {
     const file = try std.Io.Dir.cwd().openFile(f.io, s.path, .{});
     defer file.close(f.io);
     var head: [12 + 4 * 64]u8 = undefined;
@@ -245,16 +288,18 @@ fn examine(f: *Fallback, s: *const Source) ![]TrueType.Range {
     const start = try TrueType.startOf(head[0..got], s.index);
     var directory: [12 + 16 * 64]u8 = undefined;
     const list = directory[0..try file.readPositionalAll(f.io, &directory, start)];
-    var has_outlines = false;
     var cmap: ?[2]u32 = null;
     for (0..@min(64, try TrueType.int(u16, list, 4))) |i| {
         const record = try TrueType.slice(list, 12 + 16 * i, 16);
         const tag = record[0..4];
-        if (std.mem.eql(u8, tag, "glyf") or std.mem.eql(u8, tag, "CFF ")) has_outlines = true;
+        if (std.mem.eql(u8, tag, "glyf") or std.mem.eql(u8, tag, "CFF ")) s.has_outlines = true;
+        for ([_]*const [4]u8{ "COLR", "CBDT", "sbix" }) |t| if (std.mem.eql(u8, tag, t)) {
+            s.has_colors = true;
+        };
         if (std.mem.eql(u8, tag, "cmap")) cmap = .{ try TrueType.int(u32, record, 8), try TrueType.int(u32, record, 12) };
     }
     const at, const len = cmap orelse return error.InvalidFont;
-    if (!has_outlines or 16 << 20 < len) return error.InvalidFont;
+    if (!(s.has_outlines or s.has_colors) or 16 << 20 < len) return error.InvalidFont;
     const bytes = try f.gpa.alloc(u8, len);
     defer f.gpa.free(bytes);
     if (try file.readPositionalAll(f.io, bytes, at) != len) return error.InvalidFont;

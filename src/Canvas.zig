@@ -578,7 +578,7 @@ pub fn drawPart(c: *Canvas, text: []const u8, start: usize, end: usize, x: f32, 
                 const from = p.start + g.cluster;
                 if (g.glyph == 0xffff or (!p.is_cut and (from < at or stop <= from))) continue;
                 const quarters = round((origin_x + g.x * unit) * 4);
-                const glyph = try c.fonts.pieceBitmap(p.face, size, g.glyph, @intCast(quarters & 3));
+                const glyph = try c.fonts.pieceBitmap(p.face, size, g.glyph, @intCast(quarters & 3), @truncate(c.color.pixel()));
                 try c.drawBitmap(glyph, quarters >> 2, baseline - round(g.y * unit));
             }
             letter = .{ .x = origin_x + left, .w = right - left };
@@ -592,7 +592,7 @@ pub fn drawPart(c: *Canvas, text: []const u8, start: usize, end: usize, x: f32, 
         const codepoint = s.code orelse continue;
         if (codepoint < ' ') continue;
         if (s.is_mark) {
-            const glyph = try c.fonts.glyphBitmap(c.font, size, codepoint, 0);
+            const glyph = try c.fonts.glyphBitmap(c.font, size, codepoint, 0, 0);
             const w: f32 = @floatFromInt(glyph.width);
             const left: f32 = @floatFromInt(glyph.left);
             try c.drawGlyph(codepoint, size, letter.x + (letter.w - w) / 2 - left, baseline);
@@ -609,7 +609,7 @@ pub fn drawPart(c: *Canvas, text: []const u8, start: usize, end: usize, x: f32, 
 /// In pixels of the surface.
 fn drawGlyph(c: *Canvas, codepoint: u21, size: f32, x: f32, baseline: i32) Error!void {
     const quarters = round(x * 4);
-    try c.drawBitmap(try c.fonts.glyphBitmap(c.font, size, codepoint, @intCast(quarters & 3)), quarters >> 2, baseline);
+    try c.drawBitmap(try c.fonts.glyphBitmap(c.font, size, codepoint, @intCast(quarters & 3), @truncate(c.color.pixel())), quarters >> 2, baseline);
 }
 
 fn drawBitmap(c: *Canvas, glyph: text_fonts.Glyph, x: i32, baseline: i32) Error!void {
@@ -623,6 +623,15 @@ fn drawBitmap(c: *Canvas, glyph: text_fonts.Glyph, x: i32, baseline: i32) Error!
     const v = all.intersect(c.clip);
     if (v.isEmpty()) return;
     var row = v.y;
+    if (0 < glyph.pixels.len) {
+        while (row < v.bottom()) : (row += 1) {
+            const from = @as(usize, @intCast(row - all.y)) * glyph.width + @as(usize, @intCast(v.x - all.x));
+            // Paler, as the text is then, too.
+            for (c.surface.row(v.x, row, v.w), glyph.pixels[from..][0..@intCast(v.w)]) |*p, s|
+                Surface.blendPremultiplied(p, s, if (c.flags.inactive_r) 128 else 256);
+        }
+        return c.touch(v);
+    }
     while (row < v.bottom()) : (row += 1) {
         const from = @as(usize, @intCast(row - all.y)) * glyph.width + @as(usize, @intCast(v.x - all.x));
         for (c.surface.row(v.x, row, v.w), glyph.coverage[from..][0..@intCast(v.w)]) |*p, a|

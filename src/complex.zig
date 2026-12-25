@@ -30,6 +30,8 @@ pub const Script = enum(u8) {
     nko,
     thai,
     lao,
+    /// Pictures that several characters may stand for.
+    emoji,
     devanagari,
     bengali,
     gurmukhi,
@@ -68,6 +70,7 @@ pub const Script = enum(u8) {
             .nko => &.{"nko ".*},
             .thai => &.{"thai".*},
             .lao => &.{"lao ".*},
+            .emoji => &.{"DFLT".*},
             .devanagari => &.{ "dev2".*, "deva".* },
             .bengali => &.{ "bng2".*, "beng".* },
             .gurmukhi => &.{ "gur2".*, "guru".* },
@@ -110,13 +113,192 @@ fn isIn(c: u21, classes: []const bidi.Class) bool {
 
 /// If some of the text needs all this. Most text does not, and is not looked at any further.
 pub fn isNeeded(text: []const u8) bool {
-    for (text, 0..) |b, i| {
-        // U+0580 to U+0FFF, and Hebrew letters with marks.
-        if (b < 0xd6 or (0xe0 < b and b != 0xef)) continue;
-        var it: Codepoints = .{ .bytes = text, .pos = i };
-        if (scriptOf(it.next().?) != null) return true;
-    }
+    for (text, 0..) |b, i| switch (b) {
+        // U+0580 to U+0FFF, Hebrew letters with marks, and what emoji consist of.
+        0xd6...0xe0, 0xe2, 0xef, 0xf0, 0xf3 => {
+            const c = codeAt(text, i);
+            if (scriptOf(c) != null or isPartOfEmoji(c)) return true;
+        },
+        else => {},
+    };
     return false;
+}
+
+// Emoji
+
+const text_selector = 0xfe0e;
+const picture_selector = 0xfe0f;
+const keycap = 0x20e3;
+
+const Emoji = enum { no, text, picture };
+
+fn emojiOf(c: u21) Emoji {
+    switch (c) {
+        0xa9, 0xae, 0x203c...0x3299, 0x1f000...0x1faff => {},
+        else => return .no,
+    }
+    const r = bidi.rangeOf(tables.EmojiRange, &tables.emoji, c);
+    return if (c < r[0] or r[1] < c) .no else if (r[2]) .picture else .text;
+}
+
+fn isFlagLetter(c: u21) bool {
+    return 0x1f1e6 <= c and c <= 0x1f1ff;
+}
+
+/// The colors of skins.
+fn isModifier(c: u21) bool {
+    return 0x1f3fb <= c and c <= 0x1f3ff;
+}
+
+fn isTag(c: u21) bool {
+    return 0xe0020 <= c and c <= 0xe007f;
+}
+
+/// Those that change the one before them.
+fn isPartOfEmoji(c: u21) bool {
+    return c == zwj or c == keycap or c == picture_selector or isModifier(c) or isFlagLetter(c) or isTag(c);
+}
+
+fn hasKeycap(c: u21) bool {
+    return c == '#' or c == '*' or ('0' <= c and c <= '9');
+}
+
+/// The characters around this byte that are one picture, or several if the font does not have it. Null if it is text.
+pub fn emojiAt(text: []const u8, at: usize) ?Piece {
+    if (text[at] < 128) {
+        // Most text is this.
+        if (!hasKeycap(text[at]) or text.len <= at + 1 or (text[at + 1] != 0xef and text[at + 1] != 0xe2)) return null;
+    } else {
+        const c = codeAt(text, at);
+        if (!isPartOfEmoji(c) and emojiOf(c) == .no) return null;
+    }
+    var start = at;
+    for (0..longest) |_| {
+        if (start == 0 or !goesOn(text, start)) break;
+        start = previous(text, start);
+    } else return null;
+    const end = emojiEnd(text, start) orelse return null;
+    var it: Codepoints = .{ .bytes = text[0..end], .pos = start };
+    for (0..longest) |_| _ = it.next() orelse break;
+    if (it.pos < end) return null;
+    return if (at < end) .{ .start = start, .end = end, .script = .emoji } else null;
+}
+
+/// If the character at this byte belongs to the one before it.
+fn goesOn(text: []const u8, at: usize) bool {
+    const c = codeAt(text, at);
+    const p = previous(text, at);
+    const before = codeAt(text, p);
+    if (isFlagLetter(c)) {
+        // Two are a flag, counted from the first one.
+        var count: usize = 0;
+        var i = at;
+        while (0 < i) {
+            i = previous(text, i);
+            if (!isFlagLetter(codeAt(text, i))) break;
+            count += 1;
+        }
+        return count & 1 == 1;
+    }
+    if (before == zwj) {
+        if (emojiOf(c) == .no) return false;
+        // Only if there is another emoji on the other side.
+        var i = p;
+        for (0..longest) |_| {
+            if (i == 0) return false;
+            i = previous(text, i);
+            const other = codeAt(text, i);
+            if (emojiOf(other) != .no) return true;
+            if (other == zwj or !isPartOfEmoji(other)) return false;
+        }
+        return false;
+    }
+    if (!isPartOfEmoji(c)) return false;
+    return emojiOf(before) != .no or isPartOfEmoji(before) or ((c == picture_selector or c == keycap) and hasKeycap(before));
+}
+
+fn emojiEnd(text: []const u8, start: usize) ?usize {
+    var it: Codepoints = .{ .bytes = text, .pos = start };
+    const first = it.next().?;
+    if (isFlagLetter(first)) return if (isFlagLetter(it.next() orelse return null)) it.pos else null;
+    if (hasKeycap(first)) {
+        var c = it.next();
+        if (c == picture_selector) c = it.next();
+        return if (c == keycap) it.pos else null;
+    }
+    var is_picture = false;
+    var c = first;
+    var end = it.pos;
+    for (0..longest) |_| {
+        switch (emojiOf(c)) {
+            .no => return null,
+            .text => {},
+            .picture => is_picture = true,
+        }
+        end = it.pos;
+        var next = it.next();
+        if (next == text_selector) return null;
+        while (next) |n| : (next = it.next()) {
+            if (n != picture_selector and n != keycap and !isModifier(n) and !isTag(n)) break;
+            is_picture = true;
+            end = it.pos;
+        }
+        if (next != zwj) break;
+        c = it.next() orelse break;
+        if (emojiOf(c) == .no) break;
+        is_picture = true;
+    }
+    return if (is_picture) end else null;
+}
+
+test emojiAt {
+    const Case = struct { []const u8, []const usize };
+    // Where the pieces end, and text is not in one.
+    for ([_]Case{
+        .{ "\u{1f600}\u{1f601}", &.{ 4, 8 } },
+        // Text, unless something says that it is a picture.
+        .{ "\u{2764}", &.{} },
+        .{ "\u{2764}\u{fe0f}", &.{6} },
+        .{ "\u{1f600}\u{fe0e}", &.{} },
+        .{ "1\u{fe0f}\u{20e3}", &.{7} },
+        .{ "#\u{20e3}", &.{4} },
+        .{ "1\u{fe0f}", &.{} },
+        .{ "\u{a9}", &.{} },
+        .{ "\u{a9}\u{fe0f}", &.{5} },
+        // Skin, a family, a flag of tags.
+        .{ "\u{1f44d}\u{1f3fd}", &.{8} },
+        .{ "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}", &.{18} },
+        .{ "\u{1f468}\u{1f3fb}\u{200d}\u{2764}\u{fe0f}\u{200d}\u{1f468}\u{1f3ff}", &.{28} },
+        .{ "\u{1f3f4}\u{e0067}\u{e0062}\u{e007f}\u{1f600}", &.{ 16, 20 } },
+        // Two flags, and a letter that is left.
+        .{ "\u{1f1e9}\u{1f1ea}\u{1f1eb}\u{1f1f7}\u{1f1e9}", &.{ 8, 16 } },
+        // A joiner that joins nothing.
+        .{ "\u{1f600}\u{200d}", &.{4} },
+    }) |case| {
+        var start: usize = 0;
+        for (case[1]) |end| {
+            var at = start;
+            while (at < end) {
+                const p = emojiAt(case[0], at) orelse return error.TestUnexpectedResult;
+                try std.testing.expectEqual(Piece{ .start = start, .end = end, .script = .emoji }, p);
+                var it: Codepoints = .{ .bytes = case[0], .pos = at };
+                _ = it.next();
+                at = it.pos;
+            }
+            start = end;
+        }
+        var it: Codepoints = .{ .bytes = case[0], .pos = start };
+        while (it.pos < case[0].len) : (_ = it.next()) try std.testing.expectEqual(null, emojiAt(case[0], it.pos));
+    }
+    try std.testing.expectEqual(null, emojiAt("a\u{200d}\u{1f600}", 1));
+    try std.testing.expectEqual(Piece{ .start = 4, .end = 8, .script = .emoji }, emojiAt("a\u{200d}\u{1f600}", 4));
+    // Much more than there is in any. All of it is text, wherever one looks.
+    const link = "\u{200d}\u{1f600}";
+    var many: [4 + 40 * link.len]u8 = undefined;
+    @memcpy(many[0..4], "\u{1f600}");
+    for (0..40) |i| @memcpy(many[4 + i * link.len ..][0..link.len], link);
+    var it: Codepoints = .{ .bytes = &many };
+    while (it.pos < many.len) : (_ = it.next()) try std.testing.expectEqual(null, emojiAt(&many, it.pos));
 }
 
 pub fn joiningOf(c: u21) tables.Joining {
@@ -409,6 +591,13 @@ fn share(arena: Allocator, text: []const u8, list: []const Placed) Allocator.Err
 }
 
 fn run(arena: Allocator, font: *const TrueType, text: []const u8, script: Script, starts_word: bool) OpenType.Error!?[]Placed {
+    if (script == .emoji) {
+        // Some fonts expect the selectors and others do not. The one with fewer glyphs is right.
+        const without = try placeEmoji(arena, font, text, false);
+        if (countShown(without) <= 1 or font.glyphIndex(picture_selector) == 0) return without;
+        const with = try placeEmoji(arena, font, text, true);
+        return if (countShown(with) < countShown(without)) with else without;
+    }
     var s: Shaper = .init(arena, font, script, starts_word);
     s.machine.glyphs = &s.glyphs;
     if (script.isPlain()) {
@@ -430,6 +619,34 @@ fn run(arena: Allocator, font: *const TrueType, text: []const u8, script: Script
     try s.placeAll();
     const placed = try s.finish();
     return if (script.isPlain()) try share(arena, text, placed) else placed;
+}
+
+/// How many of these are not hidden.
+pub fn countShown(list: []const Placed) usize {
+    var n: usize = 0;
+    for (list) |g| n += @intFromBool(g.glyph != 0xffff);
+    return n;
+}
+
+fn placeEmoji(arena: Allocator, font: *const TrueType, text: []const u8, keep: bool) OpenType.Error![]Placed {
+    var s: Shaper = .init(arena, font, .emoji, false);
+    s.machine.glyphs = &s.glyphs;
+    var it: Codepoints = .{ .bytes = text };
+    while (true) {
+        const cluster: u32 = @intCast(it.pos);
+        const c = it.next() orelse break;
+        const id = std.math.cast(u16, font.glyphIndex(c)) orelse return error.InvalidFont;
+        if (c == picture_selector and !keep) continue;
+        // To these fonts a joiner is like any other.
+        try s.glyphs.append(arena, .{ .id = id, .cluster = cluster, .code = c, .kind = .base });
+    }
+    try s.exchangeAll();
+    for (s.glyphs.items) |*g| {
+        const is_hidden = !g.is_substituted and (g.code == zwj or g.code == picture_selector or isTag(g.code));
+        g.is_joiner = is_hidden;
+        g.advance = if (is_hidden) 0 else @intFromFloat(font.advance(g.id));
+    }
+    return s.finish();
 }
 
 /// The bits of features that only apply to some glyphs.
@@ -1278,5 +1495,28 @@ test "shaping with a broken font" {
                 try std.testing.expect(std.math.isFinite(g.x + g.y + g.advance));
             }
         }
+    }
+}
+
+test "several characters that are one picture" {
+    const gpa = std.testing.allocator;
+    const font: TrueType = try .init(@embedFile("testdata/emoji_colr.ttf"), 0);
+    const Case = struct { []const u8, u8 };
+    for ([_]Case{
+        .{ "\u{1f468}\u{200d}\u{1f469}", 1 },
+        .{ "\u{1f468}\u{fe0f}\u{200d}\u{1f469}", 1 },
+        .{ "\u{1f1e9}\u{1f1ea}", 1 },
+        .{ "1\u{fe0f}\u{20e3}", 1 },
+        .{ "\u{1f468}\u{1f3fd}", 1 },
+        // The font does not have these.
+        .{ "\u{1f469}\u{200d}\u{1f468}", 2 },
+        .{ "\u{1f469}\u{1f3fd}", 2 },
+    }) |case| {
+        const placed = (try shape(gpa, &font, case[0], .emoji, false)).?;
+        defer gpa.free(placed);
+        try std.testing.expectEqual(case[1], countShown(placed));
+        var total: f32 = 0;
+        for (placed) |g| total += g.advance;
+        try std.testing.expectEqual(1000 * @as(f32, @floatFromInt(case[1])), total);
     }
 }

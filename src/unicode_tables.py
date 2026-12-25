@@ -3,6 +3,7 @@
 #   python3 unicode_tables.py DIRECTORY > unicode_tables.zig
 # The directory has BidiBrackets.txt, BidiMirroring.txt, DerivedBidiClass.txt,
 # DerivedJoiningType.txt, IndicSyllabicCategory.txt and IndicPositionalCategory.txt from https://www.unicode.org/Public/16.0.0/ucd/
+# and emoji-data.txt from its directory emoji.
 import re, sys, unicodedata
 
 def rows(name):
@@ -57,6 +58,8 @@ pub const Category = enum(u8) { X, C, V, N, H, ZWNJ, ZWJ, M, SM, A, PLACEHOLDER,
 /// Where it goes, in this order.
 pub const Position = enum(u8) { START, RA_TO_BECOME_REPH, PRE_M, PRE_C, BASE_C, AFTER_MAIN, ABOVE_C, BEFORE_SUB, BELOW_C, AFTER_SUB, BEFORE_POST, POST_C, AFTER_POST, SMVD, END };
 pub const IndicRange = struct { u21, Category, Position };
+/// The first and last of those that can be emoji, and if they are pictures without a selector after them.
+pub const EmojiRange = struct { u21, u21, bool };
 /// Lam and an alef: the alef, and both together, alone and at the end.
 pub const LamAlef = struct { u21, [2]u21 };
 ''')
@@ -133,3 +136,13 @@ for c in range(0x900, 0xd80):
     if c == 0xb01: side = 'BEFORE_SUB'
     if not indic or indic[-1][1:] != (category, side): indic.append((c, category, side))
 table('indic', 'IndicRange', [f'.{{ {c:#x}, .{a}, .{b} }}' for c, a, b in indic])
+
+emoji = {}
+for missing, a, b, f in rows('emoji-data.txt'):
+    if missing or a < 0x80 or f[0] not in ('Emoji', 'Emoji_Presentation'): continue
+    for c in range(a, b + 1): emoji[c] = emoji.get(c, False) or f[0] == 'Emoji_Presentation'
+runs = []
+for c, picture in sorted(emoji.items()):
+    if runs and runs[-1][1] == c - 1 and runs[-1][2] == picture: runs[-1][1] = c
+    else: runs.append([c, c, picture])
+table('emoji', 'EmojiRange', [f'.{{ {a:#x}, {b:#x}, {"true" if p else "false"} }}' for a, b, p in runs])

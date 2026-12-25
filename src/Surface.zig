@@ -67,3 +67,17 @@ pub fn blend(dst: *u32, src: u32, alpha: u32) void {
     }
     dst.* = out;
 }
+
+/// The source has its alpha in the highest bits. Of 256 parts so many are drawn.
+pub fn blendPremultiplied(dst: *u32, src: u32, part: u32) void {
+    const rest = 255 * 256 - (src >> 24) * part;
+    if (rest == 255 * 256) return;
+    const d = dst.*;
+    var out: u32 = 0;
+    inline for (.{ 0, 8, 16 }) |shift| {
+        const a = (src >> shift) & 0xff;
+        const b = (d >> shift) & 0xff;
+        out |= @as(u32, @min(255, (a * part * 255 + b * rest + 255 * 128) / (255 * 256))) << shift;
+    }
+    dst.* = out;
+}

@@ -1484,6 +1484,17 @@ fn move(d: *TextDisplay, to: usize) void {
     d.select(to, if (app.current.modifiers.shift) d.mark else to);
 }
 
+/// What a key deletes. An emoji of several characters goes as a whole.
+fn neighbor(d: *TextDisplay, after: bool) Error!usize {
+    const b = d.buffer;
+    const place = if (after) d.cursor else b.previous(d.cursor);
+    const line = b.lineAt(place);
+    const base = b.lineStart(line);
+    const font = d.group.widget.style.get(.text_font);
+    if (try app.fonts.emojiAt(font, b.lineText(line), place - base)) |p| return base + if (after) p[1] else p[0];
+    return if (after) b.next(place) else place;
+}
+
 /// To what is there on the screen. False if the line is in the order of the text.
 fn moveBeside(d: *TextDisplay, right: bool) Error!bool {
     try d.catchUp();
@@ -1634,8 +1645,8 @@ fn handleKey(d: *TextDisplay) app.Error!bool {
                 .delete => if (m.shift) {
                     try d.copy(.clipboard);
                     try d.edit(d.cursor, d.mark, "");
-                } else try d.removeTo(if (m.ctrl) b.wordEnd(d.cursor) else b.next(d.cursor)),
-                .backspace => try d.removeTo(if (m.ctrl) b.wordStart(d.cursor) else b.previous(d.cursor)),
+                } else try d.removeTo(if (m.ctrl) b.wordEnd(d.cursor) else try d.neighbor(true)),
+                .backspace => try d.removeTo(if (m.ctrl) b.wordStart(d.cursor) else try d.neighbor(false)),
                 .enter, .keypad_enter => {
                     if (command) return false;
                     try d.edit(d.cursor, d.mark, "\n");

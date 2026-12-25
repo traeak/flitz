@@ -87,11 +87,20 @@ pub const Glyph = struct {
     width: u32 = 0,
     height: u32 = 0,
     coverage: []u8 = &.{},
+    /// Of a picture, instead of the coverage, see ColorFont.
+    pixels: []u32 = &.{},
+    /// If the picture has the color of the text in it.
+    takes_ink: bool = false,
+
+    fn deinit(g: Glyph, gpa: std.mem.Allocator) void {
+        gpa.free(g.coverage);
+        gpa.free(g.pixels);
+    }
 };
 
 pub const Metrics = struct { ascent: f32, descent: f32 };
 
-const Key = packed struct(u64) {
+const Key = packed struct(u128) {
     /// Or the number of a glyph in a face.
     codepoint: u21,
     /// In 1/64 pixel.
@@ -101,7 +110,9 @@ const Key = packed struct(u64) {
     /// The font, or the number of the face if it is a glyph.
     source: u16,
     is_glyph: bool = false,
-    unused: u4 = 0,
+    /// The color of the text, for glyphs that need it.
+    ink: u24 = 0,
+    unused: u44 = 0,
 };
 
 /// Letters that change with their neighbors, as they are drawn.
@@ -224,7 +235,7 @@ pub const Fonts = struct {
 
     pub fn deinit(f: *Fonts) void {
         var it = f.glyphs.valueIterator();
-        while (it.next()) |g| f.gpa.free(g.coverage);
+        while (it.next()) |g| g.deinit(f.gpa);
         f.glyphs.deinit(f.gpa);
         f.forgetLooks();
         f.looks.deinit(f.gpa);
@@ -619,7 +630,7 @@ pub const Fonts = struct {
 
     /// The letters around this byte, if they have to be drawn together.
     pub fn pieceAt(f: *Fonts, font: Font, text: []const u8, at: usize) error{OutOfMemory}!?Piece {
-        const p = try f.letters(font, text, at) orelse other: {
+        const p = complex.emojiAt(text, at) orelse try f.letters(font, text, at) orelse other: {
             // Below U+0580 there are no others.
             if (text[at] < 0xd6) return null;
             break :other complex.pieceAt(text, at) orelse return null;
@@ -656,6 +667,14 @@ pub const Fonts = struct {
         }
     }
 
+    /// After the fallback fonts were exchanged.
+    pub fn forgetGlyphs(f: *Fonts) void {
+        f.forgetLooks();
+        var it = f.glyphs.valueIterator();
+        while (it.next()) |g| g.deinit(f.gpa);
+        f.glyphs.clearRetainingCapacity();
+    }
+
     fn forgetLooks(f: *Fonts) void {
         var it = f.looks.iterator();
         while (it.next()) |entry| {
@@ -687,6 +706,7 @@ pub const Fonts = struct {
             codes[count] = c;
             count += 1;
         }
+        if (script == .emoji) return f.findEmoji(font, bytes, codes[0..count]);
         if (script.isPlain()) {
             const main_face = try f.face(font);
             const glyphs = try complex.shape(f.gpa, main_face, bytes, script, false) orelse return null;
@@ -710,6 +730,29 @@ pub const Fonts = struct {
         return null;
     }
 
+    /// Where the emoji around this byte starts and ends, if it is one picture. Null if it is text, or if there is
+    /// no font for it and its parts are shown one by one.
+    pub fn emojiAt(f: *Fonts, font: Font, text: []const u8, at: usize) error{OutOfMemory}!?[2]usize {
+        if (text.len <= at or complex.emojiAt(text, at) == null) return null;
+        const p = try f.pieceAt(font, text, at) orelse return null;
+        return if (complex.countShown(p.glyphs) == 1) .{ p.start, p.end } else null;
+    }
+
+    /// Only from a font with colors. Without one they are drawn like other characters.
+    fn findEmoji(f: *Fonts, font: Font, bytes: []const u8, codes: []const u21) error{OutOfMemory}!?Look {
+        var face_number = try f.faceNumber(font);
+        const own = f.numbered(face_number);
+        const has_own = own.colors != null and for (codes) |c| {
+            if (own.glyphIndex(c) == 0) break false;
+        } else true;
+        if (!has_own) {
+            const i = try f.fallback.findPicture(codes) orelse return null;
+            face_number = std.math.cast(u15, i + f.faces.len) orelse return null;
+        }
+        const glyphs = try complex.shape(f.gpa, f.numbered(face_number), bytes, .emoji, false) orelse return null;
+        return .{ .face = face_number, .glyphs = glyphs };
+    }
+
     pub fn advance(f: *Fonts, font: Font, size: f32, codepoint: u21) error{OutOfMemory}!f32 {
         if (codepoint < ' ' or isInvisible(codepoint)) return 0;
         const found = try f.find(font, codepoint);
@@ -717,41 +760,51 @@ pub const Fonts = struct {
     }
 
     /// `phase` is how many quarter pixels the glyph is moved right.
-    pub fn glyphBitmap(f: *Fonts, font: Font, size: f32, codepoint: u21, phase: u2) error{OutOfMemory}!Glyph {
+    pub fn glyphBitmap(f: *Fonts, font: Font, size: f32, codepoint: u21, phase: u2, ink: u24) error{OutOfMemory}!Glyph {
         const key: Key = .{
             .codepoint = codepoint,
             .size = @intFromFloat(std.math.clamp(size, 0, 4096) * 64),
             .phase = phase,
             .source = @backingInt(font),
         };
-        if (f.glyphs.get(key)) |g| return g;
-        return f.remember(key, if (isInvisible(codepoint)) null else try f.find(font, codepoint));
+        if (f.glyphs.get(key)) |g| if (!g.takes_ink or ink == 0) return g;
+        return f.remember(key, if (isInvisible(codepoint)) null else try f.find(font, codepoint), ink);
     }
 
     /// One of a piece.
-    pub fn pieceBitmap(f: *Fonts, face_number: u16, size: f32, glyph: u16, phase: u2) error{OutOfMemory}!Glyph {
+    pub fn pieceBitmap(f: *Fonts, face_number: u16, size: f32, glyph: u16, phase: u2, ink: u24) error{OutOfMemory}!Glyph {
         const key: Key = .{
             .codepoint = glyph,
             .size = @intFromFloat(std.math.clamp(size, 0, 4096) * 64),
-            .phase = phase,
+            // Pictures would only become less sharp.
+            .phase = if (f.numbered(face_number).colors == null) phase else 0,
             .source = face_number,
             .is_glyph = true,
         };
-        if (f.glyphs.get(key)) |g| return g;
-        return f.remember(key, .{ .face = f.numbered(face_number), .glyph = glyph });
+        if (f.glyphs.get(key)) |g| if (!g.takes_ink or ink == 0) return g;
+        return f.remember(key, .{ .face = f.numbered(face_number), .glyph = glyph }, ink);
     }
 
-    fn remember(f: *Fonts, key: Key, wanted: ?Found) error{OutOfMemory}!Glyph {
-        const glyph = if (wanted) |found| f.render(found, @as(f32, @floatFromInt(key.size)) / 64, key.phase) catch |err| switch (err) {
+    fn remember(f: *Fonts, key: Key, wanted: ?Found, ink: u24) error{OutOfMemory}!Glyph {
+        var inked = key;
+        // Of the few that need it there is one for each color, and the one for black tells that they do.
+        const again = f.glyphs.contains(key);
+        if (again) inked.ink = ink;
+        if (again) if (f.glyphs.get(inked)) |g| return g;
+        const glyph = if (wanted) |found| f.render(found, @as(f32, @floatFromInt(key.size)) / 64, key.phase, inked.ink) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.InvalidFont => Glyph{},
         } else Glyph{};
-        errdefer f.gpa.free(glyph.coverage);
-        try f.glyphs.put(f.gpa, key, glyph);
-        return glyph;
+        {
+            errdefer glyph.deinit(f.gpa);
+            try f.glyphs.put(f.gpa, inked, glyph);
+        }
+        return if (glyph.takes_ink and ink != inked.ink) f.remember(key, wanted, ink) else glyph;
     }
 
-    fn render(f: *Fonts, found: Found, size: f32, phase: u2) (TrueType.Error || error{OutOfMemory})!Glyph {
+    fn render(f: *Fonts, found: Found, size: f32, phase: u2, ink: u24) (TrueType.Error || error{OutOfMemory})!Glyph {
+        if (found.face.colors) |*colors| if (try colors.draw(f.gpa, found.face, found.glyph, size, ink)) |p|
+            return .{ .left = p.left, .top = p.top, .width = p.width, .height = p.height, .pixels = p.pixels, .takes_ink = p.takes_ink };
         const box = try found.face.bounds(found.glyph) orelse return .{};
         const scale = size / found.face.units_per_em;
         const shift = @as(f32, @floatFromInt(phase)) / 4;
@@ -814,11 +867,11 @@ test "glyphs that are too large or too far away" {
     defer f.deinit();
     const face: TrueType = try .init(@embedFile("testdata/outline.otf"), 0);
     const found: Fonts.Found = .{ .face = &face, .glyph = face.glyphIndex('A') };
-    const good = try f.render(found, 10, 0);
+    const good = try f.render(found, 10, 0, 0);
     defer gpa.free(good.coverage);
     try std.testing.expectEqual(5, good.width);
     for ([_]f32{ 1e5, 1e12, 1e30, std.math.inf(f32), std.math.nan(f32) }) |size|
-        try std.testing.expectError(error.InvalidFont, f.render(found, size, 0));
+        try std.testing.expectError(error.InvalidFont, f.render(found, size, 0, 0));
 }
 
 test "codepoints of good and bad UTF-8" {

@@ -144,6 +144,7 @@ test {
     _ = @import("shape.zig");
     _ = @import("complex.zig");
     _ = @import("OpenType.zig");
+    _ = @import("ColorFont.zig");
     _ = @import("gif.zig");
     _ = @import("jpeg.zig");
     _ = @import("nine_patch.zig");

@@ -61,8 +61,8 @@ fn never(c: u21) bool {
 fn isMark(c: u21) bool {
     return switch (c) {
         0x300...0x36f, 0x200d, 0x20d0...0x20ff, 0x302a...0x302f, 0x3099, 0x309a, 0xfe00...0xfe0f, 0xfe20...0xfe2f => true,
-        // The colors of skins, and variants of ideographs.
-        0x1f3fb...0x1f3ff, 0xe0100...0xe01ef => true,
+        // The colors of skins, the letters of some flags, and variants of ideographs.
+        0x1f3fb...0x1f3ff, 0xe0020...0xe007f, 0xe0100...0xe01ef => true,
         else => false,
     };
 }
@@ -121,6 +121,8 @@ fn expectBreaks(comptime wanted: []const u8) !void {
 }
 
 test "where lines may be divided" {
+    // The flag of Scotland is a flag and letters that are not seen.
+    for (4..24) |at| try std.testing.expect(!allowed("\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e007f}", at));
     try expectBreaks("plain words, 1.5 (or not)");
     try expectBreaks("caf\u{e9} \u{411}\u{443}\u{43a}\u{432}\u{44b}");
     try expectBreaks("日|本|語|の|テ|キ|ス|ト。|次|の|文");

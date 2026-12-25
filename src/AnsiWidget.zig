@@ -246,8 +246,14 @@ pub fn textWidth(a: *const AnsiWidget, text: []const u8) Error!f32 {
     // Every character is drawn by itself.
     var total: f32 = 0;
     var it: fonts.Codepoints = .{ .bytes = text };
-    while (it.next()) |c| total += try app.fonts.advance(a.currentFont(), a.textSize(), c);
+    while (it.next()) |c| total += try a.widthOf(c);
     return total;
+}
+/// Also of emoji, which are more than a glyph.
+fn widthOf(a: *const AnsiWidget, code: u21) Error!f32 {
+    var bytes: [4]u8 = undefined;
+    const n = std.unicode.utf8Encode(code, &bytes) catch return 0;
+    return app.fonts.width(a.currentFont(), a.textSize(), bytes[0..n]);
 }
 fn cell(a: *const AnsiWidget) Error!f32 {
     return app.fonts.advance(a.currentFont(), a.textSize(), '0');
@@ -349,7 +355,7 @@ fn show(a: *AnsiWidget, c: *Canvas, code: u21) Error!void {
     c.font = a.currentFont();
     c.size = a.textSize();
     const size = try a.area();
-    const wide = try app.fonts.advance(c.font, c.size, code);
+    const wide = try a.widthOf(code);
     if (@as(f32, @floatFromInt(size.w - margin)) < a.x + wide and margin < a.x) try a.newLine();
     const height = try a.lineHeight();
     a.tallest = @max(a.tallest, height);

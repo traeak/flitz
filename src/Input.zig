@@ -340,6 +340,13 @@ fn previous(i: *const Input, at: usize) usize {
     return if (i.next(p) == at) p else at - 1;
 }
 
+/// What a key deletes. An emoji of several characters goes as a whole.
+fn neighbor(i: *const Input, forward: bool) Error!usize {
+    const place = if (forward) i.cursor else i.previous(i.cursor);
+    if (i.kind != .secret) if (try app.fonts.emojiAt(i.widget.style.get(.text_font), i.buffer.items, place)) |p| return if (forward) p[1] else p[0];
+    return if (forward) i.next(place) else place;
+}
+
 fn isWord(c: u8) bool {
     return 128 <= c or std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "#%&-/@\\_~", c) != null;
 }
@@ -1131,8 +1138,8 @@ fn handleKey(i: *Input) app.Error!bool {
         .home => i.move(if (m.ctrl) 0 else (try i.cursorLine()).start),
         .end => if (m.ctrl) i.move(len) else try i.moveToEnd(),
         .insert => if (m.ctrl) try i.copy(.clipboard) else if (m.shift) i.paste(.clipboard) else return false,
-        .delete => if (m.shift) try i.cut() else try i.remove(if (m.ctrl) i.wordEnd(i.next(i.cursor)) else i.next(i.cursor)),
-        .backspace => try i.remove(if (m.ctrl) i.wordStart(i.previous(i.cursor)) else i.previous(i.cursor)),
+        .delete => if (m.shift) try i.cut() else try i.remove(if (m.ctrl) i.wordEnd(i.next(i.cursor)) else try i.neighbor(true)),
+        .backspace => try i.remove(if (m.ctrl) i.wordStart(i.previous(i.cursor)) else try i.neighbor(false)),
         .enter, .keypad_enter => {
             if (command or m.shift) return false;
             const w = &i.widget;

@@ -794,6 +794,21 @@ Lines of Chinese and Japanese are divided between any two characters, but not be
 bracket or a small kana, nor after an opening bracket. This is so in text fields, the text display, the help
 view and labels. Korean is divided at spaces.
 
+### Emoji
+
+Emoji are drawn in colors if a font for them is installed, such as Noto Color Emoji. Three kinds of fonts are read
+(src/ColorFont.zig): those with layers of outlines, plain or with gradients (COLR, both versions), and those with PNG
+pictures (CBDT, and sbix as on macOS). Fonts that only have SVG pictures are not. Without any such font emoji look like letters, as before.
+
+Several characters that make up one emoji are drawn as one, such as families, flags, keycaps and hands with a color of skin. The
+cursor moves over all of it, and Backspace deletes it at once. If the font does not know a combination, its parts are
+shown. Some characters are only sometimes emoji: ❤ and © are drawn like letters, unless U+FE0F comes after them, and U+FE0E
+makes text of any emoji.
+
+With the two kinds of Noto Color Emoji every one of the 3,781 emoji of Unicode 16 is one picture, from the same glyph that
+HarfBuzz finds. The gradients were compared by eye with those of Chromium, with a font made for testing them. In two ways it is as in
+browsers and not as the format says: colors between two others are mixed without regard to gamma, and fonts that can vary are only drawn in their default form.
+
 ## Hebrew and Arabic
 
 Text is stored in the order in which it is read, and shown with the Unicode bidirectional
@@ -1120,7 +1135,8 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - AnsiWidget shows Hebrew and Arabic in the order in which they are stored.
 - Dividing lines in Thai and other languages that have no spaces and need a dictionary for that, and hyphens.
   A double click on Chinese or Japanese text selects all of it up to the next space.
-- Emoji in colors, and bold or italic letters from fallback fonts, which are always regular.
+- Bold or italic letters from fallback fonts, which are always regular.
+- Emoji that consist of several characters in AnsiWidget, and fonts that have emoji as SVG pictures.
 
 Left out on purpose: SystemMenuBar, which only does something on macOS and is
 called a proof of concept in its own source; forms and GLUT compatibility, the OpenGL widgets (see
