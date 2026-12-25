@@ -60,7 +60,8 @@ const Work = struct {
 
 fn readInput(file: std.posix.fd_t, _: ?*anyopaque) void {
     var buffer: [4096]u8 = undefined;
-    const n = std.posix.read(file, &buffer) catch 0;
+    const input: std.Io.File = .{ .handle = file, .flags = .{ .nonblocking = false } };
+    const n = input.readStreaming(flitz.app.io, &.{&buffer}) catch 0;
     if (n == 0) {
         flitz.app.removeFile(file, .{ .read = true });
         return terminal.print("\x1b[31m(the end)\x1b[0m\n") catch |err| flitz.app.fail(err);
@@ -85,7 +86,7 @@ pub fn main(process: std.process.Init) !void {
         grow(terminal),
     }), .{});
     try terminal.print("What you type in the terminal comes here.\n");
-    if (flitz.app.can_watch_files and !common.isPicture())
-        try flitz.app.addFile(std.posix.STDIN_FILENO, .{ .read = true }, .{ .function = readInput });
+    if (!common.isPicture())
+        try flitz.app.addFile(std.Io.File.stdin().handle, .{ .read = true }, .{ .function = readInput });
     try common.run(window);
 }

@@ -809,7 +809,9 @@ Besides timeouts and checks there are:
 - `app.addIdle` for work while nothing else is to be done, in small pieces.
 - `app.addFile` for pipes, sockets and the like: it calls back when there is something to
   read, or room to write. With SDL 3 it looks every 10 ms, as SDL cannot wait for them;
-  X11 waits for all of them at once. It does not exist on Windows.
+  X11 waits for all of them at once. On Windows it takes the handles of pipes, sockets, files and
+  consoles; what a user types there comes, and is shown, after the enter key. For writing to another program use a thread
+  there, as a pipe may seem full while that program waits for something to read.
 - `app.awake` ends the waiting from another thread.
 
 See examples/loop.zig.
@@ -1201,7 +1203,7 @@ x86_64-w64-mingw32/lib copy libSDL3.dll.a to libSDL3.a, the name that Zig looks 
 
     zig build -Dbackend=sdl3 -Dtarget=x86_64-windows-gnu --search-prefix path/to/x86_64-w64-mingw32
 
-SDL3.dll from its bin has to be next to the programs. `app.addFile` is not there on Windows.
+SDL3.dll from its bin has to be next to the programs.
 
 The X11 backend knows separate monitors if libXinerama is there, and otherwise takes them as one.
 It ignores X errors in the whole process, as they are normal when

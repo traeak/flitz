@@ -8354,7 +8354,7 @@ test "idle callbacks take turns" {
 }
 
 test "watching files" {
-    if (!app.can_watch_files or !@import("builtin").link_libc) return error.SkipZigTest;
+    if (@import("builtin").os.tag == .windows or !@import("builtin").link_libc) return error.SkipZigTest;
     var s: Setup = undefined;
     try s.start();
     defer flitz.deinit();
@@ -17642,4 +17642,277 @@ test "drives" {
     for (f.place_list.items.children.items) |w| {
         if (std.mem.eql(u8, w.label, "C:\\")) break;
     } else return error.TestUnexpectedResult;
+}
+
+const Handles = struct {
+    var got: [10]u8 = undefined;
+    var length: usize = 0;
+    var ended = false;
+    var writes: usize = 0;
+
+    fn start() void {
+        length = 0;
+        ended = false;
+        writes = 0;
+    }
+    fn read(handle: std.posix.fd_t, data: ?*anyopaque) void {
+        const f: std.Io.File = .{ .handle = handle, .flags = .{ .nonblocking = data != null } };
+        const n = f.readStreaming(testing.io, &.{got[length..]}) catch 0;
+        length += n;
+        if (n != 0) return;
+        ended = true;
+        app.removeFile(handle, .{ .read = true });
+    }
+    fn write(handle: std.posix.fd_t, _: ?*anyopaque) void {
+        writes += 1;
+        app.removeFile(handle, .{ .write = true });
+    }
+};
+
+test "watching sockets" {
+    // Wine cannot do this with sockets of Zig, see the next one.
+    if (@import("builtin").os.tag == .windows and kernel32.isWine()) return error.SkipZigTest;
+    const io = testing.io;
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    var address: std.Io.net.IpAddress = try .parse("127.0.0.1", 0);
+    var server = address.listen(io, .{}) catch return error.SkipZigTest;
+    defer server.deinit(io);
+    calls = 0;
+    const Coming = struct {
+        fn come(_: std.posix.fd_t, _: ?*anyopaque) void {
+            calls += 1;
+        }
+    };
+    try app.addFile(server.socket.handle, .{ .read = true }, .{ .function = Coming.come });
+    try app.wait(0.001);
+    try expectEqual(0, calls);
+    const near = try server.socket.address.connect(io, .{ .mode = .stream });
+    defer near.close(io);
+    try app.wait(1);
+    try expect(0 < calls);
+    app.removeFile(server.socket.handle, .{ .read = true });
+    const far = try server.accept(io);
+
+    Handles.start();
+    try app.addFile(near.socket.handle, .{ .read = true }, .{ .function = Coming.come });
+    calls = 0;
+    try app.addFile(near.socket.handle, .{ .write = true }, .{ .function = Handles.write });
+    try app.wait(1);
+    try app.wait(0.001);
+    try expectEqual(1, Handles.writes);
+    try expectEqual(0, calls);
+    var writer = far.writer(io, &.{});
+    try writer.interface.writeAll("abc");
+    try app.wait(1);
+    try expect(0 < calls);
+    var buffer: [10]u8 = undefined;
+    var reader = near.reader(io, &buffer);
+    try expectText("abc", try reader.interface.take(3));
+    calls = 0;
+    try app.wait(0.001);
+    try expectEqual(0, calls);
+    // The other end is gone.
+    far.close(io);
+    try app.wait(1);
+    try expect(0 < calls);
+    app.removeFile(near.socket.handle, .{ .read = true });
+}
+
+const kernel32 = struct {
+    extern "kernel32" fn CreatePipe(read: *std.posix.fd_t, write: *std.posix.fd_t, security: ?*anyopaque, size: u32) callconv(.winapi) i32;
+    extern "kernel32" fn AllocConsole() callconv(.winapi) i32;
+    extern "kernel32" fn FreeConsole() callconv(.winapi) i32;
+    extern "kernel32" fn GetModuleHandleW(name: [*:0]const u16) callconv(.winapi) ?*anyopaque;
+    extern "kernel32" fn GetProcAddress(module: ?*anyopaque, name: [*:0]const u8) callconv(.winapi) ?*anyopaque;
+
+    /// It says that all of a pipe is free, whatever is in it.
+    fn isWine() bool {
+        return GetProcAddress(GetModuleHandleW(std.unicode.utf8ToUtf16LeStringLiteral("ntdll.dll")), "wine_get_version") != null;
+    }
+    fn openConsole() std.posix.fd_t {
+        return CreateFileW(std.unicode.utf8ToUtf16LeStringLiteral("CONIN$"), 0xc0000000, 3, null, 3, 0, null);
+    }
+    extern "kernel32" fn CreateFileW(name: [*:0]const u16, access: u32, share: u32, security: ?*anyopaque, how: u32, flags: u32, template: ?*anyopaque) callconv(.winapi) std.posix.fd_t;
+    extern "kernel32" fn WriteConsoleInputW(console: std.posix.fd_t, records: [*]const [5]u32, count: u32, written: *u32) callconv(.winapi) i32;
+    extern "kernel32" fn GetConsoleMode(console: std.posix.fd_t, mode: *u32) callconv(.winapi) i32;
+    extern "kernel32" fn FlushConsoleInputBuffer(console: std.posix.fd_t) callconv(.winapi) i32;
+    extern "kernel32" fn SetConsoleMode(console: std.posix.fd_t, mode: u32) callconv(.winapi) i32;
+};
+
+test "watching handles on Windows" {
+    if (@import("builtin").os.tag != .windows) return error.SkipZigTest;
+    const io = testing.io;
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    var from: std.posix.fd_t = undefined;
+    var to: std.posix.fd_t = undefined;
+    try expect(kernel32.CreatePipe(&from, &to, null, 100) != 0);
+    const far: std.Io.File = .{ .handle = to, .flags = .{ .nonblocking = false } };
+    Handles.start();
+    try app.addFile(from, .{ .read = true }, .{ .function = Handles.read });
+    try app.addFile(to, .{ .write = true }, .{ .function = Handles.write });
+    for (0..2) |_| try app.wait(0.001);
+    try expectEqual(1, Handles.writes);
+    try expectEqual(0, Handles.length);
+    try far.writeStreamingAll(io, "abc");
+    try app.wait(1);
+    try expectText("abc", Handles.got[0..Handles.length]);
+    // A full one has no room until something is read.
+    app.removeFile(from, .{ .read = true });
+    try far.writeStreamingAll(io, &@as([100]u8, @splat('x')));
+    try app.addFile(to, .{ .write = true }, .{ .function = Handles.write });
+    for (0..2) |_| try app.wait(0.001);
+    if (!kernel32.isWine()) try expectEqual(1, Handles.writes);
+    const near: std.Io.File = .{ .handle = from, .flags = .{ .nonblocking = false } };
+    var buffer: [100]u8 = undefined;
+    try expectEqual(100, try near.readStreaming(io, &.{&buffer}));
+    try app.wait(1);
+    try expectEqual(2, Handles.writes);
+    // The end, and then a handle that is closed.
+    try app.addFile(from, .{ .read = true }, .{ .function = Handles.read });
+    far.close(io);
+    try app.wait(1);
+    try expect(Handles.ended);
+    try app.addFile(from, .{ .read = true }, .{ .function = Handles.read });
+    near.close(io);
+    Handles.ended = false;
+    for (0..2) |_| try app.wait(0.001);
+    try expect(!Handles.ended);
+
+    // Files are always ready.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "a", .data = "file" });
+    const on_disk = try tmp.dir.openFile(io, "a", .{});
+    defer on_disk.close(io);
+    Handles.start();
+    try app.addFile(on_disk.handle, .{ .read = true }, .{ .function = Handles.read });
+    for (0..3) |_| try app.wait(0.01);
+    try expectText("file", Handles.got[0..Handles.length]);
+    try expect(Handles.ended);
+}
+
+const winsock = struct {
+    const Socket = std.posix.fd_t;
+    extern "ws2_32" fn WSAStartup(version: u16, data: *[512]u8) callconv(.winapi) i32;
+    extern "ws2_32" fn socket(family: i32, kind: i32, protocol: i32) callconv(.winapi) Socket;
+    extern "ws2_32" fn bind(s: Socket, address: *const [16]u8, length: i32) callconv(.winapi) i32;
+    extern "ws2_32" fn getsockname(s: Socket, address: *[16]u8, length: *i32) callconv(.winapi) i32;
+    extern "ws2_32" fn listen(s: Socket, count: i32) callconv(.winapi) i32;
+    extern "ws2_32" fn connect(s: Socket, address: *const [16]u8, length: i32) callconv(.winapi) i32;
+    extern "ws2_32" fn accept(s: Socket, address: ?*[16]u8, length: ?*i32) callconv(.winapi) Socket;
+    extern "ws2_32" fn send(s: Socket, data: [*]const u8, length: i32, flags: i32) callconv(.winapi) i32;
+    extern "ws2_32" fn recv(s: Socket, data: [*]u8, length: i32, flags: i32) callconv(.winapi) i32;
+    extern "ws2_32" fn closesocket(s: Socket) callconv(.winapi) i32;
+};
+
+test "watching sockets of Winsock" {
+    if (@import("builtin").os.tag != .windows) return error.SkipZigTest;
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const look = @import("windows_files.zig").look;
+    const both: app.FileEvents = .{ .read = true, .write = true };
+    var data: [512]u8 = undefined;
+    try expectEqual(0, winsock.WSAStartup(0x202, &data));
+    // 127.0.0.1, and any port.
+    var address: [16]u8 = @splat(0);
+    address[0] = 2;
+    address[4..8].* = .{ 127, 0, 0, 1 };
+    var length: i32 = address.len;
+    const server = winsock.socket(2, 1, 6);
+    try expectEqual(0, winsock.bind(server, &address, length));
+    try expectEqual(0, winsock.listen(server, 5));
+    try expectEqual(0, winsock.getsockname(server, &address, &length));
+    try expectEqual(app.FileEvents{}, look(server, both).?);
+    const near = winsock.socket(2, 1, 6);
+    try expectEqual(0, winsock.connect(near, &address, length));
+    try expect(look(server, both).?.read);
+    const far = winsock.accept(server, null, null);
+    try expectEqual(app.FileEvents{ .write = true }, look(near, both).?);
+    try expectEqual(app.FileEvents{}, look(near, .{ .read = true }).?);
+
+    const Coming = struct {
+        fn come(_: std.posix.fd_t, _: ?*anyopaque) void {
+            calls += 1;
+        }
+    };
+    calls = 0;
+    try app.addFile(near, .{ .read = true }, .{ .function = Coming.come });
+    try app.wait(0.001);
+    try expectEqual(0, calls);
+    try expectEqual(3, winsock.send(far, "abc", 3, 0));
+    try app.wait(1);
+    try expect(0 < calls);
+    try expectEqual(both, look(near, both).?);
+    try expectEqual(3, winsock.recv(near, &data, data.len, 0));
+    calls = 0;
+    try app.wait(0.001);
+    try expectEqual(0, calls);
+    try expectEqual(0, winsock.closesocket(far));
+    try app.wait(1);
+    try expect(0 < calls);
+    try expectEqual(0, winsock.recv(near, &data, data.len, 0));
+    try expectEqual(0, winsock.closesocket(near));
+    try expectEqual(null, look(near, both));
+    // It is not asked again.
+    calls = 0;
+    for (0..2) |_| try app.wait(0.001);
+    try expectEqual(0, calls);
+    try expectEqual(0, winsock.closesocket(server));
+}
+
+test "watching a console" {
+    if (@import("builtin").os.tag != .windows) return error.SkipZigTest;
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    var console = kernel32.openConsole();
+    if (console == std.os.windows.INVALID_HANDLE_VALUE) {
+        _ = kernel32.FreeConsole();
+        _ = kernel32.AllocConsole();
+        console = kernel32.openConsole();
+    }
+    if (console == std.os.windows.INVALID_HANDLE_VALUE) return error.SkipZigTest;
+    defer std.os.windows.CloseHandle(console);
+    // It may be the one that the tests were started in.
+    var old: u32 = 0;
+    try expect(kernel32.GetConsoleMode(console, &old) != 0);
+    defer _ = kernel32.SetConsoleMode(console, old);
+    defer _ = kernel32.FlushConsoleInputBuffer(console);
+    // Lines, without showing them.
+    try expect(kernel32.SetConsoleMode(console, 3) != 0);
+    const Typed = struct {
+        fn send(to: std.posix.fd_t, char: u16) !void {
+            // Down and up: the kind, down, how often and the key, scan code and character, state.
+            const key = 1 | @as(u32, std.ascii.toUpper(@intCast(char))) << 16;
+            const records = [2][5]u32{ .{ 1, 1, key, @as(u32, char) << 16, 0 }, .{ 1, 0, key, @as(u32, char) << 16, 0 } };
+            var written: u32 = 0;
+            try expect(kernel32.WriteConsoleInputW(to, &records, 2, &written) != 0);
+        }
+    };
+    Handles.start();
+    try app.addFile(console, .{ .read = true }, .{ .function = Handles.read });
+    for ("ab") |char| try Typed.send(console, char);
+    for (0..2) |_| try app.wait(0.001);
+    try expectEqual(0, Handles.length);
+    try Typed.send(console, '\r');
+    try app.wait(1);
+    try expectText("ab\r\n", Handles.got[0..Handles.length]);
+    // A long one still waits for the enter key.
+    app.removeFile(console, .{ .read = true });
+    for (0..400) |_| try Typed.send(console, 'x');
+    try expectEqual(app.FileEvents{}, @import("windows_files.zig").look(console, .{ .read = true }).?);
+    try Typed.send(console, '\r');
+    try expect(@import("windows_files.zig").look(console, .{ .read = true }).?.read);
+    try expect(kernel32.FlushConsoleInputBuffer(console) != 0);
+    try app.addFile(console, .{ .read = true }, .{ .function = Handles.read });
+    // Without lines each letter counts.
+    try expect(kernel32.SetConsoleMode(console, 0) != 0);
+    try Typed.send(console, 'c');
+    try app.wait(1);
+    try expectText("ab\r\nc", Handles.got[0..Handles.length]);
 }

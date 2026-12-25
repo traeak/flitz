@@ -508,9 +508,6 @@ var in_idle = false;
 
 // Files, pipes and sockets
 
-/// Not on Windows, where these are not all of the same kind. There use a thread and awake().
-pub const can_watch_files = builtin.os.tag != .windows;
-
 pub const FileEvents = packed struct { read: bool = false, write: bool = false };
 
 pub const FileCallback = struct {
@@ -527,8 +524,11 @@ const file_interval = 10 * std.time.ns_per_ms;
 /// file and errors. Do read or write then, or it calls again at once. Each file has one
 /// callback for each kind of event; this replaces older ones. Remove it before closing the
 /// file.
+///
+/// On Windows the file is a handle: a pipe, a socket, a console, or a file on a disk, which is always
+/// ready. A console is ready after the enter key, as reading waits for that. A pipe may seem full there while the
+/// other side waits for as much as fits into it, so use a thread and awake() for writing to such a program.
 pub fn addFile(file: std.posix.fd_t, events: FileEvents, callback: FileCallback) error{OutOfMemory}!void {
-    if (!can_watch_files) @compileError("see can_watch_files");
     try watched.ensureUnusedCapacity(gpa, 1);
     removeFile(file, events);
     watched.appendAssumeCapacity(.{ .file = file, .events = events, .callback = callback });
@@ -546,7 +546,7 @@ pub fn removeFile(file: std.posix.fd_t, events: FileEvents) void {
     }
 }
 
-/// For backends: what to wait for, after some of their own.
+/// For backends: what to wait for, after some of their own. Not on Windows.
 pub fn listFiles(own: []const std.posix.pollfd) error{OutOfMemory}![]std.posix.pollfd {
     const all = try gpa.alloc(std.posix.pollfd, own.len + watched.items.len);
     @memcpy(all[0..own.len], own);
@@ -559,7 +559,7 @@ pub fn listFiles(own: []const std.posix.pollfd) error{OutOfMemory}![]std.posix.p
     return all;
 }
 
-/// For backends: calls back. Give it that part of the list from listFiles().
+/// For backends: calls back. Give it that part of the list from listFiles(). Not on Windows.
 pub fn filesReady(list: []const std.posix.pollfd) void {
     const POLL = std.posix.POLL;
     for (list) |p| {
@@ -570,18 +570,30 @@ pub fn filesReady(list: []const std.posix.pollfd) void {
             continue;
         }
         const failed = p.revents & (POLL.ERR | POLL.HUP) != 0;
-        // Those before may have removed it.
-        const w = for (watched.items) |w| {
-            if (w.file != p.fd) continue;
-            if (w.events.read and p.events & POLL.IN != 0 and (failed or p.revents & POLL.IN != 0)) break w;
-            if (w.events.write and p.events & POLL.OUT != 0 and (failed or p.revents & POLL.OUT != 0)) break w;
-        } else continue;
-        w.callback.function(w.file, w.callback.data);
+        fileReady(p.fd, .{
+            .read = p.events & POLL.IN != 0 and (failed or p.revents & POLL.IN != 0),
+            .write = p.events & POLL.OUT != 0 and (failed or p.revents & POLL.OUT != 0),
+        });
     }
 }
 
+fn fileReady(file: std.posix.fd_t, ready: FileEvents) void {
+    // Those before may have removed it.
+    const w = for (watched.items) |w| {
+        if (w.file == file and ((w.events.read and ready.read) or (w.events.write and ready.write))) break w;
+    } else return;
+    w.callback.function(w.file, w.callback.data);
+}
+
 fn lookAtFiles() Error!void {
-    if (!can_watch_files) return;
+    if (builtin.os.tag == .windows) {
+        const all = try gpa.dupe(Watched, watched.items);
+        defer gpa.free(all);
+        for (all) |w| {
+            if (@import("windows_files.zig").look(w.file, w.events)) |ready| fileReady(w.file, ready) else removeFile(w.file, .{ .read = true, .write = true });
+        }
+        return;
+    }
     const list = try listFiles(&.{});
     defer gpa.free(list);
     _ = std.posix.poll(list, 0) catch return error.BackendFailed;
