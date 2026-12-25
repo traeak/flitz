@@ -36,7 +36,7 @@ pub var more_text: []const u8 = "More";
 group: Group,
 /// Opens what has no room. It is the last child, and has no room itself while everything else has.
 more: *Menu,
-/// Between the children, and around them. Call relayout() after changing these.
+/// Between the children, and around them, for labels of the normal size. See Widget.scaled. Call relayout() after changing these.
 spacing: i32 = 2,
 border: i32 = 2,
 
@@ -100,8 +100,8 @@ fn measure(w: *const Widget) Error!Widget.Size {
     const length = along(across, arrow);
     const inside = w.style.get(.box).inset(.{}, .sized(1000, 1000));
     return .{
-        .w = (if (across) length else thick) + 2 * b.border + 1000 - inside.w,
-        .h = (if (across) thick else length) + 2 * b.border + 1000 - inside.h,
+        .w = (if (across) length else thick) + 2 * w.scaled(b.border) + 1000 - inside.w,
+        .h = (if (across) thick else length) + 2 * w.scaled(b.border) + 1000 - inside.h,
     };
 }
 
@@ -109,19 +109,20 @@ fn layout(w: *Widget) Error!void {
     const b = from(w);
     try Widget.layoutDefault(w);
     const across = w.side.isHorizontal();
-    const area = w.style.get(.box).inset(.{}, .sized(w.rect.w, w.rect.h)).inset(b.border);
+    const area = w.style.get(.box).inset(.{}, .sized(w.rect.w, w.rect.h)).inset(w.scaled(b.border));
+    const spacing = w.scaled(b.spacing);
     const more = b.more.widget();
     b.keepLast(more);
     const all = b.group.children.items;
 
     var needed: i32 = 0;
     for (all) |child| if (child != more and child.visible()) {
-        needed += along(across, try PackedGroup.wholeSize(child)) + b.spacing;
+        needed += along(across, try PackedGroup.wholeSize(child)) + spacing;
     };
     const room = if (across) area.w else area.h;
-    const all_fit = needed - b.spacing <= room;
+    const all_fit = needed - spacing <= room;
     const arrow = along(across, try more.measure());
-    const end = if (all_fit) room else room - arrow - b.spacing;
+    const end = if (all_fit) room else room - arrow - spacing;
 
     var at: i32 = 0;
     var is_full = false;
@@ -137,7 +138,7 @@ fn layout(w: *Widget) Error!void {
             continue;
         }
         try PackedGroup.place(child, slot(area, across, at, length));
-        at += length + b.spacing;
+        at += length + spacing;
     }
     if (is_used) more.resize(slot(area, across, room - arrow, arrow)) else try giveNoRoom(more);
     try b.group.layoutChildren();

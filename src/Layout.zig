@@ -44,6 +44,7 @@ pub const Layout = union(enum) {
 
 pub const Cell = struct { layout: Layout, grows: bool };
 
+/// Both are for labels of the normal size, and grow and shrink with the `label_size` in the style of the group. See Widget.scaled.
 pub const Options = struct {
     /// Between things.
     spacing: i32 = 5,
@@ -53,6 +54,7 @@ pub const Options = struct {
 
 pub const space: Layout = .{ .gap = .{ .w = 0, .h = 0 } };
 
+/// This big with any font, as sizes that were measured are.
 pub fn gap(w: i32, h: i32) Layout {
     return .{ .gap = .{ .w = w, .h = h } };
 }
@@ -128,13 +130,15 @@ pub const Kept = struct {
         }
     }
 
-    pub fn measure(k: *const Kept) Error!Size {
-        const size = try measureLayout(k.root, k.options.spacing);
-        return .{ .w = size.w + 2 * k.options.border, .h = size.h + 2 * k.options.border };
+    /// For the group that has it.
+    pub fn measure(k: *const Kept, group: *const Widget) Error!Size {
+        const size = try measureLayout(k.root, group.scaled(k.options.spacing));
+        const border = group.scaled(k.options.border);
+        return .{ .w = size.w + 2 * border, .h = size.h + 2 * border };
     }
 
-    pub fn arrange(k: *const Kept, area: Rectangle) Error!void {
-        try arrangeLayout(k.root, area.inset(k.options.border), k.options.spacing, null);
+    pub fn arrange(k: *const Kept, group: *const Widget, area: Rectangle) Error!void {
+        try arrangeLayout(k.root, area.inset(group.scaled(k.options.border)), group.scaled(k.options.spacing), null);
     }
 
     pub fn forget(k: *Kept, w: *const Widget) void {

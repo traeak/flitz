@@ -277,6 +277,8 @@ pub fn setStyle(w: *Widget, comptime field: Style.Field, value: Style.Value(fiel
     @field(w.own_style.?, @tagName(field)) = value;
     w.redrawLabel();
     w.redraw();
+    // The room between the children follows it.
+    if (field == .label_size and w.asGroup() != null) w.relayout();
 }
 
 pub fn setCallback(w: *Widget, function: *const fn (*Widget, ?*anyopaque) void, data: ?*anyopaque) void {
@@ -340,6 +342,12 @@ pub fn measure(w: *const Widget) Error!Size {
 pub fn fit(w: *Widget) Error!void {
     const size = try w.measure();
     w.resize(.init(w.rect.x, w.rect.y, size.w, size.h));
+}
+
+/// Room between and around things that is right for labels of the normal size, for those that this widget has. Only 0 becomes 0.
+pub fn scaled(w: *const Widget, room: i32) i32 {
+    const v: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(room)) * w.style.get(.label_size) / Style.normal_size));
+    return if (v == 0) std.math.sign(room) else v;
 }
 
 /// Around the contents of buttons, fields and so on.

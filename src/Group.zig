@@ -154,7 +154,7 @@ pub fn showOnly(g: *Group, w: *Widget) void {
 pub fn measureWidget(w: *const Widget) Error!Widget.Size {
     const g: *const Group = @alignCast(@fieldParentPtr("widget", w));
     const k = g.kept_layout orelse return .{ .w = g.original_size.w, .h = g.original_size.h };
-    const size = try k.measure();
+    const size = try k.measure(w);
     const inside = w.style.get(.box).inset(.{}, .sized(1000, 1000));
     return .{ .w = size.w + 1000 - inside.w, .h = size.h + 1000 - inside.h };
 }
@@ -304,7 +304,7 @@ pub fn layoutIn(g: *Group, area: Rectangle) Error!void {
     const why = w.layout_damage;
     try Widget.layoutDefault(w);
     if (g.kept_layout) |*k| {
-        try k.arrange(area);
+        try k.arrange(w, area);
         return g.layoutChildren();
     }
     g.noteSize(why);

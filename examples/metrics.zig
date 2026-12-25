@@ -178,7 +178,10 @@ const Choice = struct {
         try choice.specimen.widget.setStyle(.text_font, font);
         try choice.specimen.widget.setStyle(.text_size, size);
         // The table goes along, but stays easy to read.
-        try choice.facts.widget.setStyle(.text_size, std.math.clamp(size / 2, 12, 24));
+        const smaller = std.math.clamp(size / 2, 12, 24);
+        try choice.facts.widget.setStyle(.text_size, smaller);
+        // The room between and around them follows the labels of the window.
+        try choice.window.widget().setStyle(.label_size, smaller);
         // They want another size now, and with them the window.
         choice.specimen.widget.relayout();
         choice.facts.widget.relayout();

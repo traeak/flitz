@@ -268,7 +268,7 @@ fn findNatural(t: *TiledGroup, why: Widget.LayoutDamage, area: Rectangle) Error!
         defer for (children, saved) |child, s| {
             child.rect, child.layout_damage = s;
         };
-        try k.arrange(area);
+        try k.arrange(&g.widget, area);
         for (children) |child| if (t.isTile(child)) {
             var r = child.rect;
             r.w = @max(0, r.w);

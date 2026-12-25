@@ -41,6 +41,9 @@ pub var default: Style = original;
 /// If boxes are drawn lighter on inactive widgets.
 pub var draw_boxes_inactive: bool = true;
 
+/// Of labels, unless a style says something else.
+pub const normal_size = 12;
+
 const original: Style = .{
     .box = &boxes.down.symbol,
     .button_box = &boxes.up.symbol,
@@ -55,8 +58,8 @@ const original: Style = .{
     .label_color = .black,
     .highlight_color = .none,
     .highlight_text_color = .none,
-    .label_size = 12,
-    .text_size = 12,
+    .label_size = normal_size,
+    .text_size = normal_size,
     .leading = 2,
 };
 

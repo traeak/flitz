@@ -78,8 +78,10 @@ total.wanted = .{ .w = @intFromFloat(@ceil(wide)), .h = @intFromFloat(@ceil(2 * 
 ```
 
 A widget that draws text itself does the same in its `measure`, and calls `relayout` when the font changes. All of these are in
-units, see [High resolution screens](#high-resolution-screens). What does not follow the font are the `spacing` and `border` of a layout, which are 5
-if nothing else is said. examples/metrics.zig has two such widgets and lets the font change; most other examples have layouts, too.
+units, see [High resolution screens](#high-resolution-screens). The `spacing` and `border` of a layout, 5 if nothing else is said, are for labels
+of the normal size, 12. They follow the `label_size` in the style of the group: with 24 they are twice as large, also those that a program sets.
+Those of a `PackedGroup` and a `ToolBar` do the same, and `Widget.scaled` does it for other widgets. A `gap` stays as large as it is.
+examples/metrics.zig has two such widgets and lets the font change; most other examples have layouts, too.
 
 In a `TiledGroup` the user can drag the edges between the children. `setTiles`
 takes the same rows and columns; what was dragged is kept when the window changes

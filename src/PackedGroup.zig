@@ -22,7 +22,7 @@ const Error = Widget.Error;
 const Size = Widget.Size;
 
 group: Group,
-/// Between the children. Call relayout() after changing these.
+/// Between the children, and around them, for labels of the normal size. See Widget.scaled. Call relayout() after changing these.
 spacing: i32 = 0,
 border: Insets = .{},
 
@@ -82,6 +82,12 @@ pub fn wholeSize(w: *const Widget) Error!Size {
     return .{ .w = size.w + m.left + m.right, .h = size.h + m.top + m.bottom };
 }
 
+fn scaledBorder(p: *const PackedGroup) Insets {
+    const w = &p.group.widget;
+    const b = p.border;
+    return .{ .left = w.scaled(b.left), .top = w.scaled(b.top), .right = w.scaled(b.right), .bottom = w.scaled(b.bottom) };
+}
+
 fn measure(w: *const Widget) Error!Size {
     const g: *const Group = @alignCast(@fieldParentPtr("widget", w));
     const p: *const PackedGroup = @alignCast(@fieldParentPtr("group", g));
@@ -95,7 +101,7 @@ fn measure(w: *const Widget) Error!Size {
         const child = g.children.items[i];
         if (!child.visible() or child == center) continue;
         const s = try wholeSize(child);
-        const spacing = if (empty) 0 else p.spacing;
+        const spacing = if (empty) 0 else w.scaled(p.spacing);
         empty = false;
         size = if (child.side.isHorizontal())
             .{ .w = @max(size.w, s.w), .h = size.h + spacing + s.h }
@@ -103,9 +109,10 @@ fn measure(w: *const Widget) Error!Size {
             .{ .w = size.w + spacing + s.w, .h = @max(size.h, s.h) };
     }
     const inside = w.style.get(.box).inset(.{}, .sized(1000, 1000));
+    const border = p.scaledBorder();
     return .{
-        .w = size.w + p.border.left + p.border.right + 1000 - inside.w,
-        .h = size.h + p.border.top + p.border.bottom + 1000 - inside.h,
+        .w = size.w + border.left + border.right + 1000 - inside.w,
+        .h = size.h + border.top + border.bottom + 1000 - inside.h,
     };
 }
 
@@ -113,7 +120,8 @@ fn layout(w: *Widget) Error!void {
     const g = w.asGroup().?;
     const p: *PackedGroup = @alignCast(@fieldParentPtr("group", g));
     try Widget.layoutDefault(w);
-    var r = p.border.apply(w.style.get(.box).inset(.{}, .sized(w.rect.w, w.rect.h)));
+    const spacing = w.scaled(p.spacing);
+    var r = p.scaledBorder().apply(w.style.get(.box).inset(.{}, .sized(w.rect.w, w.rect.h)));
     const center = filling(g);
     for (g.children.items) |child| {
         if (!child.visible() or child == center) continue;
@@ -131,10 +139,10 @@ fn layout(w: *Widget) Error!void {
             .right => .init(r.right() - length, r.y, length, r.h),
         };
         switch (side) {
-            .top => r.setTop(at.bottom() + p.spacing),
-            .bottom => r.setBottom(at.y - p.spacing),
-            .left => r.setLeft(at.right() + p.spacing),
-            .right => r.setRight(at.x - p.spacing),
+            .top => r.setTop(at.bottom() + spacing),
+            .bottom => r.setBottom(at.y - spacing),
+            .left => r.setLeft(at.right() + spacing),
+            .right => r.setRight(at.x - spacing),
         }
         try place(child, at);
     }

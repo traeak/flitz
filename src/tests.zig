@@ -547,6 +547,90 @@ test "layout: labels to the left line up, nested groups are measured" {
     try expectEqual(size.w + 20, window.widget().rect.w);
 }
 
+test "layout: the room between things follows the font" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const outside = window.widget();
+    const a = try sizedWidget(&window.group, 30, 20);
+    const inner: *flitz.Group = try .create(&window.group, .{}, "");
+    const b = try sizedWidget(inner, 30, 20);
+    const c = try sizedWidget(inner, 30, 20);
+    try inner.setLayout(layout.row(&.{ fixed(b), fixed(c) }), .{ .border = 0, .spacing = 2 });
+    try window.group.setLayout(layout.column(&.{ fixed(a), fixed(inner) }), .{});
+    try window.show();
+    try app.check();
+    try expectRect(0, 0, 10 + 62, 10 + 45, outside);
+
+    // Of the window only. The group inside has a style of its own.
+    try outside.setStyle(.label_size, 24);
+    try app.check();
+    try expectRect(10, 10, 62, 20, a);
+    try expectRect(10, 40, 62, 20, &inner.widget);
+    try expectRect(0, 0, 20 + 62, 20 + 50, outside);
+    try expectRect(32, 0, 30, 20, c);
+    try inner.widget.setStyle(.label_size, 24);
+    try app.check();
+    try expectRect(34, 0, 30, 20, c);
+    try expectEqual(20 + 64, outside.rect.w);
+    // Never nothing, unless that was asked for.
+    try inner.widget.setStyle(.label_size, 1);
+    try app.check();
+    try expectEqual(61, (try inner.widget.measure()).w);
+    try expectEqual(3, outside.scaled(1) + outside.scaled(0) + inner.widget.scaled(1));
+
+    // From a theme it goes to all of them.
+    const second: *flitz.Window = try .create(0, 0, "test");
+    defer second.destroy();
+    const d = try sizedWidget(&second.group, 30, 20);
+    const e = try sizedWidget(&second.group, 30, 20);
+    try second.group.setLayout(layout.row(&.{ fixed(d), fixed(e) }), .{});
+    try second.show();
+    try app.check();
+    const old_size = flitz.Style.default.label_size;
+    flitz.Style.default.label_size = 18;
+    defer flitz.Style.default.label_size = old_size;
+    app.restyle();
+    try app.check();
+    try expectRect(8, 8, 30, 20, d);
+    try expectEqual(46, e.rect.x);
+    try expectEqual(16 + 60 + 8, second.widget().rect.w);
+}
+
+test "bars and packed groups: the room between things follows the font" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const p: *flitz.PackedGroup = try .create(&window.group, .{});
+    const g = &p.group;
+    const top = try sizedWidget(g, 50, 20);
+    const left = try sizedWidget(g, 30, 10);
+    const center = try sizedWidget(g, 100, 60);
+    try p.pack(.left, left);
+    try p.fill(center);
+    p.spacing = 2;
+    p.border = .{ .left = 1, .top = 2, .right = 3, .bottom = 4 };
+    try g.widget.setStyle(.label_size, 24);
+    const bar: *flitz.ToolBar = try .create(&window.group, .{});
+    const x = try sizedWidget(&bar.group, 30, 40);
+    const y = try sizedWidget(&bar.group, 30, 40);
+    try bar.group.widget.setStyle(.label_size, 24);
+    try window.group.setLayout(layout.column(&.{ grow(p), fixed(bar) }), .{ .border = 0, .spacing = 0 });
+    try window.show();
+    try app.check();
+    try expectRect(2, 4, 134, 20, top);
+    try expectRect(2, 28, 30, 60, left);
+    try expectRect(36, 28, 100, 60, center);
+    try expectRect(0, 0, 142, 96, &g.widget);
+    try expectRect(4, 4, 30, 40, x);
+    try expectRect(38, 4, 30, 40, y);
+    try expectEqual(48, bar.group.widget.rect.h);
+}
+
 const Typist = struct {
     s: *Setup,
     window: *flitz.Window,
@@ -1508,7 +1592,8 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     // It shows the chosen one, but where depends on how high the rows were before.
     font_list.list.area.scrollTo(0, 0);
     try app.check();
-    var y: i32 = 5;
+    const room = window.widget().scaled(5);
+    var y = room;
     for (cells) |cell| {
         const w = cell.layout.widget;
         const size = try w.measure();
@@ -1516,7 +1601,7 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         try expectEqual(y, w.rect.y);
         try expectEqual(size.h, w.rect.h);
         try expect(size.w <= w.rect.w);
-        y += size.h + 5 + (try w.labelMargins()).bottom;
+        y += size.h + room + (try w.labelMargins()).bottom;
     }
     try expectEqual(y, window.widget().rect.h);
     try expectEqual(flitz.Scrollbar.thickness, (try across.slider.widget.measure()).h);
