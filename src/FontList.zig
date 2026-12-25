@@ -38,7 +38,7 @@ pub const Family = struct {
     }
 };
 
-const Found = struct { name: []const u8, style: u2, is_fixed: bool };
+pub const Found = struct { name: []const u8, style: u2, is_fixed: bool };
 
 /// Sorted by name. Files that cannot be read are left out. Everything is in the arena, but the paths are not copied.
 pub fn read(arena: std.mem.Allocator, io: std.Io, paths: []const []const u8) error{OutOfMemory}![]Family {
@@ -77,6 +77,16 @@ pub fn read(arena: std.mem.Allocator, io: std.Io, paths: []const []const u8) err
         }
     }.less);
     return list.items;
+}
+
+/// The family and style of one font. Null if it cannot be read.
+pub fn describe(arena: std.mem.Allocator, io: std.Io, place: Place) error{OutOfMemory}!?Found {
+    const file = std.Io.Dir.cwd().openFile(io, place.path, .{}) catch return null;
+    defer file.close(io);
+    var head: [12 + 4 * 64]u8 = undefined;
+    const start = head[0 .. file.readPositionalAll(io, &head, 0) catch return null];
+    const at = TrueType.startOf(start, place.index) catch return null;
+    return readOne(arena, io, file, at) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else null;
 }
 
 /// Reads no more than needed, as there may be hundreds of files.

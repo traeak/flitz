@@ -787,6 +787,9 @@ If a font lacks a character, it comes from another one: first DejaVu Sans, and t
 that is installed for the system or the user. Well known ones such as Noto and those of Windows
 and macOS go first (src/Fallback.zig has the list). Chinese, Japanese and Korean share characters that look
 a bit different in each; the language in LC_ALL, LC_CTYPE or LANG decides, except on Windows.
+Bold and italic text takes the bold or italic font of the same family, if that is installed and has the character. If not,
+the regular one is drawn, as for all styles that are missing; many Chinese and Japanese fonts have no italic one. Fonts that can vary are only
+drawn as they are by default.
 The files are only looked at when such a character is first needed. Those that are used are then
 kept in memory, and the large ones have 10 to 20 MB.
 
@@ -1135,7 +1138,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - AnsiWidget shows Hebrew and Arabic in the order in which they are stored.
 - Dividing lines in Thai and other languages that have no spaces and need a dictionary for that, and hyphens.
   A double click on Chinese or Japanese text selects all of it up to the next space.
-- Bold or italic letters from fallback fonts, which are always regular.
+- The weights of fonts that can vary, which have all of them in one file.
 - Emoji that consist of several characters in AnsiWidget, and fonts that have emoji as SVG pictures.
 
 Left out on purpose: SystemMenuBar, which only does something on macOS and is

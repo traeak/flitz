@@ -16,6 +16,8 @@ sources: std.ArrayList(Source) = .empty,
 sorted: bool = false,
 /// What was found for a character. Null if no font has it.
 found: std.AutoHashMapUnmanaged(u21, ?u32) = .empty,
+/// Bold and italic ones of the same families. They stay where they are.
+styled: std.ArrayList(*Source) = .empty,
 
 const Source = struct {
     path: []u8,
@@ -146,6 +148,12 @@ pub fn deinit(f: *Fallback) void {
         f.gpa.free(s.bytes);
     }
     f.sources.deinit(f.gpa);
+    for (f.styled.items) |s| {
+        f.gpa.free(s.path);
+        f.gpa.free(s.bytes);
+        f.gpa.destroy(s);
+    }
+    f.styled.deinit(f.gpa);
     f.found.deinit(f.gpa);
 }
 
@@ -182,14 +190,43 @@ pub fn sort(f: *Fallback, language: Language) void {
     }.less);
 }
 
-pub const Found = struct { face: *const TrueType, glyph: u32 };
+pub const Found = struct {
+    face: *const TrueType,
+    glyph: u32,
+    /// Which of the sources.
+    source: usize = 0,
+};
+
+/// Loads a font that find() does not look at, and returns its number in `styled`. Null if it is broken.
+pub fn addStyled(f: *Fallback, path: []const u8, index: u32) error{OutOfMemory}!?usize {
+    for (f.styled.items, 0..) |s, i| if (s.index == index and std.mem.eql(u8, s.path, path)) return i;
+    try f.styled.ensureUnusedCapacity(f.gpa, 1);
+    const s = try f.gpa.create(Source);
+    errdefer f.gpa.destroy(s);
+    s.* = .{ .path = try f.gpa.dupe(u8, path), .index = index };
+    errdefer f.gpa.free(s.path);
+    f.load(s) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        f.gpa.free(s.path);
+        f.gpa.destroy(s);
+        return null;
+    };
+    f.styled.appendAssumeCapacity(s);
+    return f.styled.items.len - 1;
+}
+
+/// If there is nothing to see where there should be something.
+pub fn isBlank(face: *const TrueType, glyph: u32, c: u21) bool {
+    return !isSpace(c) and (face.bounds(glyph) catch null) == null;
+}
 
 /// The result is valid until deinit().
 pub fn find(f: *Fallback, c: u21) error{OutOfMemory}!?Found {
     if (!f.sorted) f.sort(systemLanguage());
     if (f.found.get(c)) |known| {
-        const face = &f.sources.items[known orelse return null].font.?;
-        return .{ .face = face, .glyph = face.glyphIndex(c) };
+        const i = known orelse return null;
+        const face = &f.sources.items[i].font.?;
+        return .{ .face = face, .glyph = face.glyphIndex(c), .source = i };
     }
     try f.found.ensureUnusedCapacity(f.gpa, 1);
     for (f.sources.items, 0..) |*s, i| {
@@ -197,9 +234,9 @@ pub fn find(f: *Fallback, c: u21) error{OutOfMemory}!?Found {
         const glyph = face.glyphIndex(c);
         if (glyph == 0) continue;
         // Blank where there should be something: maybe a picture in colors.
-        if (!isSpace(c) and (face.bounds(glyph) catch null) == null) continue;
+        if (isBlank(face, glyph, c)) continue;
         f.found.putAssumeCapacity(c, @intCast(i));
-        return .{ .face = face, .glyph = glyph };
+        return .{ .face = face, .glyph = glyph, .source = i };
     }
     // Better in colors than not at all.
     const last = try f.findPicture(&.{c}) orelse {
@@ -208,7 +245,7 @@ pub fn find(f: *Fallback, c: u21) error{OutOfMemory}!?Found {
     };
     f.found.putAssumeCapacity(c, @intCast(last));
     const face = &f.sources.items[last].font.?;
-    return .{ .face = face, .glyph = face.glyphIndex(c) };
+    return .{ .face = face, .glyph = face.glyphIndex(c), .source = last };
 }
 
 /// The number of a font that has all of these as pictures in colors, or null.

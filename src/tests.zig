@@ -16666,3 +16666,102 @@ test "emoji in a terminal" {
     try expectEqual(a.x - before, try a.textWidth("\u{1f600}"));
     try expect(hasColor(&a.picture, 0x00ff00) or hasColor(&a.picture, 0x0000ff));
 }
+
+/// Of a family called Shaping.
+fn putShaping(d: *FontDir, sub_path: []const u8, style: u2) !void {
+    const data = try testing.allocator.dupe(u8, @embedFile("testdata/shaping.ttf"));
+    defer testing.allocator.free(data);
+    for (0..std.mem.readInt(u16, data[4..6], .big)) |i| {
+        const record = data[12 + 16 * i ..][0..16];
+        const table = data[std.mem.readInt(u32, record[8..12], .big)..][0..std.mem.readInt(u32, record[12..16], .big)];
+        if (std.mem.eql(u8, record[0..4], "head")) std.mem.writeInt(u16, table[44..46], style, .big);
+        if (std.mem.eql(u8, record[0..4], "OS/2")) std.mem.writeInt(u16, table[62..64], 0, .big);
+    }
+    try d.tmp.dir.writeFile(testing.io, .{ .sub_path = sub_path, .data = data });
+}
+
+test "bold and italic letters from fallback fonts" {
+    var d: FontDir = try .init();
+    defer d.deinit();
+    // The names of the files say nothing about the styles.
+    try d.put("a.otf", "Outline Beta", 0, false, 300);
+    try d.put("b.otf", "Outline Beta", 1, false, 400);
+    try d.put("c.otf", "Outline Beta", 2, false, 500);
+    try d.put("d.otf", "Outline Beta", 3, false, 600);
+    try d.put("e.otf", "Outline Gama", 1, false, 700);
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    // Only if the usual fonts have these styles themselves.
+    const f = &app.fonts;
+    if (f.paths[1] == null or f.paths[2] == null or f.paths[3] == null) return error.SkipZigTest;
+    const width = struct {
+        fn of(font: flitz.Font) !f32 {
+            return app.fonts.width(font, 1000, "\u{10fff1}");
+        }
+    }.of;
+    const regular: flitz.Font = .helvetica;
+    // The one that is asked first, with a snowman that Liberation does not have.
+    const snowman = try f.find(regular, 0x2603);
+    const has_bold = for (f.fallback.sources.items) |source| {
+        if (std.mem.eql(u8, std.fs.path.basename(source.path), "DejaVuSans-Bold.ttf")) break true;
+    } else false;
+    if (has_bold and f.faces[12] != null and snowman.face == &f.faces[12].?.font) {
+        const thick = try f.find(regular.bold(), 0x2603);
+        try expect(thick.face != snowman.face and thick.glyph != 0);
+    }
+    const Case = struct { []const []const u8, [4]f32 };
+    for ([_]Case{
+        .{ &.{ "a.otf", "b.otf", "c.otf", "d.otf" }, .{ 300, 400, 500, 600 } },
+        // Those that are missing are not made up, and another family does not do.
+        .{ &.{ "a.otf", "e.otf" }, .{ 300, 300, 300, 300 } },
+        .{ &.{ "a.otf", "b.otf", "e.otf" }, .{ 300, 400, 300, 400 } },
+        .{ &.{ "a.otf", "c.otf" }, .{ 300, 300, 500, 500 } },
+        // The only one that there is.
+        .{ &.{"b.otf"}, .{ 400, 400, 400, 400 } },
+    }) |case| {
+        try useFallback(&d, case[0]);
+        // Twice, as it is remembered.
+        for (0..2) |_| for (case[1], [_]flitz.Font{ regular, regular.bold(), regular.italic(), regular.bold().italic() }) |wanted, font|
+            try expectEqual(wanted, try width(font));
+    }
+
+    // A bold one that lacks the character, or shows nothing for it, or is broken.
+    const good = @embedFile("testdata/outline.otf");
+    try d.put("x.otf", "Outline Beta", 1, false, 400);
+    const path = try d.file("x.otf");
+    defer testing.allocator.free(path);
+    const data = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .unlimited);
+    defer testing.allocator.free(data);
+    try d.tmp.dir.writeFile(testing.io, .{ .sub_path = "x.otf", .data = data[0 .. good.len * 9 / 10] });
+    try useFallback(&d, &.{ "a.otf", "x.otf" });
+    try expectEqual(300, try width(regular.bold()));
+    const first = std.mem.indexOf(u8, data, "\x00\x10\xff\xf0\x00\x10\xff\xf2").?;
+    data[first + 7] = 0xf0;
+    for ([_]bool{ false, true }) |is_blank| {
+        // From the one that has nothing to show.
+        if (is_blank) data[first + 12 ..][0..8].* = "\x00\x10\xff\xf1\x00\x10\xff\xf1".*;
+        try d.tmp.dir.writeFile(testing.io, .{ .sub_path = "x.otf", .data = data });
+        try useFallback(&d, &.{ "a.otf", "x.otf" });
+        try expectEqual(300, try width(regular.bold()));
+        // It is used for others.
+        try expect((try f.find(regular, 0x10fff0)).face != (try f.find(regular.bold(), 0x10fff0)).face);
+    }
+    try putShaping(&d, "g.ttf", 0);
+    try putShaping(&d, "h.ttf", 1);
+    try useFallback(&d, &.{ "a.otf", "g.ttf", "h.ttf" });
+
+    // Letters that change with their neighbors.
+    const text = "\u{915}\u{94d}\u{937}";
+    const piece = (try f.pieceAt(regular, text, 0)).?;
+    const thick = (try f.pieceAt(regular.bold(), text, 0)).?;
+    if (f.numbered(piece.face).glyphIndex(0x915) != f.numbered(thick.face).glyphIndex(0x915)) return error.TestUnexpectedResult;
+    try expect(piece.face != thick.face);
+    try expectEqual(piece.face, (try f.pieceAt(regular.italic(), text, 0)).?.face);
+    try expect(0 < (try f.pieceBitmap(thick.face, 50, thick.glyphs[0].glyph, 0, 0)).width);
+
+    // What is drawn is as wide as what was measured, and is the bold one.
+    try useFallback(&d, &.{ "a.otf", "b.otf" });
+    try expect((try f.glyphBitmap(regular, 50, 0x10fff1, 0, 0)).width == (try f.glyphBitmap(regular.bold(), 50, 0x10fff1, 0, 0)).width);
+    try expect((try f.find(regular, 0x10fff1)).face != (try f.find(regular.bold(), 0x10fff1)).face);
+}

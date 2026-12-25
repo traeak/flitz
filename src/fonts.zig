@@ -174,6 +174,8 @@ const PairKey = packed struct(u64) {
     unused: u1 = 0,
 };
 
+const SiblingKey = packed struct(u32) { face: u16, style: u2, unused: u14 = 0 };
+
 const first_ascii = '!';
 const ascii_count = '~' - '!' + 1;
 const AsciiPairs = [ascii_count * ascii_count]Pair;
@@ -205,6 +207,8 @@ pub const Fonts = struct {
     raster: Raster = .{},
     /// All other fonts, for what the ones above do not have.
     fallback: Fallback,
+    /// The bold and italic ones of those, by the numbers of their faces. Null if there is none.
+    siblings: std.AutoHashMapUnmanaged(SiblingKey, ?u16) = .empty,
     /// Null until families() is called.
     list: ?[]FontList.Family = null,
     list_arena: std.heap.ArenaAllocator.State = .{},
@@ -243,6 +247,7 @@ pub const Fonts = struct {
         for (f.ascii_pairs) |table| if (table) |t| f.gpa.destroy(t);
         f.raster.deinit(f.gpa);
         f.fallback.deinit();
+        f.siblings.deinit(f.gpa);
         for (f.used.items) |u| {
             for (u.faces) |loaded| if (loaded) |v| f.gpa.free(v.bytes);
             for (u.ascii_pairs) |table| if (table) |t| f.gpa.destroy(t);
@@ -429,16 +434,69 @@ pub const Fonts = struct {
 
     const Found = Fallback.Found;
 
-    fn find(f: *Fonts, font: Font, codepoint: u21) error{OutOfMemory}!Found {
+    pub fn find(f: *Fonts, font: Font, codepoint: u21) error{OutOfMemory}!Found {
         const main = try f.face(font);
         const glyph = main.glyphIndex(codepoint);
         if (glyph == 0 and try f.load(fallback_slot)) {
             const other = &f.faces[fallback_slot].?.font;
             const replacement = other.glyphIndex(codepoint);
-            if (replacement != 0) return .{ .face = other, .glyph = replacement };
+            if (replacement != 0) return f.inStyle(font, fallback_slot, codepoint);
         }
-        if (glyph == 0) if (try f.fallback.find(codepoint)) |found| return found;
+        if (glyph == 0) if (try f.fallback.find(codepoint)) |found| return f.inStyle(font, found.source + f.faces.len, codepoint);
         return .{ .face = main, .glyph = glyph };
+    }
+
+    fn inStyle(f: *Fonts, font: Font, number: usize, codepoint: u21) error{OutOfMemory}!Found {
+        const regular = std.math.cast(u15, number) orelse return .{ .face = &f.fallback.sources.items[number - f.faces.len].font.?, .glyph = 0 };
+        const v = f.numbered(try f.styledFace(font, regular, &.{codepoint}));
+        return .{ .face = v, .glyph = v.glyphIndex(codepoint) };
+    }
+
+    /// The bold or italic one of the family of a fallback font, if it is installed and has all of these characters. Else
+    /// the same one.
+    fn styledFace(f: *Fonts, font: Font, regular: u16, codes: []const u21) error{OutOfMemory}!u16 {
+        // The one that is drawn, which may not be the one that was asked for.
+        const order: []const u2 = switch (@as(u2, @truncate(try f.faceNumber(font)))) {
+            0 => return regular,
+            1 => &.{1},
+            2 => &.{2},
+            3 => &.{ 3, 1, 2 },
+        };
+        next: for (order) |style| {
+            const number = try f.sibling(regular, style) orelse continue;
+            const v = f.numbered(number);
+            for (codes) |c| {
+                const glyph = v.glyphIndex(c);
+                if (glyph == 0 or Fallback.isBlank(v, glyph, c)) continue :next;
+            }
+            return number;
+        }
+        return regular;
+    }
+
+    fn sibling(f: *Fonts, regular: u16, style: u2) error{OutOfMemory}!?u16 {
+        const key: SiblingKey = .{ .face = regular, .style = style };
+        if (f.siblings.get(key)) |known| return known;
+        const found = try f.findSibling(regular, style);
+        try f.siblings.put(f.gpa, key, found);
+        return found;
+    }
+
+    fn findSibling(f: *Fonts, regular: u16, style: u2) error{OutOfMemory}!?u16 {
+        const place: FontList.Place = if (regular < f.faces.len) .{ .path = f.paths[regular].?, .index = 0 } else place: {
+            const s = f.fallback.sources.items[regular - f.faces.len];
+            break :place .{ .path = s.path, .index = s.index };
+        };
+        var arena: std.heap.ArenaAllocator = .init(f.gpa);
+        defer arena.deinit();
+        const own = try FontList.describe(arena.allocator(), f.io, place) orelse return null;
+        if (own.style == style) return regular;
+        for (try f.families()) |family| if (std.mem.eql(u8, family.name, own.name)) {
+            const other = family.styles[style] orelse return null;
+            const i = try f.fallback.addStyled(other.path, other.index) orelse return null;
+            return std.math.cast(u15, f.faces.len + f.fallback.sources.items.len + i) orelse null;
+        };
+        return null;
     }
 
     /// If the letter and another form of it are in the same font.
@@ -673,6 +731,8 @@ pub const Fonts = struct {
         var it = f.glyphs.valueIterator();
         while (it.next()) |g| g.deinit(f.gpa);
         f.glyphs.clearRetainingCapacity();
+        f.siblings.clearRetainingCapacity();
+        f.list = null;
     }
 
     fn forgetLooks(f: *Fonts) void {
@@ -685,12 +745,15 @@ pub const Fonts = struct {
     }
 
     /// Those in Font come first, then the ones that others lack. The families that the program uses have a bit of their own.
-    fn numbered(f: *Fonts, number: u16) *const TrueType {
+    pub fn numbered(f: *Fonts, number: u16) *const TrueType {
         if (number & is_other != 0) {
             const n = number - is_other;
             return &f.used.items[(n - first_other) / 4].faces[n & 3].?.font;
         }
-        return if (number < f.faces.len) &f.faces[number].?.font else &f.fallback.sources.items[number - f.faces.len].font.?;
+        if (number < f.faces.len) return &f.faces[number].?.font;
+        const n = number - f.faces.len;
+        const count = f.fallback.sources.items.len;
+        return if (n < count) &f.fallback.sources.items[n].font.? else &f.fallback.styled.items[n - count].font.?;
     }
 
     /// From the first font that has all of the characters and knows the script.
@@ -719,15 +782,29 @@ pub const Fonts = struct {
             const own = f.numbered(slot);
             for (codes[0..count]) |c| {
                 if (own.glyphIndex(c) == 0) break;
-            } else if (try complex.shape(f.gpa, own, bytes, script, starts_word)) |glyphs| return .{ .face = slot, .glyphs = glyphs };
+            } else if (try complex.shape(f.gpa, own, bytes, script, starts_word)) |glyphs| {
+                const look: Look = .{ .face = slot, .glyphs = glyphs };
+                return if (slot == fallback_slot) try f.styledLook(font, look, codes[0..count], bytes, script, starts_word) else look;
+            }
         }
         var from: usize = 0;
         while (try f.fallback.findAll(codes[0..count], from)) |i| {
             const number = std.math.cast(u15, i + f.faces.len) orelse return null;
-            if (try complex.shape(f.gpa, f.numbered(number), bytes, script, starts_word)) |glyphs| return .{ .face = number, .glyphs = glyphs };
+            if (try complex.shape(f.gpa, f.numbered(number), bytes, script, starts_word)) |glyphs|
+                return try f.styledLook(font, .{ .face = number, .glyphs = glyphs }, codes[0..count], bytes, script, starts_word);
             from = i + 1;
         }
         return null;
+    }
+
+    /// The same in bold or italic, if there is a font for it.
+    fn styledLook(f: *Fonts, font: Font, regular: Look, codes: []const u21, bytes: []const u8, script: complex.Script, starts_word: bool) error{OutOfMemory}!Look {
+        errdefer f.gpa.free(regular.glyphs);
+        const number = try f.styledFace(font, regular.face, codes);
+        if (number == regular.face) return regular;
+        const glyphs = try complex.shape(f.gpa, f.numbered(number), bytes, script, starts_word) orelse return regular;
+        f.gpa.free(regular.glyphs);
+        return .{ .face = number, .glyphs = glyphs };
     }
 
     /// Where the emoji around this byte starts and ends, if it is one picture. Null if it is text, or if there is

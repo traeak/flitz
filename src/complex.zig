@@ -1508,6 +1508,8 @@ test "several characters that are one picture" {
         .{ "\u{1f1e9}\u{1f1ea}", 1 },
         .{ "1\u{fe0f}\u{20e3}", 1 },
         .{ "\u{1f468}\u{1f3fd}", 1 },
+        // Letters of a flag that the font does not have are not seen.
+        .{ "\u{1f468}\u{e0067}\u{e007f}", 1 },
         // The font does not have these.
         .{ "\u{1f469}\u{200d}\u{1f468}", 2 },
         .{ "\u{1f469}\u{1f3fd}", 2 },
