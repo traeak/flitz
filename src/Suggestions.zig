@@ -41,6 +41,8 @@ texts: std.ArrayList([]u8) = .empty,
 list: ?*List = null,
 /// The change that comes now is one of these texts.
 is_choosing: bool = false,
+/// The last change was one of these texts, for the callback of the field.
+was_chosen: bool = false,
 /// Where the mouse was. A list that appears below it selects nothing.
 mouse: [2]i32 = .{ 0, 0 },
 
@@ -207,6 +209,7 @@ fn choose(s: *Suggestions, index: usize) Error!void {
 
 /// The user has changed the text.
 pub fn changed(s: *Suggestions) void {
+    s.was_chosen = s.is_choosing;
     if (s.is_choosing) {
         s.is_choosing = false;
         return;

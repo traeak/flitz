@@ -36,6 +36,10 @@ pub const Label = @import("Label.zig");
 pub const ComboBox = @import("ComboBox.zig");
 pub const PackedGroup = @import("PackedGroup.zig");
 pub const BarGroup = @import("BarGroup.zig");
+/// A button, and a menu beside it.
+pub const SplitButton = @import("SplitButton.zig");
+/// A field for several short texts.
+pub const TagInput = @import("TagInput.zig");
 pub const SectionGroup = @import("SectionGroup.zig");
 /// Names, and widgets that change what they stand for.
 pub const PropertyList = @import("PropertyList.zig");

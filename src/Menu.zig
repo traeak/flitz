@@ -324,8 +324,10 @@ fn drawButton(m: *Menu, c: *Canvas) Error!void {
     c.setStyle(w.style, flags);
     try box.draw(c, all);
     const inside = box.inset(flags, all);
-    try w.drawLabelIn(c, Widget.placedIn(.init(inside.x, inside.y, inside.w - inside.h, inside.h), inside), flags);
-    try items.drawArrow(c, Widget.placedIn(.init(inside.right() - inside.h, inside.y, inside.h, inside.h), inside), .down);
+    // In the middle if there is only room for the arrow.
+    const side = @max(0, @min(inside.w, inside.h));
+    try w.drawLabelIn(c, Widget.placedIn(.init(inside.x, inside.y, inside.w - side, inside.h), inside), flags);
+    try items.drawArrow(c, Widget.placedIn(.init(inside.right() - side, inside.y, side, inside.h), inside), .down);
     try box.overlay(c, all);
 }
 

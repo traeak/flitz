@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -995,6 +995,38 @@ _ = try flitz.Suggestions.createFrom(mail, find, null); // find() calls add() fo
 
 See examples/suggest.zig.
 
+## Tags, switches and a button with a menu
+
+```zig
+const tags: *flitz.TagInput = try .create(&window.group, .{}, "&Tags:");
+_ = try tags.add("summer"); // Copies it. False if it is there already.
+_ = try flitz.Suggestions.create(tags.input, &words);
+tags.group.widget.setCallback(changed, null); // Look at tags.tags.items there.
+
+const light: *flitz.Button = try .createSwitch(&window.group, .{}, "&Light");
+
+const save: *flitz.SplitButton = try .create(&window.group, .{}, "&Save");
+save.group.widget.setCallback(doSave, null);
+_ = try save.menu.add("Save a &copy", null, .{ .function = saveCopy });
+```
+
+FLTK 2 has none of these.
+
+- A `TagInput` holds several short texts, each in a box with a cross that removes it. Enter, a comma or a semicolon ends one
+  (`separators`, which can be any characters), and so do leaving the field and closing the window. Pasting a list adds all of it.
+- A button does not take the focus when it is clicked. Call `finish` in its callback, or what was typed last is missing.
+- With `accepts` the program says which texts it wants, and `most` is how many there can be. What is not accepted stays in the
+  field, and `finish` returns false.
+- At the beginning of the field the backspace key chooses the last tag, and pressing it again removes that. The arrow keys go to
+  the others.
+- It is as high as its lines, which depends on its width. In a layout it gets that height by itself, and the window becomes
+  higher if there is no room.
+- A switch is a button that stays on or off, like a check. Use it for what happens at once.
+- A `SplitButton` does the usual thing when it is clicked. The arrow beside it, or the down key, opens its `menu`, in which each
+  item has its own callback.
+
+See examples/tags.zig.
+
 ## Input methods
 
 Accents with dead keys, the compose key and input methods such as ibus and fcitx work in all text
@@ -1171,8 +1203,8 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 ## Not there yet
 
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
-  WizardGroup, Window, Button (also as a check, radio, light, highlight, arrow, repeat or
-  return button), Input (also as an output field or for digits), ValueInput, ValueOutput,
+  WizardGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
+  return button), SplitButton, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, GpuView, ProgressBar, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,

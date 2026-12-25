@@ -4,7 +4,7 @@
 // see COPYING at the top of the repository.
 
 //! Calls back when clicked. As a .toggle or .radio it also stays on. Check,
-//! radio, light and return buttons are buttons with a mark next to the label.
+//! radio, light and return buttons and switches are buttons with a mark next to the label.
 
 const app = @import("app.zig");
 const Event = @import("event.zig").Event;
@@ -25,11 +25,13 @@ pub var radio_style: Style = .{ .parent = &Style.default, .button_box = &boxes.n
 /// The light has the selection color while it is on, and `color` if that is set
 /// while it is off.
 pub var light_style: Style = .{ .parent = &Style.default, .selection_color = .yellow };
+/// The switch has the selection color and the color of selected text while it is on, and else `color` and `text_color`.
+pub var switch_style: Style = .{ .parent = &Style.default, .button_box = &boxes.none.symbol };
 pub var arrow_style: Style = .{ .parent = &Style.default, .button_box = &boxes.none.symbol };
 /// Flat until the mouse points at it, as in toolbars.
 pub var highlight_style: Style = .{ .parent = &Style.default, .box = &boxes.highlight_up.symbol, .highlight_color = .gray85 };
 
-pub const Mark = enum { none, check, radio, light, enter, arrow };
+pub const Mark = enum { none, check, radio, light, enter, arrow, slide };
 
 /// In seconds.
 pub const Repeat = struct { first: f64 = 0.5, next: f64 = 0.1 };
@@ -75,6 +77,11 @@ pub fn createLight(group: *Group, rect: Rectangle, label: []const u8) Widget.Err
     return createMarked(group, rect, label, .light);
 }
 
+/// Slides to one side while it is on, for what happens at once. A check is for what the user has to confirm.
+pub fn createSwitch(group: *Group, rect: Rectangle, label: []const u8) Widget.Error!*Button {
+    return createMarked(group, rect, label, .slide);
+}
+
 /// Stays on or off, with an arrow that points down while it is on. For showing something else, see SectionGroup.
 pub fn createArrow(group: *Group, rect: Rectangle, label: []const u8) Widget.Error!*Button {
     return createMarked(group, rect, label, .arrow);
@@ -111,6 +118,10 @@ fn createMarked(group: *Group, rect: Rectangle, label: []const u8, mark: Mark) W
             w.type = .toggle;
             w.style = &arrow_style;
         },
+        .slide => {
+            w.type = .toggle;
+            w.style = &switch_style;
+        },
         .radio => {
             w.type = .radio;
             w.style = &radio_style;
@@ -135,7 +146,7 @@ fn measure(w: *const Widget) Widget.Error!Widget.Size {
     const b: *const Button = @alignCast(@fieldParentPtr("widget", w));
     var size = try w.measureLabel();
     const mark = b.markSize();
-    size.w += if (b.mark == .none) 0 else mark + 3;
+    size.w += if (b.mark == .none) 0 else b.markWidth() + 3;
     if (b.mark != .none and b.mark != .enter) size.h = @max(size.h, mark);
     const box = if (b.mark != .none) w.style.get(.button_box) else w.style.box orelse w.style.get(.button_box);
     if (box != &boxes.none.symbol) return w.withPadding(size, box);
@@ -146,9 +157,14 @@ fn markSize(b: *const Button) i32 {
     const text: i32 = @intFromFloat(b.widget.style.get(.text_size));
     return switch (b.mark) {
         .none => 0,
-        .check, .radio, .light, .arrow => text + 2,
+        .check, .radio, .light, .arrow, .slide => text + 2,
         .enter => 2 * text,
     };
+}
+
+fn markWidth(b: *const Button) i32 {
+    const size = b.markSize();
+    return if (b.mark == .slide) @divTrunc(9 * size, 5) else size;
 }
 
 pub fn value(b: *const Button) bool {
@@ -331,8 +347,9 @@ fn draw(w: *Widget, c: *Canvas) Widget.Error!void {
             text.w -= size + 3;
             drawEnter(c, Widget.placedIn(.init(text.right(), y, size, size), inside));
         } else {
-            try b.drawMark(c, Widget.placedIn(.init(text.x + 3, y, size, size), inside));
-            text.setLeft(text.x + size + 3);
+            const wide = b.markWidth();
+            try b.drawMark(c, Widget.placedIn(.init(text.x + 3, y, wide, size), inside));
+            text.setLeft(text.x + wide + 3);
         }
         text = Widget.placedIn(text, inside);
         c.setStyle(&style, flags);
@@ -345,6 +362,7 @@ fn drawMark(b: *const Button, c: *Canvas, r: Rectangle) Widget.Error!void {
     const w = &b.widget;
     // This has the color of the label.
     if (b.mark == .arrow) return items.drawArrow(c, r, if (w.flags.state) .down else if (app.right_to_left) .left else .right);
+    if (b.mark == .slide) return b.drawSwitch(c, r);
     c.setStyle(w.style, w.flags.without(.{ .highlight = true, .output = true }));
     if (w.flags.state) if (w.style.selection_color) |selection| {
         c.background = selection;
@@ -360,6 +378,35 @@ fn drawMark(b: *const Button, c: *Canvas, r: Rectangle) Widget.Error!void {
     const box = w.style.get(.box);
     if (b.mark == .radio) return items.drawRadioIn(c, r, w.flags.state, box);
     try items.drawCheckIn(c, r, w.flags.state, box);
+}
+
+fn drawSwitch(b: *const Button, c: *Canvas, r: Rectangle) Widget.Error!void {
+    const w = &b.widget;
+    const s = w.style;
+    const on = w.flags.state;
+    const back = s.get(.button_color);
+    const weight: f32 = if (w.flags.inactive_r) 0.5 else 0;
+    const edge = s.get(.color).lerp(s.get(.text_color), 0.55).lerp(back, weight);
+    const selection = s.get(.selection_color).lerp(back, weight);
+    const all = [4]f32{ @floatFromInt(r.x), @floatFromInt(r.y), @floatFromInt(r.w), @floatFromInt(r.h) };
+    const thin = all[3] / 14;
+    try drawPill(c, all, 0, if (on) selection else edge);
+    // It gets a ring while the mouse button is down.
+    if (!on) try drawPill(c, all, if (w.flags.pushed) 2 * thin else thin, s.get(.color).lerp(back, weight)) else if (w.flags.pushed) try drawPill(c, all, 2 * thin, selection.lerp(.black, 0.3));
+    const x = if (on != app.right_to_left) all[0] + all[2] - all[3] else all[0];
+    try drawPill(c, .{ x, all[1], all[3], all[3] }, 3 * thin, if (on) s.get(.selection_text_color).contrast(selection) else edge);
+}
+
+/// With half circles at the ends.
+fn drawPill(c: *Canvas, r: [4]f32, inset: f32, color: @import("color.zig").Color) Widget.Error!void {
+    const h = r[3] - 2 * inset;
+    if (h <= 0) return;
+    const x = r[0] + inset;
+    const y = r[1] + inset;
+    try c.addArc(x, y, h, h, 90, 270);
+    try c.addArc(r[0] + r[2] - inset - h, y, h, h, 270, 450);
+    c.color = color;
+    try c.fillPath();
 }
 
 /// The bent arrow that is on the key.

@@ -364,7 +364,8 @@ const kinds = [_]Kind{
     .{ "Tooltip", @import("Tooltip.zig") },           .{ "ValueInput", @import("ValueInput.zig") },
     .{ "ValueOutput", @import("ValueOutput.zig") },   .{ "ValueSlider", @import("ValueSlider.zig") },
     .{ "Window", @import("Window.zig") },             .{ "Chart", @import("Chart.zig") },
-    .{ "PropertyList", @import("PropertyList.zig") },
+    .{ "PropertyList", @import("PropertyList.zig") }, .{ "SplitButton", @import("SplitButton.zig") },
+    .{ "TagInput", @import("TagInput.zig") },
 };
 
 /// The declarations of a type that are styles.

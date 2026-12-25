@@ -1521,6 +1521,11 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     const properties: *flitz.PropertyList = try .create(g, .{});
     _ = try properties.addHeading("Heading");
     _ = try properties.add("Name", try flitz.Input.create(&properties.group, .{}, ""));
+    const slides: *flitz.Button = try .createSwitch(g, .{}, "Switch");
+    const split: *flitz.SplitButton = try .create(g, .{}, "Split");
+    _ = try split.menu.add("Other", null, null);
+    const tags: *flitz.TagInput = try .create(g, .{}, "");
+    for ([_][]const u8{ "one", "two" }) |tag| try expect(try tags.add(tag));
     const belongs: *flitz.Label = try .create(g, "Belongs to it", &check.widget);
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
     const cells = [_]flitz.layout.Cell{
@@ -1539,6 +1544,9 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(belongs),
         fixed(chart),
         fixed(properties),
+        fixed(slides),
+        fixed(split),
+        fixed(tags),
         fixed(leads),
         fixed(help),
         fixed(digits),
@@ -17088,4 +17096,530 @@ test "bold and italic letters from fallback fonts" {
     try useFallback(&d, &.{ "a.otf", "b.otf" });
     try expect((try f.glyphBitmap(regular, 50, 0x10fff1, 0, 0)).width == (try f.glyphBitmap(regular.bold(), 50, 0x10fff1, 0, 0)).width);
     try expect((try f.find(regular, 0x10fff1)).face != (try f.find(regular.bold(), 0x10fff1)).face);
+}
+
+test "switch" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
+    defer window.destroy();
+    const b: *flitz.Button = try .createSwitch(&window.group, .init(10, 10, 150, 24), "&Light");
+    b.widget.setCallback(countCall, null);
+    calls = 0;
+    try window.show();
+    try app.check();
+    const check: *flitz.Button = try .createCheck(&window.group, .init(10, 50, 150, 24), "&Light");
+    try expect((try check.widget.measure()).w < (try b.widget.measure()).w);
+    try expectEqual((try check.widget.measure()).h, (try b.widget.measure()).h);
+    check.widget.destroy();
+
+    // Where the knob is, not only the color, says if it is on.
+    const selection = b.widget.style.get(.selection_color);
+    const left: flitz.Rectangle = .init(14, 12, 10, 20);
+    const right: flitz.Rectangle = .init(28, 12, 10, 20);
+    try expectEqual(0, pixelsOf(window, left.merge(right), selection));
+    const paper = b.widget.style.get(.color);
+    try expect(pixelsOf(window, left, paper) < pixelsOf(window, right, paper));
+    try s.headless.click(window, 20, 20);
+    try app.check();
+    try expect(b.value());
+    try expectEqual(1, calls);
+    try expect(pixelsOf(window, right, selection) < pixelsOf(window, left, selection));
+    app.right_to_left = true;
+    defer app.right_to_left = false;
+    window.widget().redraw();
+    try app.check();
+    // At the other end of it, with the knob at the left.
+    try expectEqual(0, pixelsOf(window, left, selection));
+    const far: flitz.Rectangle = .init(133, 12, 10, 20);
+    try expect(pixelsOf(window, far, selection) < pixelsOf(window, far.moved(13, 0), selection));
+    try hold(&s, window, .char('l'), .{ .alt = true });
+    try expect(!b.value());
+    try expectEqual(2, calls);
+    _ = b.widget.takeFocus();
+    try press(&s, window, .space, " ");
+    try expect(b.value());
+}
+
+var other_calls: u32 = 0;
+fn countOther(_: *flitz.Widget, _: ?*anyopaque) void {
+    other_calls += 1;
+}
+fn destroySplit(_: *flitz.Widget, data: ?*anyopaque) void {
+    const b: *flitz.SplitButton = @ptrCast(@alignCast(data.?));
+    b.group.widget.destroy();
+}
+
+test "button with a menu" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
+    defer window.destroy();
+    const b: *flitz.SplitButton = try .create(&window.group, .init(50, 10, 120, 24), "&Save");
+    b.group.widget.setCallback(countCall, null);
+    calls = 0;
+    other_calls = 0;
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    const arrow = &b.menu.group.widget;
+    try expectEqual(b.button.widget.rect.right(), arrow.rect.x);
+    try expectEqual(120, arrow.rect.right());
+    // Nothing is in the menu.
+    try s.headless.click(window, 160, 20);
+    try app.check();
+    try expectEqual(0, calls);
+    _ = try b.menu.add("Save a &copy", null, .{ .function = countOther });
+    _ = try b.menu.add("&Remove", null, .{ .function = destroySplit, .data = b });
+    try s.headless.click(window, 60, 20);
+    try app.check();
+    try expectEqual(1, calls);
+    try expectEqual(0, other_calls);
+    // The menu is below all of it.
+    try s.headless.click(window, 160, 20);
+    try s.headless.click(window, 60, 34 + 9);
+    try app.check();
+    try expectEqual(1, calls);
+    try expectEqual(1, other_calls);
+    // The keys: one stop for both of them.
+    try expect(b.group.widget.takeFocus() and b.button.widget.isFocused());
+    try s.headless.post(window, .{ .key = .{ .key = .down, .down = true } });
+    try press(&s, window, .enter, "");
+    try expectEqual(2, other_calls);
+    try press(&s, window, .space, " ");
+    try expectEqual(2, calls);
+    try hold(&s, window, .char('s'), .{ .alt = true });
+    try expectEqual(3, calls);
+    // Higher than it has to be, and from right to left.
+    const width = arrow.rect.w;
+    b.group.widget.resize(.init(50, 10, 120, 60));
+    app.right_to_left = true;
+    defer app.right_to_left = false;
+    try app.check();
+    try expectEqual(width, arrow.rect.w);
+    try expectEqual(0, arrow.rect.x);
+    // What is in the menu may destroy it.
+    try s.headless.click(window, 60, 40);
+    try s.headless.click(window, 150, 70 + 27);
+    try app.check();
+    try expectEqual(0, window.group.children.items.len);
+    try expectEqual(3, calls);
+    const second: *flitz.SplitButton = try .create(&window.group, .init(50, 10, 120, 24), "Save");
+    second.group.widget.setCallback(destroySplit, second);
+    try app.check();
+    try s.headless.click(window, 160, 20);
+    try app.check();
+    try expectEqual(0, window.group.children.items.len);
+}
+
+const TagTest = struct {
+    s: Setup,
+    window: *flitz.Window,
+    t: *flitz.TagInput,
+    other: *flitz.Button,
+
+    fn start(x: *TagTest) !void {
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.window = try .create(300, 200, "test");
+        x.t = try .create(&x.window.group, .init(50, 10, 200, 100), "&Tags:");
+        x.other = try .create(&x.window.group, .init(200, 150, 80, 24), "Other");
+        x.other.widget.flags.click_to_focus = true;
+        x.t.group.widget.setCallback(countCall, null);
+        calls = 0;
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+        try expect(x.t.group.widget.takeFocus());
+        try expect(x.t.input.widget.isFocused());
+    }
+    fn end(x: *TagTest) void {
+        x.window.destroy();
+        flitz.deinit();
+    }
+    fn typing(x: *TagTest, text: []const u8) !void {
+        try typeText(&x.s, x.window, text);
+    }
+    fn key(x: *TagTest, k: flitz.event.Key) !void {
+        try press(&x.s, x.window, k, "");
+    }
+    fn paste(x: *TagTest, text: []const u8) !void {
+        try x.t.input.insert(text);
+        try app.check();
+    }
+    fn expectTags(x: *TagTest, wanted: []const []const u8, rest: []const u8) !void {
+        try expectEqual(wanted.len, x.t.tags.items.len);
+        for (wanted, x.t.tags.items) |w, tag| try expectText(w, tag);
+        try expectText(rest, x.t.input.text());
+    }
+    /// In the window.
+    fn cross(x: *TagTest, index: usize) [2]i32 {
+        const p = x.t.places.items[index].moved(50, 10);
+        return .{ if (app.right_to_left) p.x + 6 else p.right() - 6, p.centerY() };
+    }
+};
+
+fn isShort(text: []const u8, data: ?*anyopaque) bool {
+    const most: *const usize = @ptrCast(@alignCast(data.?));
+    return text.len <= most.*;
+}
+
+test "tags from the keyboard" {
+    var x: TagTest = undefined;
+    try x.start();
+    defer x.end();
+    const t = x.t;
+    try x.typing("one");
+    try expectEqual(0, calls);
+    try x.key(.enter);
+    try x.expectTags(&.{"one"}, "");
+    try expectEqual(1, calls);
+    try expect(t.group.widget.flags.changed);
+    // Spaces around it do not count, those in it do.
+    try x.typing(" two words ,");
+    try x.expectTags(&.{ "one", "two words" }, "");
+    try expectEqual(2, calls);
+    // Not twice, and nothing empty.
+    try x.typing("one;,  ,");
+    try x.expectTags(&.{ "one", "two words" }, "");
+    try expectEqual(2, calls);
+    // All that is complete in what was pasted, with one callback.
+    try x.paste("a, b\n; c,d");
+    try x.expectTags(&.{ "one", "two words", "a", "b", "c" }, "d");
+    try expectEqual(3, calls);
+    // The rest when the focus goes away.
+    try expect(x.other.widget.takeFocus());
+    try x.expectTags(&.{ "one", "two words", "a", "b", "c", "d" }, "");
+    try expectEqual(4, calls);
+
+    // The backspace key first shows what it would remove.
+    _ = t.group.widget.takeFocus();
+    try x.key(.backspace);
+    try expectEqual(5, t.current);
+    try expectEqual(6, t.tags.items.len);
+    try x.key(.backspace);
+    try expectEqual(4, t.current);
+    try x.expectTags(&.{ "one", "two words", "a", "b", "c" }, "");
+    try expectEqual(5, calls);
+    try x.key(.left);
+    try x.key(.left);
+    try expectEqual(2, t.current);
+    try x.key(.right);
+    try expectEqual(3, t.current);
+    try x.key(.home);
+    try x.key(.left);
+    try expectEqual(0, t.current);
+    try x.key(.delete);
+    try expectEqual(null, t.current);
+    try x.expectTags(&.{ "two words", "a", "b", "c" }, "");
+    try x.key(.left);
+    try expectEqual(3, t.current);
+    try x.key(.right);
+    try expectEqual(null, t.current);
+    // Typing goes on in the field.
+    try x.key(.left);
+    try x.typing("e");
+    try expectEqual(null, t.current);
+    try expectText("e", t.input.text());
+    // Only from its beginning.
+    try x.key(.backspace);
+    try expectEqual(null, t.current);
+    try expectText("", t.input.text());
+    app.right_to_left = true;
+    defer app.right_to_left = false;
+    try x.key(.right);
+    try expectEqual(3, t.current);
+    try x.key(.left);
+    try expectEqual(null, t.current);
+    try hold(&x.s, x.window, .char('t'), .{ .alt = true });
+    try expect(t.input.widget.isFocused());
+}
+
+test "tags that are not accepted, and those of the program" {
+    var x: TagTest = undefined;
+    try x.start();
+    defer x.end();
+    const t = x.t;
+    var most: usize = 3;
+    t.accepts = .{ .function = isShort, .data = &most };
+    // It stays there, to be changed.
+    try x.typing("long");
+    try x.key(.enter);
+    try x.expectTags(&.{}, "long");
+    try expectEqual(0, calls);
+    try expect(!try t.finish());
+    try x.key(.backspace);
+    try expect(try t.finish());
+    try x.expectTags(&.{"lon"}, "");
+    try expectEqual(1, calls);
+    try x.paste("wrong, a, false, b, c");
+    try x.expectTags(&.{ "lon", "a", "b" }, "wrong, false, c");
+    // This is still told about, although the text was changed.
+    try t.input.setText("");
+    try x.paste("x, yy");
+    try expect(x.other.widget.takeFocus());
+    try x.expectTags(&.{ "lon", "a", "b", "x", "yy" }, "");
+
+    calls = 0;
+    t.accepts = null;
+    try expect(!try t.add("a") and !try t.add(""));
+    t.most = 6;
+    try expect(try t.add("a, b"));
+    try expect(!try t.add("more"));
+    try expectEqual(5, t.find("a, b"));
+    t.remove(0);
+    try expectEqual(null, t.find("lon"));
+    try expectEqual(0, calls);
+
+    // The program sets another text while something is to be added.
+    t.clear();
+    _ = t.group.widget.takeFocus();
+    try x.typing("ab");
+    try t.input.setText("c");
+    try x.typing("d");
+    try x.expectTags(&.{}, "cd");
+    // Another program gets the keyboard, and then the window is closed.
+    try x.s.headless.post(x.window, .focus_out);
+    try app.check();
+    try x.expectTags(&.{}, "cd");
+    try x.s.headless.post(x.window, .focus_in);
+    try app.check();
+    try x.expectTags(&.{}, "cd");
+    try expectEqual(0, calls);
+    try x.s.headless.post(x.window, .close);
+    try app.check();
+    try x.expectTags(&.{"cd"}, "");
+    try expectEqual(1, calls);
+}
+
+test "tags and the mouse" {
+    var x: TagTest = undefined;
+    try x.start();
+    defer x.end();
+    const t = x.t;
+    for ([_][]const u8{ "one", "two", "three" }) |tag| try expect(try t.add(tag));
+    try app.check();
+    // A click on the text chooses it.
+    const p = t.places.items[1].moved(50, 10);
+    try clickOn(&x, p.x + 8, p.centerY());
+    try expectEqual(1, t.current);
+    try expect(t.input.widget.isFocused());
+    try x.key(.delete);
+    try x.expectTags(&.{ "one", "three" }, "");
+    try expectEqual(1, calls);
+    // Released elsewhere.
+    const at = x.cross(1);
+    try dragTo(&x.s, x.window, at[0], at[1], 60, 90);
+    try expectEqual(2, t.tags.items.len);
+    try moveTo(&x.s, x.window, at[0], at[1]);
+    try expectEqual(1, t.hovered);
+    try moveTo(&x.s, x.window, 280, 5);
+    try expectEqual(null, t.hovered);
+    // Two clicks before anything is placed again remove only one.
+    for (0..2) |_| try x.s.headless.click(x.window, at[0], at[1]);
+    try app.check();
+    try x.expectTags(&.{"one"}, "");
+    try expectEqual(2, calls);
+    try expect(try t.add("four"));
+    try app.check();
+    const last = x.cross(1);
+    t.clear();
+    try x.s.headless.click(x.window, last[0], last[1]);
+    try app.check();
+    try expectEqual(2, calls);
+
+    // The field still gets the mouse for itself.
+    try x.typing("some text");
+    const f = t.input.widget.rect.moved(50, 10);
+    try dragTo(&x.s, x.window, f.x + 1, f.centerY(), f.right() - 3, f.centerY());
+    try expectText("some text", t.input.selected());
+    // Which copies it, and the middle button pastes that.
+    for ([_]bool{ true, false }) |down| try x.s.headless.post(x.window, .{ .button = .{
+        .at = .{ .x = f.right() - 3, .y = f.centerY() },
+        .button = .middle,
+        .down = down,
+        .time_ms = 0,
+    } });
+    try app.check();
+    try app.check();
+    try expectText("some textsome text", t.input.text());
+
+    // From right to left the cross is at the left.
+    try t.input.setText("");
+    try expect(try t.add("five"));
+    app.right_to_left = true;
+    defer app.right_to_left = false;
+    t.group.widget.relayout();
+    try app.check();
+    const mirrored = x.cross(0);
+    try expect(150 < mirrored[0]);
+    try clickOn(&x, mirrored[0], mirrored[1]);
+    try x.expectTags(&.{}, "");
+    // Not while it cannot be changed.
+    try expect(try t.add("six"));
+    try app.check();
+    const off = x.cross(0);
+    t.group.widget.deactivate();
+    try clickOn(&x, off[0], off[1]);
+    try expectEqual(1, t.tags.items.len);
+}
+
+fn clickOn(x: *TagTest, at_x: i32, at_y: i32) !void {
+    try x.s.headless.click(x.window, at_x, at_y);
+    try app.check();
+}
+
+test "a field with tags is as high as its lines" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const g = &window.group;
+    const t: *flitz.TagInput = try .create(g, .{}, "");
+    const plain: *flitz.Input = try .create(g, .{}, "");
+    plain.columns = 5;
+    t.input.columns = 40;
+    try g.setLayout(flitz.layout.column(&.{ fixed(t), fixed(plain), grow(flitz.layout.space) }), .{});
+    try window.show();
+    try app.check();
+    // Like another field at first.
+    const w = &t.group.widget;
+    const line = plain.widget.rect.h;
+    try expectEqual(line, w.rect.h);
+    var buffer: [10]u8 = undefined;
+    for (0..12) |i| try expect(try t.add(try std.fmt.bufPrint(&buffer, "number {d}", .{i})));
+    for (0..3) |_| try app.check();
+    try expect(line < w.rect.h);
+    try expectEqual((try w.measure()).h, w.rect.h);
+    try expectEqual(w.rect.bottom() + window.widget().scaled(5), plain.widget.rect.y);
+    for (t.places.items) |p| try expect(p.right() <= w.rect.w and p.bottom() <= w.rect.h);
+    try expect(t.input.widget.rect.bottom() <= w.rect.h);
+
+    // Another width makes other lines, and then it stays as it is.
+    const before = w.rect.h;
+    const wide = window.widget().rect.w;
+    window.widget().resize(.sized(wide * 2, 400));
+    for (0..3) |_| try app.check();
+    try expect(w.rect.h < before);
+    try expectEqual((try w.measure()).h, w.rect.h);
+    const settled = w.rect;
+    window.widget().resize(.sized(wide, 400));
+    for (0..3) |_| try app.check();
+    try expectEqual(before, w.rect.h);
+    window.widget().resize(.sized(wide * 2, 400));
+    for (0..3) |_| try app.check();
+    try expect(settled.eql(w.rect));
+    // The window becomes higher if there is no room for them.
+    window.widget().resize(.sized(wide * 2, 1));
+    for (0..3) |_| try app.check();
+    const low = window.widget().rect.h;
+    window.widget().resize(.sized(wide, low));
+    for (0..3) |_| try app.check();
+    try expect(low < window.widget().rect.h);
+    try expectEqual(before, w.rect.h);
+    try expect(plain.widget.rect.bottom() <= window.widget().rect.h);
+    window.widget().resize(.sized(wide * 2, 400));
+    // One that is wider than all of the field, and no room at all.
+    try expect(try t.add("another one"));
+    try expect(try t.add(&@as([300]u8, @splat('m'))));
+    for (0..3) |_| try app.check();
+    try expect(t.places.items[t.places.items.len - 1].right() <= w.rect.w);
+    w.resize(.sized(3, 3));
+    try app.check();
+    // Destroyed while it is about to ask for another height.
+    window.widget().resize(.sized(wide, 400));
+    try window.widget().layout();
+    w.destroy();
+    try app.check();
+}
+
+test "tags with suggestions" {
+    var x: TagTest = undefined;
+    try x.start();
+    defer x.end();
+    const t = x.t;
+    const all: *flitz.Suggestions = try .create(t.input, &.{ "beach", "bear", "bee" });
+    try x.typing("be");
+    try expect(all.isOpen());
+    try x.key(.down);
+    try x.key(.down);
+    try x.key(.enter);
+    try x.expectTags(&.{"bear"}, "");
+    try expect(!all.isOpen());
+    try expectEqual(1, calls);
+    // Enter without one takes what was typed.
+    try x.typing("be");
+    try x.key(.enter);
+    try x.expectTags(&.{ "bear", "be" }, "");
+    try expect(!all.isOpen());
+    try x.typing("b");
+    const list = &all.list.?.window;
+    try x.s.headless.click(list, 20, 8);
+    try app.check();
+    try x.expectTags(&.{ "bear", "be", "beach" }, "");
+    try expect(t.input.widget.isFocused());
+    // The space after a comma does not matter.
+    try x.typing("new one, bee");
+    try x.expectTags(&.{ "bear", "be", "beach", "new one" }, "bee");
+    try x.key(.backspace);
+    try expect(all.isOpen());
+    try expectEqual(3, all.texts.items.len);
+}
+
+test "tags that are composed, and other separators" {
+    var x: TagTest = undefined;
+    try x.start();
+    defer x.end();
+    const t = x.t;
+    try expect(try t.add("one"));
+    try x.key(.backspace);
+    try expectEqual(0, t.current);
+    try composeText(&x.s, x.window, "ka", 2, .{ 0, 0 });
+    // Nothing of it is in the text yet.
+    try expectEqual(null, t.current);
+    try x.expectTags(&.{"one"}, "");
+    try x.s.headless.post(x.window, .{ .composing = .{} });
+    try x.s.headless.post(x.window, .{ .text = "\u{304b}, \u{304d}" });
+    try app.check();
+    try x.expectTags(&.{ "one", "\u{304b}" }, "\u{304d}");
+    try x.key(.enter);
+    try x.expectTags(&.{ "one", "\u{304b}", "\u{304d}" }, "");
+
+    // The Arabic comma, whose first byte is that of many letters.
+    t.clear();
+    t.separators = "\u{60c}";
+    try x.paste("\u{633}\u{644}\u{60c}a,b\u{60c}\u{627}");
+    try x.expectTags(&.{ "\u{633}\u{644}", "a,b" }, "\u{627}");
+}
+
+test "the callback of a field with tags may destroy it" {
+    for (0..5) |way| {
+        var x: TagTest = undefined;
+        try x.start();
+        defer x.end();
+        _ = try flitz.Suggestions.create(x.t.input, &.{"beach"});
+        try expect(try x.t.add("one"));
+        try app.check();
+        const w = &x.t.group.widget;
+        w.setCallback(destroyIt, null);
+        const at = x.cross(0);
+        if (way != 1) try x.typing("be");
+        try expectEqual(0, calls);
+        switch (way) {
+            0 => try x.key(.enter),
+            1 => try clickOn(&x, at[0], at[1]),
+            2 => _ = x.other.widget.takeFocus(),
+            3 => {
+                try x.key(.down);
+                try x.key(.enter);
+            },
+            else => try x.typing(","),
+        }
+        try app.check();
+        try expectEqual(1, calls);
+        try expectEqual(1, x.window.group.children.items.len);
+    }
 }
