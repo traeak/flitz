@@ -11,7 +11,7 @@
 
 const std = @import("std");
 const bidi = @import("bidi.zig");
-const OpenType = @import("OpenType.zig");
+pub const OpenType = @import("OpenType.zig");
 pub const TrueType = @import("TrueType.zig");
 const syllables = @import("syllables.zig");
 const tables = @import("unicode_tables.zig");
@@ -65,7 +65,7 @@ pub const Script = enum(u8) {
         return @backingInt(Script.devanagari) <= @backingInt(s) and @backingInt(s) <= @backingInt(Script.malayalam);
     }
     /// Those that syllables.zig knows.
-    fn isSyllabic(s: Script) bool {
+    pub fn isSyllabic(s: Script) bool {
         return @backingInt(Script.sinhala) <= @backingInt(s);
     }
     /// The newer way to write a font for it comes first.
@@ -118,7 +118,8 @@ pub fn scriptOf(c: u21) ?Script {
             return @fromBackingInt(@intCast(@backingInt(Script.devanagari) + ((c - 0x900) >> 7)));
         },
         0xd80...0xdff, 0xf00...0x109f, 0x1780...0x17ff, 0xa9e0...0xa9ff, 0xaa60...0xaa7f => {
-            if (syllables.roleOf(c) == .X) return null;
+            // These are not seen.
+            if (c == 0x17b4 or c == 0x17b5) return null;
             return if (c < 0xe00) .sinhala else if (c < 0x1000) .tibetan else if (c & ~@as(u21, 0x7f) == 0x1780) .khmer else .burmese;
         },
         else => return null,
@@ -344,6 +345,32 @@ pub const Piece = struct { start: usize, end: usize, script: Script };
 
 pub const longest = 48;
 
+/// How many pieces on each side can change what one looks like. With these, text comes out as if all of it was shaped at
+/// once, or very nearly: a Tibetan font makes vowels narrower where several come close, and moves the dots between syllables.
+fn neighborsOf(script: Script) usize {
+    return if (!script.isSyllabic()) 0 else if (script == .tibetan) 4 else 1;
+}
+
+/// Where the text begins and ends that a piece is shaped with. Only fonts for some scripts change syllables because of others.
+pub fn surroundings(text: []const u8, p: Piece) [2]usize {
+    var start = p.start;
+    var end = p.end;
+    const count = neighborsOf(p.script);
+    for (0..count) |_| {
+        if (start == 0) break;
+        const q = pieceAt(text, previous(text, start)) orelse break;
+        if (q.script != p.script) break;
+        start = q.start;
+    }
+    for (0..count) |_| {
+        if (end == text.len) break;
+        const q = pieceAt(text, end) orelse break;
+        if (q.script != p.script) break;
+        end = q.end;
+    }
+    return .{ start, end };
+}
+
 /// The piece that the character at this byte belongs to. Null if it does not need one, or if there
 /// is no end to it.
 pub fn pieceAt(text: []const u8, at: usize) ?Piece {
@@ -499,13 +526,53 @@ const Char = struct { code: u21, cluster: u32 };
 
 /// Null if the font cannot do this script. `starts_word` matters for some vowel signs.
 pub fn shape(gpa: Allocator, font: *const TrueType, text: []const u8, script: Script, starts_word: bool) Allocator.Error!?[]Placed {
+    return shapePiece(gpa, font, text, .{ .start = 0, .end = text.len, .script = script }, starts_word, null);
+}
+
+/// A piece of the text, next to its surroundings. It is faster if the fonts have a memory.
+pub fn shapePiece(gpa: Allocator, font: *const TrueType, text: []const u8, piece: Piece, starts_word: bool, memory: ?*OpenType.Memory) Allocator.Error!?[]Placed {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const list = run(arena.allocator(), font, text, script, starts_word) catch |err| switch (err) {
+    const list = run(arena.allocator(), font, text, piece, starts_word, memory) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidFont => return null,
     } orelse return null;
     return try gpa.dupe(Placed, list);
+}
+
+pub const Shaped = struct { piece: Piece, glyphs: []Placed };
+
+/// A piece of a script with syllables, and those that come after it. As they have to be shaped with their surroundings,
+/// this is faster than one by one. They also see what is further away, in the rare case that it matters. Returns how many there are now, 0 if the font cannot do it.
+pub fn shapeFrom(gpa: Allocator, font: *const TrueType, text: []const u8, piece: Piece, memory: ?*OpenType.Memory, out: []Shaped) Allocator.Error!usize {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var s: Shaper = .init(arena.allocator(), font, piece.script, false);
+    s.machine.glyphs = &s.glyphs;
+    s.machine.memory = memory;
+    if (!hasOwn(s.gsub orelse return 0, piece.script)) return 0;
+    const from = surroundings(text, piece)[0];
+    const pieces = try arena.allocator().alloc(Piece, out.len);
+    var count: usize = 0;
+    var next = piece;
+    while (true) {
+        out[count].piece = next;
+        pieces[count] = .{ .start = next.start - from, .end = next.end - from, .script = next.script };
+        count += 1;
+        if (count == out.len or next.end == text.len) break;
+        next = pieceAt(text, next.end) orelse break;
+        if (next.script != piece.script) break;
+    }
+    const to = surroundings(text, out[count - 1].piece)[1];
+    const lists = s.shapeBetween(text[from..to], pieces[0..count]) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidFont => return 0,
+    };
+    for (lists, 0..) |list, i| {
+        errdefer for (out[0..i]) |o| gpa.free(o.glyphs);
+        out[i].glyphs = try gpa.dupe(Placed, list);
+    }
+    return lists.len;
 }
 
 // Latin, Greek and Cyrillic
@@ -624,7 +691,9 @@ fn share(arena: Allocator, text: []const u8, list: []const Placed) Allocator.Err
     return out.items;
 }
 
-fn run(arena: Allocator, font: *const TrueType, text: []const u8, script: Script, starts_word: bool) OpenType.Error!?[]Placed {
+fn run(arena: Allocator, font: *const TrueType, around: []const u8, piece: Piece, starts_word: bool, memory: ?*OpenType.Memory) OpenType.Error!?[]Placed {
+    const script = piece.script;
+    const text = around[piece.start..piece.end];
     if (script == .emoji) {
         // Some fonts expect the selectors and others do not. The one with fewer glyphs is right.
         const without = try placeEmoji(arena, font, text, false);
@@ -634,6 +703,7 @@ fn run(arena: Allocator, font: *const TrueType, text: []const u8, script: Script
     }
     var s: Shaper = .init(arena, font, script, starts_word);
     s.machine.glyphs = &s.glyphs;
+    s.machine.memory = memory;
     if (script.isPlain()) {
         // Without tables there is nothing to do.
     } else if (script.joins()) {
@@ -641,18 +711,23 @@ fn run(arena: Allocator, font: *const TrueType, text: []const u8, script: Script
         if (!try s.hasFeature(g, "fina") or !try s.hasFeature(g, "init")) return null;
     } else if (script.isIndic() or script.isSyllabic()) {
         const g = s.gsub orelse return null;
-        for (script.tags()) |tag| {
-            if (std.mem.eql(u8, &g.tag, &tag)) break;
-        } else return null;
+        if (!hasOwn(g, script)) return null;
+        if (script.isSyllabic()) return (try s.shapeBetween(around, &.{piece}))[0];
     } else {
         const g = s.gpos orelse return null;
         if (!try s.hasFeature(g, "mark")) return null;
     }
     try s.readText(text);
-    if (script.joins()) try s.joinLetters() else if (script.isIndic()) try s.shapeSyllable() else if (script.isSyllabic()) try s.shapeSyllabic() else try s.exchangeAll();
+    if (script.joins()) try s.joinLetters() else if (script.isIndic()) try s.shapeSyllable() else try s.exchangeAll();
     try s.placeAll();
     const placed = try s.finish();
     return if (script.isPlain()) try share(arena, text, placed) else placed;
+}
+
+/// If the font says how to shape this script, and not only others.
+fn hasOwn(g: OpenType.Script, script: Script) bool {
+    for (script.tags()) |tag| if (std.mem.eql(u8, &g.tag, &tag)) return true;
+    return false;
 }
 
 /// How many of these are not hidden.
@@ -1323,8 +1398,56 @@ const Shaper = struct {
         return std.mem.eql(u8, &g.tag, "mymr");
     }
 
-    fn shapeSyllabic(s: *Shaper) OpenType.Error!void {
-        if (s.isOld()) return s.exchangeAll();
+    /// Syllables that follow each other, as the font has them between others. They only see each other once each of them
+    /// is in order. Fewer of them, but at least one, if the font does not have all characters.
+    fn shapeBetween(s: *Shaper, text: []const u8, pieces: []const Piece) OpenType.Error![][]Placed {
+        const first = pieces[0];
+        var all: std.ArrayList(Glyph) = .empty;
+        var start = first.start;
+        while (0 < start) {
+            const q = pieceAt(text, previous(text, start)) orelse break;
+            if (!s.hasAll(text[q.start..q.end])) break;
+            start = q.start;
+        }
+        while (start < text.len) {
+            const end = if (start == first.start) first.end else if (pieceAt(text, start)) |q| q.end else break;
+            if (first.end < end and !s.hasAll(text[start..end])) break;
+            s.glyphs = .empty;
+            try s.readText(text[start..end]);
+            if (!s.isOld()) try s.orderSyllable();
+            for (s.glyphs.items) |*g| g.cluster = @intCast(start);
+            try all.appendSlice(s.arena, s.glyphs.items);
+            start = end;
+        }
+        s.glyphs = all;
+        if (s.isOld()) try s.exchangeAll() else try s.finishSyllables();
+        try s.placeAll();
+        const placed = try s.finish();
+        var out: std.ArrayList([]Placed) = .empty;
+        for (pieces) |p| {
+            if (start < p.end) break;
+            var before: f32 = 0;
+            var own: std.ArrayList(Placed) = .empty;
+            for (placed) |g| {
+                if (g.cluster < p.start) before += g.advance;
+                if (g.cluster == p.start) try own.append(s.arena, g);
+            }
+            for (own.items) |*g| {
+                g.x -= before;
+                g.cluster = 0;
+            }
+            try out.append(s.arena, own.items);
+        }
+        return out.items;
+    }
+
+    fn hasAll(s: *Shaper, text: []const u8) bool {
+        var it: Codepoints = .{ .bytes = text };
+        while (it.next()) |c| if (c != zwj and c != zwnj and !s.has(c)) return false;
+        return true;
+    }
+
+    fn orderSyllable(s: *Shaper) OpenType.Error!void {
         syllables.setRoles(s.glyphs.items);
         const first = [_]Asked{ .{ .tag = "locl", .skips = true }, .{ .tag = "ccmp", .skips = true } };
         switch (s.script) {
@@ -1361,6 +1484,9 @@ const Shaper = struct {
                 syllables.orderUniversal(s.glyphs.items);
             },
         }
+    }
+
+    fn finishSyllables(s: *Shaper) OpenType.Error!void {
         const last = [_]Asked{
             .{ .tag = "pres" },
             .{ .tag = "abvs" },
@@ -1524,6 +1650,8 @@ test "pieces of text" {
         // Consonants that a joiner writes together, and those that are only silent.
         .{ .sinhala, "\u{d9a}\u{dca}\u{200d}\u{dba}\u{dd9}|\u{d9a}\u{dca}|\u{d9a}\u{200d}\u{dca}\u{d9a}|\u{dbb}\u{dda}\u{d82}" },
         .{ .sinhala, "\u{d9a}\u{dca}\u{200c}|\u{d9a}\u{200c}\u{dd2}|\u{d9a}" },
+        // The dot between syllables is alone.
+        .{ .tibetan, "\u{f56}\u{f7c}|\u{f51}|\u{f0b}|\u{f66}|\u{f0d}|\u{f0d}" },
         .{ .tibetan, "\u{f56}|\u{f66}\u{f92}\u{fb2}\u{f74}|\u{f56}|\u{f40}\u{f72}\u{f71}\u{f7e}|\u{f69}\u{f77}" },
         // Marks that change places, with a joiner after them.
         .{ .tibetan, "\u{f5c}\u{f81}\u{f84}\u{200c}|\u{f46}\u{f74}" },
@@ -1559,7 +1687,7 @@ test "pieces of text" {
             }
         }
     }
-    for ([_][]const u8{ "a", "\u{660}", "\u{60c}", "\u{966}", "\u{964}", "\u{e50}", "\u{f0b}", "\u{104c}", "\u{17d4}", "\u{df4}", "\u{6f22}", "\u{200d}" }) |text| try std.testing.expectEqual(null, pieceAt(text, 0));
+    for ([_][]const u8{ "a", "\u{660}", "\u{60c}", "\u{966}", "\u{964}", "\u{e50}", "\u{6f22}", "\u{200d}" }) |text| try std.testing.expectEqual(null, pieceAt(text, 0));
     // Without an end.
     const long: [200]u8 = @bitCast(@as([100][2]u8, @splat("\u{628}".*)));
     try std.testing.expectEqual(null, pieceAt(&long, 100));
@@ -1600,17 +1728,46 @@ test "every character of a syllable knows the same syllable" {
 test "the same glyphs and places as HarfBuzz" {
     const gpa = std.testing.allocator;
     const font: TrueType = try .init(@embedFile("testdata/shaping.ttf"), 0);
+    var memory: OpenType.Memory = .{ .gpa = gpa };
+    defer memory.deinit();
     var lines = std.mem.tokenizeScalar(u8, @embedFile("testdata/shaping.txt"), '\n');
     while (lines.next()) |line| {
-        var fields = std.mem.splitScalar(u8, line, '\t');
+        // With several syllables.
+        const is_run = line[0] == '+';
+        var fields = std.mem.splitScalar(u8, if (is_run) line[2..] else line, '\t');
         var text: [64]u8 = undefined;
         var len: usize = 0;
         var codes = std.mem.tokenizeScalar(u8, fields.next().?, ' ');
         while (codes.next()) |code| len += try std.unicode.utf8Encode(try std.fmt.parseInt(u21, code, 16), text[len..]);
-        const p = pieceAt(text[0..len], 0).?;
-        try std.testing.expectEqual(len, p.end);
-        const placed = (try shape(gpa, &font, text[0..len], p.script, true)).?;
-        defer gpa.free(placed);
+        var all: std.ArrayList(Placed) = .empty;
+        defer all.deinit(gpa);
+        var x: f32 = 0;
+        var at: usize = 0;
+        while (at < len) {
+            const p = pieceAt(text[0..len], at).?;
+            try std.testing.expectEqual(at, p.start);
+            if (!is_run) try std.testing.expectEqual(len, p.end);
+            const start, const end = surroundings(text[0..len], p);
+            const placed = (try shapePiece(gpa, &font, text[start..end], .{ .start = p.start - start, .end = p.end - start, .script = p.script }, true, &memory)).?;
+            defer gpa.free(placed);
+            if (p.script.isSyllabic()) {
+                // The same if it is shaped with those after it, however many.
+                var ahead: [3]Shaped = undefined;
+                const count = try shapeFrom(gpa, &font, text[0..len], p, null, &ahead);
+                defer for (ahead[0..count]) |s| gpa.free(s.glyphs);
+                try std.testing.expect(0 < count);
+                try std.testing.expectEqual(p, ahead[0].piece);
+                try std.testing.expectEqualDeep(placed, ahead[0].glyphs);
+            }
+            const from = x;
+            for (placed) |g| {
+                try all.append(gpa, g);
+                all.items[all.items.len - 1].x += from;
+                x += g.advance;
+            }
+            at = p.end;
+        }
+        const placed = all.items;
         std.mem.sort(Placed, placed, {}, struct {
             fn less(_: void, a: Placed, b: Placed) bool {
                 if (a.glyph != b.glyph) return a.glyph < b.glyph;
@@ -1639,7 +1796,7 @@ test "shaping with a broken font" {
     const random = prng.random();
     const bytes = try gpa.dupe(u8, good);
     defer gpa.free(bytes);
-    const texts = [_][]const u8{ "\u{633}\u{64e}\u{628}\u{651}\u{64e}\u{644}\u{627}", "\u{5e9}\u{5c1}\u{5b8}", "\u{e01}\u{e34}\u{e49}\u{e33}", "\u{930}\u{94d}\u{915}\u{94d}\u{937}\u{94d}\u{930}\u{93f}\u{902}", "AVffi", "\u{dbb}\u{dca}\u{200d}\u{d9a}\u{dca}\u{200d}\u{dba}\u{ddd}", "\u{f40}\u{fb1}\u{f74}\u{f72}\u{f7e}", "\u{1004}\u{103a}\u{1039}\u{101b}\u{1039}\u{1000}\u{103c}\u{103e}\u{1031}\u{102f}\u{1036}", "\u{1780}\u{17d2}\u{1780}\u{17d2}\u{179a}\u{17c4}\u{17bb}\u{17c6}" };
+    const texts = [_][]const u8{ "\u{633}\u{64e}\u{628}\u{651}\u{64e}\u{644}\u{627}", "\u{5e9}\u{5c1}\u{5b8}", "\u{e01}\u{e34}\u{e49}\u{e33}", "\u{930}\u{94d}\u{915}\u{94d}\u{937}\u{94d}\u{930}\u{93f}\u{902}", "AVffi", "\u{dbb}\u{dca}\u{200d}\u{d9a}\u{dca}\u{200d}\u{dba}\u{ddd}", "\u{f40}\u{fb1}\u{f74}\u{f72}\u{f7e}", "\u{1004}\u{103a}\u{1039}\u{101b}\u{1039}\u{1000}\u{103c}\u{103e}\u{1031}\u{102f}\u{1036}", "\u{1780}\u{17d2}\u{1780}\u{17d2}\u{179a}\u{17c4}\u{17bb}\u{17c6}", "\u{f40}\u{f72}\u{f0b}\u{f51}\u{f0b}\u{f51}\u{f0b}" };
     for (0..4000) |_| {
         @memcpy(bytes, good);
         for ([_][]const u8{ "GSUB", "GPOS", "GDEF" }) |tag| {
@@ -1656,6 +1813,16 @@ test "shaping with a broken font" {
                 _ = try isExchanged(gpa, &font, a, b, .latin);
                 _ = try kerning(gpa, &font, font.glyphIndex(a), font.glyphIndex(b), .latin);
             };
+            if (p.script.isSyllabic()) {
+                var memory: OpenType.Memory = .{ .gpa = gpa };
+                defer memory.deinit();
+                var ahead: [8]Shaped = undefined;
+                const count = try shapeFrom(gpa, &font, text, p, &memory, &ahead);
+                for (ahead[0..count]) |s| {
+                    defer gpa.free(s.glyphs);
+                    for (s.glyphs) |g| try std.testing.expect(std.math.isFinite(g.x + g.y + g.advance));
+                }
+            }
             const placed = try shape(gpa, &font, text[p.start..p.end], p.script, true) orelse continue;
             defer gpa.free(placed);
             for (placed) |g| {

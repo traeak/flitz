@@ -9,7 +9,7 @@
 #   python3 shaping.py shaping.ttf
 #
 # shaping.txt has pieces of text, and what HarfBuzz 15.2 makes of them with this font: the number of
-# each glyph and its place, sorted. The width comes last.
+# each glyph and its place, sorted. The width comes last. Those with a + have several syllables.
 
 import sys
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
@@ -41,14 +41,16 @@ khmer = {'kmKa': 0x1780, 'kmMo': 0x1798, 'kmRo': 0x179a, 'kmAa': 0x17b6, 'kmI': 
 latest = sinhala | tibetan | burmese | khmer
 latest_more = '''siReph siRa.below siKaYa siE.wide boYaU boI.low myKinzi myKa.sub myMedialRa.wide myHaU
     kmRo.before kmKa.sub kmKa.far kmKaAa kmMo.sub'''.split()
+# Between syllables.
+between = {'boTsheg': 0xf0b}
 latest_top = 'siKiller siI siReph boPhru boI boI.low boAnusvara myAnusvara myAsat myKinzi kmI kmNikahit kmTriisap'.split()
 latest_low = 'siRa.below boYa.sub boHa.sub boAa boU boYaU myU myDot myStack myKa.sub myMedialHa myHaU kmU kmCoeng kmKa.sub kmKa.far kmMo.sub'.split()
 marks = 'fatha kasra shadda hamza dot dagesh qamats shindot saraI saraI.low maiTho nikhahit uSign virama anusvara nukta reph ra.below'.split() + latest_top + latest_low
-order = ['.notdef', 'space'] + list(letters) + others + list(latin) + more + list(latest) + latest_more
+order = ['.notdef', 'space'] + list(letters) + others + list(latin) + more + list(latest) + latest_more + list(between)
 
 fb = FontBuilder(1000, isTTF=True)
 fb.setupGlyphOrder(order)
-fb.setupCharacterMap({0x20: 'space', 0x200c: 'space', 0x200d: 'space', **{c: n for n, c in (letters | latin | latest).items()}})
+fb.setupCharacterMap({0x20: 'space', 0x200c: 'space', 0x200d: 'space', **{c: n for n, c in (letters | latin | latest | between).items()}})
 glyphs, metrics = {}, {}
 for i, name in enumerate(order):
     wide = 0 if name in marks else 400 + 10 * i
@@ -117,12 +119,19 @@ feature psts {{ script mym2; sub myRa' lookup apartRa myMedialHa; }} psts;
 # Not for Khmer.
 feature liga {{ script khmr; sub kmKa kmAa by kmKaAa; script tibt; sub boKa boAa by boDa; }} liga;
 
+# These look at other syllables. There are so many that they are found by the glyph.
+feature calt {{ script tibt; lookup neighbors {{
+    sub boKa' boTsheg boKa boTsheg boKa by boDa; sub boDa' boTsheg boI by boKa; sub boDa boTsheg boDa' by boKa;
+    sub boI' boTsheg boDa by boI.low; sub boU' boTsheg boKa boU by boYaU; sub boKa' boI boTsheg boU by boDa;
+    sub [boKa boDa] boI boTsheg boKa' boI by boDa; sub boAnusvara' boTsheg boAnusvara by boPhru; }} neighbors; }} calt;
+
 feature curs {{ script arab; lookupflag RightToLeft IgnoreMarks;
     pos cursive seen.init <anchor NULL> <anchor 0 40>; pos cursive seen.medi <anchor 500 0> <anchor 0 60>; pos cursive seen.fina <anchor 520 -20> <anchor NULL>; }} curs;
 feature kern {{ script arab; pos beh.wide seen.medi -30; pos [lamAlef] [seen.init dotless.init] -40;
     script thai; enum pos koKai [saraAa] -25; pos saraAa 15;
     script dev2; pos kaSsa' -35 aaSign;
-    script mym2; pos myKa myAa -45; script khmr; pos kmKa kmAa -55; script sinh; pos siKa siAa -65;
+    script tibt; pos boDa boTsheg -70; pos boTsheg boKa -33; pos boTsheg boDa' -21 boTsheg;
+    script mym2; pos myKa myAa -45; pos myKa myRa -15; script khmr; pos kmKa kmAa -55; script sinh; pos siKa siAa -65;
     script latn; pos A V -80; pos V A -90; pos V f -20; pos V f_i -50; pos f_f_i A -60; pos one one -40; }} kern;
 feature mark {{
     pos base [{' '.join(bases)}] <anchor 200 520> mark @ABOVE <anchor 210 -30> mark @BELOW;

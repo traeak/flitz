@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const OpenType = @import("OpenType.zig");
 const complex = @import("complex.zig");
 const Fallback = @import("Fallback.zig");
 const files = @import("files.zig");
@@ -151,7 +152,8 @@ pub const Piece = struct {
 };
 
 /// How many pieces are remembered.
-const most_looks = 4096;
+const most_looks = 1 << 14;
+const most_ahead = 1 << 10;
 const most_pairs = 1 << 16;
 
 /// Two characters of Latin, Greek or Cyrillic text next to each other.
@@ -201,6 +203,10 @@ pub const Fonts = struct {
     glyphs: std.AutoHashMapUnmanaged(Key, Glyph) = .empty,
     /// By font and text. Null if no font can do it, and then the characters are drawn one by one.
     looks: std.StringHashMapUnmanaged(?Look) = .empty,
+    /// Syllables that were shaped along with others, by the number of the face and the text. Those that are asked for move to `looks`.
+    ahead: std.StringHashMapUnmanaged([]complex.Placed) = .empty,
+    /// Which rules of the fonts are for which glyphs.
+    rules: OpenType.Memory,
     pairs: std.AutoHashMapUnmanaged(PairKey, Pair) = .empty,
     /// The same for the most common characters.
     ascii_pairs: [font_count]?*AsciiPairs = @splat(null),
@@ -217,7 +223,7 @@ pub const Fonts = struct {
 
     /// `extra_dirs` are absolute, and searched along with the system's.
     pub fn init(gpa: std.mem.Allocator, io: std.Io, extra_dirs: []const []const u8) error{ OutOfMemory, NoFontFound }!Fonts {
-        var f: Fonts = .{ .gpa = gpa, .io = io, .fallback = .{ .gpa = gpa, .io = io } };
+        var f: Fonts = .{ .gpa = gpa, .io = io, .rules = .{ .gpa = gpa }, .fallback = .{ .gpa = gpa, .io = io } };
         errdefer f.deinit();
         var ranks: [font_count + 1]usize = @splat(std.math.maxInt(usize));
         for ([_][]const []const u8{ extra_dirs, system_dirs }) |dirs| {
@@ -243,6 +249,9 @@ pub const Fonts = struct {
         f.glyphs.deinit(f.gpa);
         f.forgetLooks();
         f.looks.deinit(f.gpa);
+        f.forgetAhead();
+        f.ahead.deinit(f.gpa);
+        f.rules.deinit();
         f.pairs.deinit(f.gpa);
         for (f.ascii_pairs) |table| if (table) |t| f.gpa.destroy(t);
         f.raster.deinit(f.gpa);
@@ -519,6 +528,14 @@ pub const Fonts = struct {
         return total;
     }
 
+    /// Of a part of the text, as it is next to the rest of it.
+    pub fn widthOfPart(f: *Fonts, font: Font, size: f32, text: []const u8, start: usize, end: usize) error{OutOfMemory}!f32 {
+        var total: f32 = 0;
+        var at = start;
+        while (at < end) total += try f.widthAt(font, size, text, &at);
+        return total;
+    }
+
     /// Of the character at this byte, next to its neighbors. Moves on to the next one.
     pub fn widthAt(f: *Fonts, font: Font, size: f32, text: []const u8, at: *usize) error{OutOfMemory}!f32 {
         if (f.quickKerning(font, text, at.*)) |kerning| {
@@ -707,27 +724,92 @@ pub const Fonts = struct {
     }
 
     fn lookOf(f: *Fonts, font: Font, text: []const u8, p: complex.Piece, starts_word: bool) error{OutOfMemory}!?Look {
-        const bytes = text[p.start..p.end];
-        var key: [512]u8 = undefined;
-        if (key.len < bytes.len + 2) return null;
-        std.mem.writeInt(u16, key[0..2], @as(u16, @backingInt(font)) | @as(u16, @intFromBool(starts_word)) << 12, .little);
-        @memcpy(key[2..][0..bytes.len], bytes);
-        const name = key[0 .. bytes.len + 2];
+        var key: LookKey = undefined;
+        const name = lookName(&key, @as(u16, @backingInt(font)) | @as(u16, @intFromBool(starts_word)) << 12, text, p) orelse
+            lookName(&key, @as(u16, @backingInt(font)) | @as(u16, @intFromBool(starts_word)) << 12, text[p.start..p.end], .{ .start = 0, .end = p.end - p.start, .script = p.script }) orelse
+            return null;
         if (f.looks.get(name)) |known| return known;
-        {
-            if (most_looks <= f.looks.count()) f.forgetLooks();
-            const new = try f.findLook(font, bytes, p.script, starts_word);
-            errdefer if (new) |l| f.gpa.free(l.glyphs);
-            const copy = try f.gpa.dupe(u8, name);
-            errdefer f.gpa.free(copy);
-            try f.looks.put(f.gpa, copy, new);
-            return new;
+        if (most_looks <= f.looks.count()) f.forgetLooks();
+        const new = try f.findLook(font, text, p, starts_word);
+        errdefer if (new) |l| f.gpa.free(l.glyphs);
+        const copy = try f.gpa.dupe(u8, name);
+        errdefer f.gpa.free(copy);
+        try f.looks.put(f.gpa, copy, new);
+        return new;
+    }
+
+    const LookKey = [1024]u8;
+
+    /// Which font it is, where the piece is in the text that can change it, and that text. Null if it is too long.
+    fn lookName(key: *LookKey, font: u16, text: []const u8, p: complex.Piece) ?[]const u8 {
+        const head = 6;
+        const start, const end = complex.surroundings(text, p);
+        if (key.len < head + end - start) return null;
+        std.mem.writeInt(u16, key[0..2], font, .little);
+        std.mem.writeInt(u16, key[2..4], @intCast(p.start - start), .little);
+        std.mem.writeInt(u16, key[4..6], @intCast(p.end - start), .little);
+        @memcpy(key[head..][0 .. end - start], text[start..end]);
+        return key[0 .. head + end - start];
+    }
+
+    /// Null if this face cannot do it.
+    fn shaped(f: *Fonts, number: u16, text: []const u8, p: complex.Piece, starts_word: bool) error{OutOfMemory}!?[]complex.Placed {
+        const own = f.numbered(number);
+        var key: LookKey = undefined;
+        const name = if (p.script.isSyllabic()) lookName(&key, number, text, p) else null;
+        if (name) |n| {
+            if (f.ahead.fetchRemove(n)) |known| {
+                f.gpa.free(known.key);
+                return known.value;
+            }
+            // Those after it are likely to be asked for next.
+            var list: [24]complex.Shaped = undefined;
+            const count = try complex.shapeFrom(f.gpa, own, text, p, &f.rules, &list);
+            if (0 < count) {
+                errdefer f.gpa.free(list[0].glyphs);
+                if (most_ahead < f.ahead.count() + count) f.forgetAhead();
+                for (list[1..count], 1..) |s, i| {
+                    f.keepAhead(number, text, s) catch |err| {
+                        for (list[i..count]) |rest| f.gpa.free(rest.glyphs);
+                        return err;
+                    };
+                }
+                return list[0].glyphs;
+            }
         }
+        return complex.shapePiece(f.gpa, own, text[p.start..p.end], .{ .start = 0, .end = p.end - p.start, .script = p.script }, starts_word, &f.rules);
+    }
+
+    /// Takes the glyphs, but not if this fails.
+    fn keepAhead(f: *Fonts, number: u16, text: []const u8, s: complex.Shaped) error{OutOfMemory}!void {
+        var key: LookKey = undefined;
+        const name = lookName(&key, number, text, s.piece) orelse return f.gpa.free(s.glyphs);
+        const slot = try f.ahead.getOrPut(f.gpa, name);
+        if (slot.found_existing) {
+            f.gpa.free(slot.value_ptr.*);
+        } else {
+            slot.key_ptr.* = f.gpa.dupe(u8, name) catch |err| {
+                f.ahead.removeByPtr(slot.key_ptr);
+                return err;
+            };
+        }
+        slot.value_ptr.* = s.glyphs;
+    }
+
+    fn forgetAhead(f: *Fonts) void {
+        var it = f.ahead.iterator();
+        while (it.next()) |entry| {
+            f.gpa.free(entry.key_ptr.*);
+            f.gpa.free(entry.value_ptr.*);
+        }
+        f.ahead.clearRetainingCapacity();
     }
 
     /// After the fallback fonts were exchanged.
     pub fn forgetGlyphs(f: *Fonts) void {
         f.forgetLooks();
+        f.forgetAhead();
+        f.rules.clear();
         var it = f.glyphs.valueIterator();
         while (it.next()) |g| g.deinit(f.gpa);
         f.glyphs.clearRetainingCapacity();
@@ -757,7 +839,9 @@ pub const Fonts = struct {
     }
 
     /// From the first font that has all of the characters and knows the script.
-    fn findLook(f: *Fonts, font: Font, bytes: []const u8, script: complex.Script, starts_word: bool) error{OutOfMemory}!?Look {
+    fn findLook(f: *Fonts, font: Font, text: []const u8, piece: complex.Piece, starts_word: bool) error{OutOfMemory}!?Look {
+        const bytes = text[piece.start..piece.end];
+        const script = piece.script;
         var codes: [128]u21 = undefined;
         var count: usize = 0;
         var all: usize = 0;
@@ -782,27 +866,27 @@ pub const Fonts = struct {
             const own = f.numbered(slot);
             for (codes[0..count]) |c| {
                 if (own.glyphIndex(c) == 0) break;
-            } else if (try complex.shape(f.gpa, own, bytes, script, starts_word)) |glyphs| {
+            } else if (try f.shaped(slot, text, piece, starts_word)) |glyphs| {
                 const look: Look = .{ .face = slot, .glyphs = glyphs };
-                return if (slot == fallback_slot) try f.styledLook(font, look, codes[0..count], bytes, script, starts_word) else look;
+                return if (slot == fallback_slot) try f.styledLook(font, look, codes[0..count], text, piece, starts_word) else look;
             }
         }
         var from: usize = 0;
         while (try f.fallback.findAll(codes[0..count], from)) |i| {
             const number = std.math.cast(u15, i + f.faces.len) orelse return null;
-            if (try complex.shape(f.gpa, f.numbered(number), bytes, script, starts_word)) |glyphs|
-                return try f.styledLook(font, .{ .face = number, .glyphs = glyphs }, codes[0..count], bytes, script, starts_word);
+            if (try f.shaped(number, text, piece, starts_word)) |glyphs|
+                return try f.styledLook(font, .{ .face = number, .glyphs = glyphs }, codes[0..count], text, piece, starts_word);
             from = i + 1;
         }
         return null;
     }
 
     /// The same in bold or italic, if there is a font for it.
-    fn styledLook(f: *Fonts, font: Font, regular: Look, codes: []const u21, bytes: []const u8, script: complex.Script, starts_word: bool) error{OutOfMemory}!Look {
+    fn styledLook(f: *Fonts, font: Font, regular: Look, codes: []const u21, text: []const u8, piece: complex.Piece, starts_word: bool) error{OutOfMemory}!Look {
         errdefer f.gpa.free(regular.glyphs);
         const number = try f.styledFace(font, regular.face, codes);
         if (number == regular.face) return regular;
-        const glyphs = try complex.shape(f.gpa, f.numbered(number), bytes, script, starts_word) orelse return regular;
+        const glyphs = try f.shaped(number, text, piece, starts_word) orelse return regular;
         f.gpa.free(regular.glyphs);
         return .{ .face = number, .glyphs = glyphs };
     }
@@ -940,7 +1024,7 @@ pub const Codepoints = struct {
 
 test "glyphs that are too large or too far away" {
     const gpa = std.testing.allocator;
-    var f: Fonts = .{ .gpa = gpa, .io = std.testing.io, .fallback = .{ .gpa = gpa, .io = std.testing.io } };
+    var f: Fonts = .{ .gpa = gpa, .io = std.testing.io, .rules = .{ .gpa = gpa }, .fallback = .{ .gpa = gpa, .io = std.testing.io } };
     defer f.deinit();
     const face: TrueType = try .init(@embedFile("testdata/outline.otf"), 0);
     const found: Fonts.Found = .{ .face = &face, .glyph = face.glyphIndex('A') };

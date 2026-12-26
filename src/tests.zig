@@ -9583,6 +9583,67 @@ test "editing Burmese, Khmer, Sinhala and Tibetan" {
     try expectEqual(text.len - 3, input.text().len);
 }
 
+test "Tibetan syllables next to each other" {
+    var d: FontDir = try .init();
+    defer d.deinit();
+    try d.tmp.dir.writeFile(testing.io, .{ .sub_path = "e.ttf", .data = @embedFile("testdata/shaping.ttf") });
+    var s: Setup = undefined;
+    try d.start(&s.headless);
+    defer flitz.deinit();
+    const font = (try app.fonts.get("Shaping")).?;
+    // The dot is closer to a da before it, and to a ka after it. The second da is another letter.
+    const ka = "\u{f40}";
+    const da = "\u{f51}";
+    const dot = "\u{f0b}";
+    const Case = struct { []const u8, []const f32 };
+    // In both orders, as they are remembered.
+    for ([_]Case{
+        .{ da ++ dot, &.{ 1030, 1590 } },
+        .{ ka ++ dot, &.{ 1090, 1590 } },
+        .{ dot ++ ka, &.{ 1557, 1090 } },
+        .{ dot ++ da, &.{ 1590, 1100 } },
+        .{ da ++ dot, &.{ 1030, 1590 } },
+        .{ da ++ dot ++ da ++ dot, &.{ 1030, 1557, 1090, 1590 } },
+        .{ ka ++ dot ++ ka ++ dot ++ da, &.{ 1090, 1557, 1090, 1590, 1100 } },
+    }) |case| {
+        var at: usize = 0;
+        for (case[1]) |w| try testing.expectApproxEqAbs(w, try app.fonts.widthAt(font, 1000, case[0], &at), 0.01);
+        try expectEqual(case[0].len, at);
+        // From the end, where nothing was shaped ahead.
+        app.fonts.forgetGlyphs();
+        var n = case[1].len;
+        while (0 < n) {
+            n -= 1;
+            at = 3 * n;
+            try testing.expectApproxEqAbs(case[1][n], try app.fonts.widthAt(font, 1000, case[0], &at), 0.01);
+        }
+        try testing.expectApproxEqAbs(case[1][0], try app.fonts.widthOfPart(font, 1000, case[0], 0, 3), 0.01);
+    }
+    // More than is remembered, and text that is too long to know its neighbors.
+    var random: std.Random.DefaultPrng = .init(5);
+    var text: [3 * 3000]u8 = undefined;
+    for (0..3000) |i| @memcpy(text[3 * i ..][0..3], if (i & 1 != 0) dot else if (random.random().boolean()) ka else da);
+    const width = try app.fonts.width(font, 14, &text);
+    try expectEqual(width, try app.fonts.width(font, 14, &text));
+    app.fonts.forgetGlyphs();
+    try expectEqual(width, try app.fonts.width(font, 14, &text));
+
+    // Each word of a help text is measured by itself.
+    const window: *flitz.Window = try .create(900, 200, "test");
+    defer window.destroy();
+    const help: *flitz.HelpView = try .create(&window.group, .init(0, 0, 900, 200), "");
+    const style: flitz.Style = .{ .parent = help.group.widget.style, .text_font = font };
+    help.group.widget.style = &style;
+    try help.setText(ka ++ dot ++ ka ++ dot ++ da);
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try flitz.app.flush();
+    var total: f32 = 0;
+    for (help.pieces.items) |p| total += p.w;
+    const size = help.group.widget.style.get(.text_size);
+    try testing.expectApproxEqAbs(6427 * size / 1000, total, 0.01);
+}
+
 test "editing Hebrew and Arabic at random" {
     var s: Setup = undefined;
     try s.start();

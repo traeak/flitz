@@ -466,7 +466,7 @@ const Tokens = struct {
                 if (text[i] == ' ' or line_break.allowed(all, from_index + i)) break i;
             } else text.len);
             t.at = from_index + n;
-            return .{ .start = from_index, .end = t.at, .w = try t.v.textWidth(r.look, text[0..n]), .kind = if (is_space and t.wraps) .space else .word, .may_begin = t.wraps and line_break.allowed(all, from_index), .level = level };
+            return .{ .start = from_index, .end = t.at, .w = try app.fonts.widthOfPart(t.v.fontOf(r.look), t.v.sizeOf(r.look), all[r.start..r.end], from_index - r.start, t.at - r.start), .kind = if (is_space and t.wraps) .space else .word, .may_begin = t.wraps and line_break.allowed(all, from_index), .level = level };
         }
         return null;
     }
@@ -956,9 +956,10 @@ fn drawPage(v: *HelpView, c: *Canvas) Error!void {
                 c.strokeRect(.init(left, line - up, right - left, up + down));
                 continue;
             }
-            const text = d.text[p.start..p.end];
+            // Neighbors can change letters, also those that are another word.
+            const text = d.text[r.start..r.end];
             const is_rtl = p.level & 1 != 0;
-            try c.drawPart(text, 0, text.len, x, y, is_rtl);
+            try c.drawPart(text, p.start - r.start, p.end - r.start, x, y, is_rtl);
             const is_last_space = p.end == v.pieces.items[l.last - 1].end and d.text[p.start] == ' ' and p.end == p.start + 1;
             if ((r.link != null or r.look.underline) and !is_last_space) c.fillRect(.init(left, line + 1, right - left, 1));
             // What was found, on top of that.
@@ -969,16 +970,16 @@ fn drawPage(v: *HelpView, c: *Canvas) Error!void {
             var after = x;
             var at = p.start;
             while (at < to_index) {
-                var i = at - p.start;
+                var i = at - r.start;
                 after += try c.fonts.widthAt(c.font, c.size, text, &i);
-                at = p.start + i;
+                at = r.start + i;
                 if (at <= from_index) before = after;
             }
             if (is_rtl) before, after = .{ 2 * x + p.w - after, 2 * x + p.w - before };
             c.color = marked;
             c.fillRect(.init(pixels(before), l.y + dy, pixels(after) - pixels(before), l.h));
             c.color = marked_text;
-            try c.drawPart(text, from_index - p.start, to_index - p.start, before, y, is_rtl);
+            try c.drawPart(text, from_index - r.start, to_index - r.start, before, y, is_rtl);
         }
     }
 }

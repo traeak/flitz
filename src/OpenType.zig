@@ -247,8 +247,94 @@ pub fn isInLigature(o: *const OpenType, lookups: []const Lookup, a: u16, b: u16)
     return false;
 }
 
+/// Which rules of a lookup are for which glyph. Some fonts have hundreds of them, and trying each at every glyph takes long.
+/// To be kept for as long as the fonts are.
+pub const Memory = struct {
+    gpa: Allocator,
+    /// By where the lookup is. Null if it has few of them, or is not as it should be.
+    lookups: std.AutoHashMapUnmanaged([*]const u8, ?[]const Rule) = .empty,
+
+    const Rule = packed struct(u32) { number: u16, glyph: u16 };
+    const least_rules = 6;
+    const most_entries = 1 << 18;
+
+    pub fn deinit(m: *Memory) void {
+        m.clear();
+        m.lookups.deinit(m.gpa);
+    }
+
+    pub fn clear(m: *Memory) void {
+        var it = m.lookups.valueIterator();
+        while (it.next()) |v| if (v.*) |list| m.gpa.free(list);
+        m.lookups.clearRetainingCapacity();
+    }
+
+    /// In their order. Null if all of them have to be tried.
+    fn rulesFor(m: *Memory, data: Machine.Data, places: bool, glyph: u16) Error!?[]const Rule {
+        if (try u16At(data.bytes, 4) < least_rules) return null;
+        const list = m.lookups.get(data.bytes.ptr) orelse new: {
+            const made: ?[]const Rule = m.read(data, places) catch |err| switch (err) {
+                error.InvalidFont => null,
+                error.OutOfMemory => return error.OutOfMemory,
+            };
+            errdefer if (made) |l| m.gpa.free(l);
+            try m.lookups.put(m.gpa, data.bytes.ptr, made);
+            break :new made;
+        } orelse return null;
+        const from = std.sort.lowerBound(Rule, list, glyph, order);
+        var to = from;
+        while (to < list.len and list[to].glyph == glyph) to += 1;
+        return list[from..to];
+    }
+
+    fn order(glyph: u16, r: Rule) std.math.Order {
+        return std.math.order(glyph, r.glyph);
+    }
+
+    fn read(m: *Memory, data: Machine.Data, places: bool) Error!?[]const Rule {
+        var list: std.ArrayList(Rule) = .empty;
+        defer list.deinit(m.gpa);
+        for (0..try u16At(data.bytes, 4)) |k| {
+            const kind, const sub = try subtable(data, places, k);
+            if (sub.len == 0) continue;
+            // Where the glyphs are that it can begin with.
+            const context: u16 = if (places) 7 else 5;
+            const at: usize = if ((kind == context or kind == context + 1) and try u16At(sub, 0) == 3)
+                if (kind == context) 6 else 6 + 2 * @as(usize, try u16At(sub, 2))
+            else
+                2;
+            const table = try follow(sub, at);
+            if (table.len == 0) continue;
+            const format = try u16At(table, 0);
+            for (0..try u16At(table, 2)) |n| {
+                const first = try u16At(table, if (format == 1) 4 + 2 * n else 4 + 6 * n);
+                const last = if (format == 1) first else try u16At(table, 6 + 6 * n);
+                if (last < first) return error.InvalidFont;
+                if (most_entries < list.items.len + (last - first) + 1) return null;
+                for (first..@as(usize, last) + 1) |g| try list.append(m.gpa, .{ .number = @intCast(k), .glyph = @intCast(g) });
+            }
+        }
+        std.mem.sort(Rule, list.items, {}, struct {
+            fn less(_: void, a: Rule, b: Rule) bool {
+                return @as(u32, @bitCast(a)) < @as(u32, @bitCast(b));
+            }
+        }.less);
+        return try list.toOwnedSlice(m.gpa);
+    }
+};
+
+/// What kind it is, and its bytes. Empty if there is nothing.
+fn subtable(data: Machine.Data, places: bool, k: usize) TrueType.Error!struct { u16, []const u8 } {
+    const sub = try follow(data.bytes, 6 + 2 * k);
+    if (data.kind != @as(u16, if (places) 9 else 7)) return .{ data.kind, sub };
+    const offset = try TrueType.int(u32, sub, 4);
+    if (sub.len < offset) return error.InvalidFont;
+    return .{ try u16At(sub, 2), sub[offset..] };
+}
+
 /// Applies lookups to a list of glyphs.
 pub const Machine = struct {
+    memory: ?*Memory = null,
     font: *const OpenType,
     gpa: Allocator,
     glyphs: *std.ArrayList(Glyph),
@@ -342,20 +428,14 @@ pub const Machine = struct {
 
     /// Returns where to go on if this did something.
     fn applyAt(m: *Machine, data: Data, i: usize, depth: u32) Error!?usize {
-        for (0..try u16At(data.bytes, 4)) |k| {
+        const rules = if (m.memory) |known| try known.rulesFor(data, m.places, m.glyphs.items[i].id) else null;
+        for (0..if (rules) |r| r.len else try u16At(data.bytes, 4)) |n| {
             if (m.steps == 0) return error.InvalidFont;
             m.steps -= 1;
-            var sub = try follow(data.bytes, 6 + 2 * k);
-            var kind = data.kind;
-            if (kind == @as(u16, if (m.places) 9 else 7)) {
-                kind = try u16At(sub, 2);
-                const offset = try TrueType.int(u32, sub, 4);
-                if (sub.len < offset) return error.InvalidFont;
-                sub = sub[offset..];
-            }
+            const kind, const sub = try subtable(data, m.places, if (rules) |r| r[n].number else n);
             if (sub.len == 0) continue;
             const next = if (m.places) try m.place(kind, sub, i, depth) else try m.exchange(kind, sub, i, depth);
-            if (next) |n| return n;
+            if (next) |to| return to;
         }
         return null;
     }

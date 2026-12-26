@@ -915,15 +915,17 @@ src/syllables.zig has those of Sinhala, Tibetan, Burmese and Khmer. This needs n
 - The cursor goes from syllable to syllable. Backspace takes away one character of it, though.
 - An Arabic font without these tables is used with the ready-made joined characters in U+FB50 to U+FEFF, if it
   has them, and its marks go to the middle of the letter.
-- Pieces do not know of each other, so a font cannot change the distance between two syllables or words. Some fonts
-  for Burmese and Tibetan also use narrower signs, or a small gap, where those of two syllables come close, which is not done.
+- A font can change syllables of Tibetan, Burmese, Khmer and Sinhala because of those next to them, and the distance
+  between them: up to four on each side in Tibetan, where the dots between syllables count too, and one in the others.
+  In the other scripts pieces do not know of each other, except for the kerning of Latin, Greek and Cyrillic letters.
 - Tibetan lines are divided after the dot between syllables. Khmer, Burmese and Thai have no spaces between words, and
   finding the words needs a dictionary. A line of them is divided at U+200B, which many texts have, or else where it is full.
 
 The results were compared with those of HarfBuzz for 7,000 to 53,000 words in each script, taken from the
-translations of programs, in one to seven fonts; for N'Ko only with random letters. For Sinhala, Tibetan, Burmese and Khmer it was 4,900 to 17,900 pieces of text without
-spaces, and random letters. They only differ for spellings that make no sense, and where a font puts several marks on a hamza that is a mark itself. src/testdata/shaping.py makes a small font with all kinds of
-tables, for the tests.
+translations of programs, in one to seven fonts; for N'Ko only with random letters. For Sinhala, Tibetan, Burmese and
+Khmer it was 4,900 to 17,900 pieces of text without spaces, and random letters. They only differ for spellings that make
+no sense, and where a font puts several marks on a hamza that is a mark itself. src/testdata/shaping.py makes a small
+font with all kinds of tables, for the tests.
 
 Latin, Greek and Cyrillic letters are drawn closer together or farther apart where the font says so (kerning, from GPOS
 or the older table "kern"), and as ligatures such as "fi" if it has them. Liberation, the usual

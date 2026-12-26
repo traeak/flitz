@@ -50,7 +50,14 @@ pub fn partsOf(c: u21) ?[3]u21 {
 }
 
 /// Where the syllable begins and ends that the character at this byte belongs to. Null if it is too long.
+/// Characters that are not part of any, such as the dots between them, are alone.
 pub fn around(text: []const u8, at: usize, script: Script) ?[2]usize {
+    // Most often in Tibetan.
+    if (roleOf(complex.codeAt(text, at)) == .X) {
+        var it: Codepoints = .{ .bytes = text, .pos = at };
+        _ = it.next();
+        if (it.pos == text.len or !isJoiner(complex.codeAt(text, it.pos))) return .{ at, it.pos };
+    }
     var start = at;
     for (0..complex.longest + 1) |_| {
         if (start == 0 or isStart(text, start)) break;
@@ -74,9 +81,11 @@ pub fn around(text: []const u8, at: usize, script: Script) ?[2]usize {
     }
 }
 
-/// If a syllable begins here for sure: with a consonant that nothing before it joins.
+/// If a syllable begins here for sure: with a consonant that nothing before it joins, or with what is no part of any.
 fn isStart(text: []const u8, at: usize) bool {
-    if (!isBase(roleOf(complex.codeAt(text, at)))) return false;
+    const role = roleOf(complex.codeAt(text, at));
+    if (role == .X) return true;
+    if (!isBase(role)) return false;
     var i = at;
     while (0 < i) {
         i = complex.previous(text, i);
@@ -103,7 +112,7 @@ fn endOf(text: []const u8, start: usize, script: Script) ?usize {
     while (true) {
         const at = it.pos;
         const c = it.next() orelse break;
-        if (!isJoiner(c) and complex.scriptOf(c) != script) {
+        if ((!isJoiner(c) and complex.scriptOf(c) != script) or (start < at and isStart(text, at))) {
             stop = at;
             break;
         }
