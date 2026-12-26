@@ -21668,3 +21668,275 @@ test "marking past the edge of the view" {
     try expect(!app.hasTimeout(pending));
     try mouse(&s, window, 160, 140, false);
 }
+
+/// Two groups of tabs, one above the other, and what they told.
+const TabPair = struct {
+    s: Setup = undefined,
+    window: *flitz.Window = undefined,
+    a: *flitz.TabGroup = undefined,
+    b: *flitz.TabGroup = undefined,
+    told: [8]struct { *flitz.TabGroup, flitz.TabGroup.Reason } = undefined,
+    n: usize = 0,
+    destroys: ?*flitz.TabGroup = null,
+    refused: ?*flitz.Widget = null,
+
+    fn start(p: *TabPair, first: usize, second: usize) !void {
+        try p.s.start();
+        p.window = try .create(300, 260, "test");
+        p.a = try manyTabs(p.window, first);
+        p.b = try manyTabs(p.window, second);
+        p.b.group.widget.resize(.init(0, 130, 300, 120));
+        p.a.moving = true;
+        p.b.receiving = .{ .context = p, .accepts = accepts };
+        for ([_]*flitz.TabGroup{ p.a, p.b }) |t| t.group.widget.setCallback(callback, p);
+        try p.window.show();
+        try p.s.headless.post(p.window, .focus_in);
+        try app.check();
+    }
+    fn end(p: *TabPair) void {
+        p.window.destroy();
+        flitz.deinit();
+    }
+    fn accepts(context: *anyopaque, to: *flitz.TabGroup, t: *flitz.TabGroup, card: *flitz.Widget) bool {
+        const p: *TabPair = @ptrCast(@alignCast(context));
+        std.debug.assert(to != t and t.indexOf(card) != null);
+        return card != p.refused;
+    }
+    fn callback(w: *flitz.Widget, data: ?*anyopaque) void {
+        const p: *TabPair = @ptrCast(@alignCast(data.?));
+        const t = flitz.TabGroup.fromWidget(w).?;
+        p.told[p.n] = .{ t, t.reason };
+        p.n += 1;
+        if (p.destroys) |other| {
+            p.destroys = null;
+            other.group.widget.destroy();
+        }
+    }
+    /// In the window.
+    fn middle(t: *flitz.TabGroup, card: *flitz.Widget) ![2]i32 {
+        const r = try tabPlace(t, card);
+        return .{ r.centerX(), t.group.widget.rect.y + r.centerY() };
+    }
+    fn expectShown(t: *flitz.TabGroup, card: ?*flitz.Widget) !void {
+        try app.check();
+        try expect(t.current() == card);
+        for (t.group.children.items) |other| {
+            try expectEqual(other == card, other.visible());
+            try expect(other.parent == &t.group);
+        }
+    }
+};
+
+test "dragging tabs to another group" {
+    for ([_]bool{ false, true }) |rtl| for ([_]bool{ false, true }) |keeps_width| {
+        var p: TabPair = .{};
+        try p.start(4, 3);
+        defer p.end();
+        app.setRightToLeft(rtl);
+        for ([_]*flitz.TabGroup{ p.a, p.b }) |t| {
+            t.keeps_width = keeps_width;
+            t.group.widget.relayout();
+        }
+        try app.check();
+        var one: [4]*flitz.Widget = undefined;
+        @memcpy(&one, p.a.group.children.items);
+        var two: [3]*flitz.Widget = undefined;
+        @memcpy(&two, p.b.group.children.items);
+        // What is typed in it stays, and so does the focus.
+        p.a.setCurrent(one[1]);
+        try app.check();
+        const field = one[1].asGroup().?.children.items[0];
+        try expect(field.takeFocus());
+        try typeText(&p.s, p.window, "ab");
+        const start = try TabPair.middle(p.a, one[1]);
+        // In front of the second tab, and behind it.
+        for ([_]usize{ 1, 2 }, [_]i32{ -4, 4 }) |place, side| {
+            const at = try TabPair.middle(p.b, two[1]);
+            try holdTo(&p.s, p.window, start, .{ at[0] + if (rtl) -side else side, at[1] });
+            try expectEqual(place, p.b.landing.?);
+            // Meanwhile it is where it was.
+            try testing.expectEqualSlices(*flitz.Widget, &one, p.a.group.children.items);
+            try press(&p.s, p.window, .escape, "");
+            try expect(p.b.landing == null and p.window.isShown());
+            try mouse(&p.s, p.window, at[0], at[1], false);
+            try testing.expectEqualSlices(*flitz.Widget, &one, p.a.group.children.items);
+            try expectEqual(0, p.n);
+        }
+        // It may have been elsewhere in its own group before.
+        const last = try TabPair.middle(p.a, one[3]);
+        try holdTo(&p.s, p.window, start, last);
+        try expect(1 < p.a.indexOf(one[1]).?);
+        try moveTo(&p.s, p.window, 150, 200);
+        try expectEqual(3, p.b.landing.?);
+        try testing.expectEqualSlices(*flitz.Widget, &one, p.a.group.children.items);
+        try press(&p.s, p.window, .escape, "");
+        try mouse(&p.s, p.window, 150, 200, false);
+        try expect(p.n == 0 and p.a.current() == one[1]);
+        try app.check();
+        // Back to its own group, or beside both, there is no line.
+        const at = try TabPair.middle(p.b, two[1]);
+        const front = [2]i32{ at[0] + if (rtl) @as(i32, 4) else -4, at[1] };
+        try holdTo(&p.s, p.window, start, front);
+        const with_line = try testing.allocator.dupe(u32, p.window.surface.pixels);
+        defer testing.allocator.free(with_line);
+        try moveTo(&p.s, p.window, front[0], 125);
+        try expect(p.b.landing == null);
+        try app.check();
+        try expect(!std.mem.eql(u32, with_line, p.window.surface.pixels));
+        try moveTo(&p.s, p.window, front[0], front[1]);
+        try expectEqual(1, p.b.landing.?);
+        try mouse(&p.s, p.window, front[0], front[1], false);
+        try testing.expectEqualSlices(*flitz.Widget, &.{ one[0], one[2], one[3] }, p.a.group.children.items);
+        try testing.expectEqualSlices(*flitz.Widget, &.{ two[0], one[1], two[1], two[2] }, p.b.group.children.items);
+        try expect(field.isFocused() and p.b.landing == null and p.a.push == .nothing);
+        try expectText("ab", @as(*flitz.Input, @alignCast(@fieldParentPtr("widget", field))).text());
+        // First the one that gave it.
+        try expectEqual(2, p.n);
+        try expect(p.told[0][0] == p.a and p.told[0][1] == .gave and p.told[1][0] == p.b and p.told[1][1] == .received);
+        try TabPair.expectShown(p.a, one[2]);
+        try TabPair.expectShown(p.b, one[1]);
+        // It has the size that a card has there.
+        try expectEqual(two[0].rect, one[1].rect);
+        // This one does not give any, nor does the other one take any.
+        const back = try TabPair.middle(p.b, two[0]);
+        try holdTo(&p.s, p.window, back, try TabPair.middle(p.a, one[0]));
+        try expect(p.a.landing == null);
+        try mouse(&p.s, p.window, 10, 60, false);
+        try expectEqual(4, p.b.group.children.items.len);
+        try app.check();
+        p.n = 0;
+        // Dropped on the card it goes to the end. What was in front before comes back, as only dragging has put this one in front.
+        p.a.setCurrent(one[3]);
+        try app.check();
+        try holdTo(&p.s, p.window, try TabPair.middle(p.a, one[0]), .{ 150, 200 });
+        try expect(p.a.current() == one[0]);
+        try expectEqual(4, p.b.landing.?);
+        try mouse(&p.s, p.window, 150, 200, false);
+        try expect(p.b.group.children.items[4] == one[0]);
+        try TabPair.expectShown(p.a, one[3]);
+        try TabPair.expectShown(p.b, one[0]);
+        // One that is refused moves in its own group.
+        p.refused = one[2];
+        try holdTo(&p.s, p.window, try TabPair.middle(p.a, one[2]), .{ if (rtl) 1 else 298, 200 });
+        try expect(p.b.landing == null);
+        try testing.expectEqualSlices(*flitz.Widget, &.{ one[3], one[2] }, p.a.group.children.items);
+        try mouse(&p.s, p.window, if (rtl) 1 else 298, 200, false);
+        try expectEqual(.moved, p.told[p.n - 1][1]);
+        p.refused = null;
+        p.n = 0;
+        // All of them, and back into the empty one.
+        for ([_]*flitz.Widget{ one[2], one[3] }) |card| {
+            try holdTo(&p.s, p.window, try TabPair.middle(p.a, card), .{ 150, 200 });
+            try mouse(&p.s, p.window, 150, 200, false);
+            try app.check();
+        }
+        try expectEqual(0, p.a.group.children.items.len);
+        try TabPair.expectShown(p.a, null);
+        p.b.moving = true;
+        p.a.receiving = .{};
+        const shown = p.b.current().?;
+        try expect(shown == one[3]);
+        try holdTo(&p.s, p.window, try TabPair.middle(p.b, shown), .{ 150, 60 });
+        try expectEqual(0, p.a.landing.?);
+        try mouse(&p.s, p.window, 150, 60, false);
+        try TabPair.expectShown(p.a, one[3]);
+        try expectEqual(6, p.b.group.children.items.len);
+    };
+}
+
+test "tabs for another group when something goes away" {
+    // The first callback destroys one of the groups.
+    for (0..2) |which| {
+        var p: TabPair = .{};
+        try p.start(3, 2);
+        defer p.end();
+        p.destroys = if (which == 0) p.a else p.b;
+        const at = try TabPair.middle(p.b, p.b.group.children.items[0]);
+        try holdTo(&p.s, p.window, try TabPair.middle(p.a, p.a.group.children.items[1]), at);
+        try mouse(&p.s, p.window, at[0], at[1], false);
+        try expectEqual(@as(usize, if (which == 0) 2 else 1), p.n);
+        try app.check();
+        try expectEqual(1, p.window.group.children.items.len);
+    }
+    // While it is dragged: the other group, this one, the card, and others of either group.
+    for (0..5) |what| {
+        var p: TabPair = .{};
+        try p.start(3, 2);
+        defer p.end();
+        const card = p.a.group.children.items[1];
+        const at = [2]i32{ 150, 200 };
+        try holdTo(&p.s, p.window, try TabPair.middle(p.a, card), at);
+        try expectEqual(2, p.b.landing.?);
+        switch (what) {
+            0 => p.b.group.widget.destroy(),
+            1 => p.a.group.widget.destroy(),
+            2 => card.destroy(),
+            3 => while (0 < p.b.group.children.items.len) p.b.group.children.items[0].destroy(),
+            else => p.a.group.children.items[0].destroy(),
+        }
+        try app.check();
+        if (what == 1) try expect(p.b.landing == null);
+        try mouse(&p.s, p.window, at[0], at[1], false);
+        try app.check();
+        try expectEqual(([_]usize{ 1, 0, 0, 2, 2 })[what], p.n);
+        // It has stayed, but is in front now.
+        if (what == 0) try expect(p.told[0][1] == .chosen and p.a.current() == card and p.a.indexOf(card) == 1);
+        if (what != 0) try expect(p.b.landing == null);
+        if (what == 3) try testing.expectEqualSlices(*flitz.Widget, &.{card}, p.b.group.children.items);
+        if (what == 4) try expect(p.b.group.children.items[2] == card);
+    }
+    // Hiding the other one ends it.
+    var p: TabPair = .{};
+    try p.start(3, 2);
+    defer p.end();
+    try holdTo(&p.s, p.window, try TabPair.middle(p.a, p.a.group.children.items[1]), .{ 150, 200 });
+    p.b.group.widget.hide();
+    try expect(p.b.landing == null);
+    try mouse(&p.s, p.window, 150, 200, false);
+    try expectEqual(3, p.a.group.children.items.len);
+}
+
+test "tabs for another group near its end, and with the keyboard" {
+    var p: TabPair = .{};
+    try p.start(3, 14);
+    defer p.end();
+    p.b.keeps_width = true;
+    p.b.group.widget.relayout();
+    p.b.setCurrent(p.b.group.children.items[0]);
+    try app.check();
+    var it = try p.b.tabs();
+    try expect(it.scrolls and p.b.offset == 0);
+    const x = it.view().right() - 6;
+    try holdTo(&p.s, p.window, try TabPair.middle(p.a, p.a.group.children.items[0]), .{ x, 140 });
+    const until = app.now() + 20 * std.time.ns_per_s;
+    while (p.a.scrolls and app.now() < until) try app.wait(0.02);
+    it = try p.b.tabs();
+    try expectEqual(it.total - it.room, it.offset);
+    const card = p.a.group.children.items[0];
+    try mouse(&p.s, p.window, x, 140, false);
+    try app.check();
+    try expect(p.b.current() == card and 13 <= p.b.indexOf(card).?);
+
+    // To the next one and round, with the tabs having the focus.
+    p.n = 0;
+    p.b.moving = true;
+    p.a.receiving = .{};
+    const c: *flitz.TabGroup = try .create(&p.window.group, .init(0, 250, 300, 10));
+    c.receiving = .{};
+    c.moving = true;
+    try app.check();
+    const one = p.a.current().?;
+    app.setFocus(&p.a.group.widget);
+    for ([_]*flitz.TabGroup{ p.b, c, p.a }) |to| {
+        try hold(&p.s, p.window, .right, .{ .alt = true, .shift = true });
+        try expect(to.current() == one and to.group.widget.isFocused());
+        try app.check();
+    }
+    try hold(&p.s, p.window, .left, .{ .alt = true, .shift = true });
+    try expect(c.current() == one and c.group.children.items.len == 1);
+    // Nowhere to go.
+    p.a.receiving = null;
+    p.b.receiving = null;
+    try hold(&p.s, p.window, .left, .{ .alt = true, .shift = true });
+    try expect(c.current() == one);
+}

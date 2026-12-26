@@ -3,7 +3,8 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! Texts in tabs that can be closed and moved. The arrow at the end of the tabs shows all of them.
+//! Texts in tabs that can be closed and moved, also from one side to the other. The arrow at the end of the tabs shows all
+//! of them.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -14,7 +15,7 @@ const fixed = flitz.layout.fixed;
 const grow = flitz.layout.grow;
 const space = flitz.layout.space;
 
-var tabs: *flitz.TabGroup = undefined;
+var sides: [2]*flitz.TabGroup = undefined;
 var status: *flitz.StatusBar = undefined;
 var made: usize = 0;
 
@@ -23,7 +24,7 @@ fn editorOf(card: *flitz.Widget) *flitz.TextDisplay {
     return @alignCast(@fieldParentPtr("group", card.asGroup().?.children.items[0].asGroup().?));
 }
 
-fn open(text: []const u8) !*flitz.Widget {
+fn open(tabs: *flitz.TabGroup, text: []const u8) !*flitz.Widget {
     made += 1;
     var name: [40]u8 = undefined;
     const card: *flitz.Group = try .create(&tabs.group, .{}, "");
@@ -31,7 +32,7 @@ fn open(text: []const u8) !*flitz.Widget {
     try card.widget.copyLabel(std.fmt.bufPrint(&name, "Text {d}", .{made}) catch unreachable);
     const editor: *flitz.TextDisplay = try .createEditor(card, .{}, "");
     // Their size follows from the font.
-    editor.columns = 60;
+    editor.columns = 40;
     editor.rows = 15;
     try editor.buffer.setText(text);
     editor.cursor_callback = .{ .function = showChanged, .data = card };
@@ -50,7 +51,9 @@ fn showChanged(_: *flitz.Widget, data: ?*anyopaque) void {
 }
 
 fn new(_: *flitz.Widget, _: ?*anyopaque) void {
-    const card = open("") catch |err| return flitz.app.fail(err);
+    // Where the user is, or else at the left.
+    const tabs = sides[@intFromBool(sides[1].group.widget.containsOptional(flitz.app.focus()))];
+    const card = open(tabs, "") catch |err| return flitz.app.fail(err);
     _ = card.takeFocus();
     show("A new one") catch |err| flitz.app.fail(err);
 }
@@ -63,13 +66,19 @@ fn close(_: *anyopaque, _: *flitz.TabGroup, card: *flitz.Widget) flitz.app.Error
     try show("Closed one");
 }
 
-fn changed(_: *flitz.Widget, _: ?*anyopaque) void {
-    show(if (tabs.reason == .moved) "Moved one" else "Another one") catch |err| flitz.app.fail(err);
+fn changed(w: *flitz.Widget, _: ?*anyopaque) void {
+    show(switch (flitz.TabGroup.fromWidget(w).?.reason) {
+        .chosen => "Another one",
+        .moved => "Moved one",
+        // The other side calls back, too.
+        .gave => return,
+        .received => "Moved one to the other side",
+    }) catch |err| flitz.app.fail(err);
 }
 
 fn show(what: []const u8) !void {
     try status.set(.left, "{s}", .{what});
-    try status.set(.right, "{d} texts", .{tabs.group.children.items.len});
+    try status.set(.right, "{d} and {d} texts", .{ sides[0].group.children.items.len, sides[1].group.children.items.len });
 }
 
 pub fn main(process: std.process.Init) !void {
@@ -80,20 +89,24 @@ pub fn main(process: std.process.Init) !void {
     const g = &window.group;
     const button: *flitz.Button = try .create(g, .{}, "&New text");
     button.widget.setCallback(new, null);
-    tabs = try .create(g, .{});
-    tabs.keeps_width = true;
-    tabs.moving = true;
     var nothing: u8 = 0;
-    tabs.closing = .{ .context = &nothing, .close = close };
-    tabs.group.widget.setCallback(changed, null);
+    for (&sides) |*side| {
+        const tabs: *flitz.TabGroup = try .create(g, .{});
+        tabs.keeps_width = true;
+        tabs.moving = true;
+        tabs.receiving = .{};
+        tabs.closing = .{ .context = &nothing, .close = close };
+        tabs.group.widget.setCallback(changed, null);
+        side.* = tabs;
+    }
     status = try .create(g, .{});
     try g.setLayout(column(&.{
         fixed(row(&.{ fixed(button), grow(space) })),
-        grow(tabs),
+        grow(row(&.{ grow(sides[0]), grow(sides[1]) })),
         fixed(status),
     }), .{});
-    for (0..9) |i| _ = try open(if (i % 2 == 0) "Drag a tab to move it.\n" else "The wheel scrolls the tabs.\n");
-    tabs.setCurrent(tabs.group.children.items[1]);
+    for (0..9) |i| _ = try open(sides[i / 6], if (i % 2 == 0) "Drag a tab to move it,\nalso to the other side.\n" else "The wheel scrolls the tabs.\n");
+    for (sides) |tabs| tabs.setCurrent(tabs.group.children.items[1]);
     try show("Drag the tabs, or close them");
     try common.run(window);
 }

@@ -778,6 +778,7 @@ pub fn forget(w: *Widget) void {
         left.before = null;
     };
     @import("row_lists.zig").forget(w);
+    @import("TabGroup.zig").forget(w);
     if (w.containsOptional(composed_in)) {
         const from = composed_in.?;
         composed_in = null;

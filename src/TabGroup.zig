@@ -7,7 +7,7 @@
 //! usually groups, and their labels are on the tabs. The cards get all of the
 //! room, so give them layouts.
 //!
-//! For documents see "keeps_width", "closing" and "moving".
+//! For documents see "keeps_width", "closing", "moving" and "receiving".
 
 const std = @import("std");
 const app = @import("app.zig");
@@ -45,11 +45,23 @@ pub const Closing = struct {
     accepts: ?*const fn (*anyopaque, *Widget) bool = null,
 };
 
+/// For cards of other groups in the same window.
+pub const Receiving = struct {
+    context: *anyopaque = undefined,
+    /// If this group may get the card of the other one. Null is for all. Also asked while the mouse moves, so it must not change
+    /// anything.
+    accepts: ?*const fn (*anyopaque, to: *TabGroup, from: *TabGroup, card: *Widget) bool = null,
+};
+
 pub const Reason = enum {
     /// Another card is in front.
     chosen,
     /// A card is at another place, and in front now if it was not before.
     moved,
+    /// A card has gone to another group. Maybe none is left.
+    gave,
+    /// A card of another group is here now, and in front. That group has called back before.
+    received,
 };
 
 /// The sides of a tab lean by this much.
@@ -67,6 +79,9 @@ keeps_width: bool = false,
 closing: ?Closing = null,
 /// If the user can drag tabs to other places. Alt with the left and right keys does the same while the tabs have the focus.
 moving: bool = false,
+/// If set the user can drag tabs of other groups here, if those have "moving". Alt and shift with the left and right keys does the
+/// same, for the next group that takes the card. `.{}` takes all.
+receiving: ?Receiving = null,
 /// Why it called back.
 reason: Reason = .chosen,
 /// The tab that the mouse button went down on.
@@ -86,10 +101,16 @@ grabbed: i32 = 0,
 moved_from: struct { place: usize, front: usize } = .{ .place = 0, .front = 0 },
 /// If there is a timeout for scrolling.
 scrolls: bool = false,
+/// Where the tab of another group would go.
+landing: ?usize = null,
 /// While it is open.
 menu: ?*Menu = null,
 /// How many cards there were when the one with the focus was about to be closed.
 refocus: ?usize = null,
+
+/// While a tab is dragged over another group. These are cleared if one of them goes away.
+var giver: ?*TabGroup = null;
+var target: ?*TabGroup = null;
 
 const vtable: Widget.VTable = .{ .draw = draw, .handle = handle, .measure = measure, .layout = layout, .removing = removing, .destroy = destroy };
 
@@ -106,6 +127,10 @@ pub fn create(parent: *Group, rect: Rectangle) Error!*TabGroup {
 
 fn from(w: *Widget) *TabGroup {
     return @alignCast(@fieldParentPtr("group", w.asGroup().?));
+}
+
+pub fn fromWidget(w: *Widget) ?*TabGroup {
+    return if (w.vtable == &vtable) from(w) else null;
 }
 
 fn destroy(w: *Widget) void {
@@ -393,6 +418,13 @@ fn mouseAlong(t: *const TabGroup) Error!i32 {
 /// so tabs of different widths do not change places again and again.
 fn moveOn(t: *TabGroup) Error!void {
     const card = t.pushed.?;
+    if (try t.offer(card)) {
+        if (!t.scrolls and try scrollTarget(false)) {
+            try t.group.widget.addTimeout(0.05);
+            t.scrolls = true;
+        }
+        return;
+    }
     const wanted = try t.mouseAlong() - t.grabbed;
     const it = try t.tabs();
     var best: usize = 0;
@@ -434,8 +466,170 @@ fn startMoving(t: *TabGroup) Error!void {
     t.reveals = false;
 }
 
+// To another group
+
+/// True if there is another group below the mouse that takes the card. It then shows where, and here the card is where it was.
+fn offer(t: *TabGroup, card: *Widget) Error!bool {
+    const found = t.below(card);
+    if (target) |old| if (old != found) old.setLanding(null);
+    giver = t;
+    target = found;
+    const to = found orelse return false;
+    t.move(card, t.moved_from.place);
+    const x = app.current.x;
+    const y = app.current.y;
+    defer {
+        app.current.x = x;
+        app.current.y = y;
+    }
+    to.group.widget.placeMouse();
+    to.setLanding(try to.placeAtMouse());
+    return true;
+}
+
+/// The innermost one.
+fn below(t: *TabGroup, card: *Widget) ?*TabGroup {
+    const own = &t.group.widget;
+    const window = own.topWindow() orelse return null;
+    const x = app.current.x;
+    const y = app.current.y;
+    defer {
+        app.current.x = x;
+        app.current.y = y;
+    }
+    var w = window.widget();
+    var found: ?*TabGroup = null;
+    search: while (true) {
+        w.placeMouse();
+        if (!Widget.eventInside(.sized(w.rect.w, w.rect.h))) return found;
+        if (w == own) return null;
+        if (fromWidget(w)) |other| if (other.takes(t, card)) {
+            found = other;
+        };
+        const g = w.asGroup() orelse return found;
+        var i = g.children.items.len;
+        while (0 < i) {
+            i -= 1;
+            const child = g.children.items[i];
+            if (child.takesEvents() and child.rect.contains(app.current.x, app.current.y)) {
+                w = child;
+                continue :search;
+            }
+        }
+        return found;
+    }
+}
+
+fn takes(to: *TabGroup, t: *TabGroup, card: *Widget) bool {
+    const r = to.receiving orelse return false;
+    return if (r.accepts) |accepts| accepts(r.context, to, t, card) else true;
+}
+
+/// Between two tabs, or at the end if the mouse is on the card.
+fn placeAtMouse(t: *const TabGroup) Error!usize {
+    const all = t.group.children.items;
+    var it = try t.tabs();
+    if (!Widget.eventInside(it.strip())) return all.len;
+    const along = try t.mouseAlong();
+    while (try it.next()) |tab| if (along < it.scaled(it.sum) - @divTrunc(tab[1].w, 2)) return it.i - 1;
+    return all.len;
+}
+
+fn setLanding(t: *TabGroup, place: ?usize) void {
+    if (t.landing == place) return;
+    t.landing = place;
+    t.group.widget.redraw();
+}
+
+/// Near the ends of the tabs. False if there is nothing to scroll. Without "now" this is all that it tells.
+fn scrollTarget(now: bool) Error!bool {
+    const to = target orelse return false;
+    const x = app.current.x;
+    const y = app.current.y;
+    defer {
+        app.current.x = x;
+        app.current.y = y;
+    }
+    to.group.widget.placeMouse();
+    const it = try to.tabs();
+    if (!it.scrolls or !Widget.eventInside(it.strip())) return false;
+    const edge = try to.edgeAtMouse();
+    if (now) try to.scrollBy(edge * to.group.widget.scaled(12));
+    return edge != 0;
+}
+
+/// The tab is dropped, or no longer dragged.
+fn leave() void {
+    if (target) |to| to.setLanding(null);
+    giver = null;
+    target = null;
+}
+
+/// The widget goes away or into another group, or it is hidden.
+pub fn forget(w: *Widget) void {
+    if (target) |to| if (w.contains(&to.group.widget)) {
+        to.landing = null;
+        target = null;
+    };
+    if (giver) |t| if (w.contains(&t.group.widget)) leave();
+}
+
+/// Both call back, so do nothing after it. The card is at the place from where it was dragged.
+fn give(t: *TabGroup, card: *Widget, to: *TabGroup, place: usize) Error!void {
+    const g = &t.group;
+    const all = g.children.items;
+    const i = t.indexOf(card).?;
+    const front = @min(t.moved_from.front, all.len - 1);
+    const next = if (front == i) null else all[front];
+    const on_tabs = g.widget.isFocused();
+    const focused = if (app.focus()) |f| (if (card.contains(f)) f else null) else null;
+    // Changes nothing if it fails.
+    try to.group.insert(card, @min(place, to.group.children.items.len));
+    t.pushed = null;
+    t.hovered = null;
+    if (next) |other| t.setCurrent(other);
+    g.widget.relayout();
+    g.widget.redraw();
+    to.bringUp(card);
+    to.reveals = true;
+    to.group.widget.relayout();
+    to.group.widget.redraw();
+    // It may have had the focus before it was dragged.
+    if (on_tabs) app.setFocus(&to.group.widget) else if (focused) |f| app.setFocus(f) else _ = to.group.widget.takeFocus();
+    // The first callback may destroy the other group. Then forget() clears this.
+    target = to;
+    t.tell(.gave);
+    const still = target;
+    target = null;
+    if (still) |other| other.tell(.received);
+}
+
+/// To the next group in the window that takes it, or the one before. False if there is none. May call back.
+fn giveByKey(t: *TabGroup, card: *Widget, back: bool) Error!bool {
+    const window = t.group.widget.topWindow() orelse return false;
+    var found: std.ArrayList(*TabGroup) = .empty;
+    defer found.deinit(app.gpa);
+    try t.findOthers(card, window.widget(), &found);
+    const all = found.items;
+    if (all.len < 2) return false;
+    const i = std.mem.indexOfScalar(*TabGroup, all, t) orelse return false;
+    const to = all[if (back) (i + all.len - 1) % all.len else (i + 1) % all.len];
+    const place = t.indexOf(card).?;
+    t.moved_from = .{ .place = place, .front = place };
+    try t.give(card, to, to.group.children.items.len);
+    return true;
+}
+
+/// With this one, in the order in which they are in the window.
+fn findOthers(t: *TabGroup, card: *Widget, w: *Widget, found: *std.ArrayList(*TabGroup)) Error!void {
+    if (w == card or !w.takesEvents()) return;
+    if (fromWidget(w)) |other| if (other == t or other.takes(t, card)) try found.append(app.gpa, other);
+    if (w.asGroup()) |g| for (g.children.items) |child| try t.findOthers(card, child, found);
+}
+
 /// With "undo" everything is as before it began.
 fn stopPush(t: *TabGroup, undo: bool) void {
+    if (t.push == .move) leave();
     if (t.push == .move and undo) if (t.pushed) |card| if (t.indexOf(card) != null) {
         t.move(card, t.moved_from.place);
         const all = t.group.children.items;
@@ -584,12 +778,18 @@ fn handleEvent(t: *TabGroup, e: Event) app.Error!bool {
             const was = t.push;
             const tab = t.pushed;
             const from_place = t.moved_from;
+            const to = if (was == .move) target else null;
+            const landing = if (to) |other| other.landing else null;
             t.stopPush(false);
             switch (was) {
                 .tab => if (try t.tabAtMouse()) |chosen| t.choose(chosen),
                 .cross => if (try t.crossAtMouse()) |at| if (at == tab) try t.close(at),
                 .middle => if (try t.tabAtMouse()) |at| if (at == tab) try t.close(at),
                 .move => {
+                    if (to) |other| if (landing) |place| if (t.indexOf(tab.?) != null) {
+                        try t.give(tab.?, other, place);
+                        return true;
+                    };
                     if (t.indexOf(tab.?)) |place| if (place != from_place.place) t.tell(.moved) else if (place != from_place.front) t.tell(.chosen);
                 },
                 .nothing => {},
@@ -599,7 +799,7 @@ fn handleEvent(t: *TabGroup, e: Event) app.Error!bool {
         .timeout => {
             t.scrolls = false;
             if (t.push != .move or t.indexOf(t.pushed.?) == null) return true;
-            try t.scrollBy(try t.edgeAtMouse() * w.scaled(12));
+            if (target != null) _ = try scrollTarget(true) else try t.scrollBy(try t.edgeAtMouse() * w.scaled(12));
             try t.moveOn();
             return true;
         },
@@ -664,6 +864,7 @@ fn handleEvent(t: *TabGroup, e: Event) app.Error!bool {
                 t.tell(.moved);
                 return true;
             }
+            if (w.isFocused() and t.moving and m.alt and m.shift and !m.ctrl and !m.meta and (key == .left or key == .right)) return t.giveByKey(card, key == .left);
             if (w.isFocused() and key == .delete and t.canClose(card)) {
                 try t.close(card);
                 return true;
@@ -746,6 +947,7 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
         }
         if (front) |r| try t.drawTab(c, card.?, r, true);
     }
+    if (t.landing) |place| try t.drawLanding(c, place);
     if (it.scrolls) {
         c.setStyle(w.style, w.flags);
         c.color = c.color.contrast(w.style.get(.color));
@@ -757,6 +959,21 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
         v.damage = .{ .all = true, .expose = true };
         try Group.drawChild(v, c);
     }
+}
+
+/// A line in front of a tab, or behind the last one.
+fn drawLanding(t: *const TabGroup, c: *Canvas, place: usize) Error!void {
+    const w = &t.group.widget;
+    var it = try t.tabs();
+    while (it.i < place) if (try it.next() == null) break;
+    const thick = w.scaled(2);
+    const most = @max(1, it.view().w - thick - 1);
+    const r = w.placed(.init(std.math.clamp(it.scaled(it.sum) - it.offset + @divTrunc(slope - thick, 2), 1, most), it.y, thick, it.h));
+    // With light edges, as the tab in front has the same color.
+    c.color = w.style.get(.color);
+    c.fillRect(.init(r.x - 1, r.y, r.w + 2, r.h));
+    c.color = w.style.get(.selection_color);
+    c.fillRect(r);
 }
 
 fn drawTab(t: *const TabGroup, c: *Canvas, card: *Widget, place: Rectangle, front: bool) Error!void {

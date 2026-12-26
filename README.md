@@ -413,9 +413,13 @@ fn close(context: *anyopaque, t: *flitz.TabGroup, card: *flitz.Widget) flitz.app
 - When the card in front is destroyed the next one takes its place, or the one before if it was the last.
 - With `moving` the user can drag a tab to another place, and escape puts it back. Alt with the left and right keys does the same while
   the tabs have the focus. The order of the children changes with it, and `move` does that from the program.
-- The callback can look at `reason`, which is `.chosen` or `.moved`.
-- Tabs cannot be dragged to another `TabGroup` or window. If the tabs do get narrower the cross goes away when there is no room
-  for it.
+- With `receiving` a `TabGroup` takes tabs that the user drags out of another one in the same window, if that has `moving`. A line
+  shows where. `tabs.receiving = .{}` takes all, and `accepts` can refuse some, such as in a program with several kinds of cards.
+  Alt and shift with the left and right keys sends the card in front to the next group. The card is the same widget as before,
+  with all that is in it, and a group that has given away its last card is empty.
+- The callback can look at `reason`, which is `.chosen`, `.moved`, or `.gave` and `.received` for the two groups of a card that
+  has changed its group.
+- Tabs cannot be dragged to another window. If the tabs do get narrower the cross goes away when there is no room for it.
 
 See examples/documents.zig.
 
