@@ -31,7 +31,7 @@ pub var arrow_style: Style = .{ .parent = &Style.default, .button_box = &boxes.n
 /// Flat until the mouse points at it, as in toolbars.
 pub var highlight_style: Style = .{ .parent = &Style.default, .box = &boxes.highlight_up.symbol, .highlight_color = .gray85 };
 
-pub const Mark = enum { none, check, radio, light, enter, arrow, slide };
+pub const Mark = enum { none, check, radio, light, enter, arrow, slide, opens };
 
 /// In seconds.
 pub const Repeat = struct { first: f64 = 0.5, next: f64 = 0.1 };
@@ -87,6 +87,11 @@ pub fn createArrow(group: *Group, rect: Rectangle, label: []const u8) Widget.Err
     return createMarked(group, rect, label, .arrow);
 }
 
+/// Has an arrow at its end, which tells that a click opens something, see Popover.
+pub fn createOpener(group: *Group, rect: Rectangle, label: []const u8) Widget.Error!*Button {
+    return createMarked(group, rect, label, .opens);
+}
+
 pub fn createHighlight(group: *Group, rect: Rectangle, label: []const u8) Widget.Error!*Button {
     const b = try create(group, rect, label);
     b.widget.style = &highlight_style;
@@ -105,7 +110,7 @@ fn createMarked(group: *Group, rect: Rectangle, label: []const u8, mark: Mark) W
     b.mark = mark;
     const w = &b.widget;
     switch (mark) {
-        .none, .enter => return b,
+        .none, .enter, .opens => return b,
         .check => {
             w.type = .toggle;
             w.style = &check_style;
@@ -147,17 +152,22 @@ fn measure(w: *const Widget) Widget.Error!Widget.Size {
     var size = try w.measureLabel();
     const mark = b.markSize();
     size.w += if (b.mark == .none) 0 else b.markWidth() + 3;
-    if (b.mark != .none and b.mark != .enter) size.h = @max(size.h, mark);
-    const box = if (b.mark != .none) w.style.get(.button_box) else w.style.box orelse w.style.get(.button_box);
+    if (b.mark != .none and b.mark != .enter and b.mark != .opens) size.h = @max(size.h, mark);
+    const box = if (!b.isPlain()) w.style.get(.button_box) else w.style.box orelse w.style.get(.button_box);
     if (box != &boxes.none.symbol) return w.withPadding(size, box);
     return .{ .w = size.w + 3, .h = size.h + 4 };
+}
+
+/// The ordinary settings of a widget act on the button then.
+fn isPlain(b: *const Button) bool {
+    return b.mark == .none or b.mark == .opens;
 }
 
 fn markSize(b: *const Button) i32 {
     const text: i32 = @intFromFloat(b.widget.style.get(.text_size));
     return switch (b.mark) {
         .none => 0,
-        .check, .radio, .light, .arrow, .slide => text + 2,
+        .check, .radio, .light, .arrow, .slide, .opens => text + 2,
         .enter => 2 * text,
     };
 }
@@ -306,8 +316,7 @@ fn draw(w: *Widget, c: *Canvas) Widget.Error!void {
     if (w.type == .hidden) return;
     const b = from(w);
     var style = w.style.*;
-    if (b.mark == .none) {
-        // The ordinary settings of a widget act on the button parts here.
+    if (b.isPlain()) {
         if (style.color) |v| style.button_color = v;
         if (style.box) |v| style.button_box = v;
         if (style.label_color) |v| style.text_color = v;
@@ -316,7 +325,7 @@ fn draw(w: *Widget, c: *Canvas) Widget.Error!void {
     const box = style.get(.button_box);
     var flags = w.flags;
     flags.output = true;
-    if (b.mark != .none) flags.state = false;
+    if (!b.isPlain()) flags.state = false;
     const r: Rectangle = .sized(w.rect.w, w.rect.h);
     c.setStyle(&style, flags);
     if (box == &boxes.none.symbol) {
@@ -343,9 +352,12 @@ fn draw(w: *Widget, c: *Canvas) Widget.Error!void {
     if (b.mark != .none) {
         const size = b.markSize();
         const y = text.y + ((text.h - size) >> 1);
-        if (b.mark == .enter) {
-            text.w -= size + 3;
-            drawEnter(c, Widget.placedIn(.init(text.right(), y, size, size), inside));
+        if (b.mark == .enter or b.mark == .opens) {
+            // In the middle if there is only room for the arrow.
+            const side = if (b.mark == .opens) @max(0, @min(size, text.w)) else size;
+            text.w -= if (b.mark == .opens and text.w < size + 3) text.w else size + 3;
+            const place = Widget.placedIn(.init(text.right(), y, side, size), inside);
+            if (b.mark == .enter) drawEnter(c, place) else try items.drawArrow(c, place, .down);
         } else {
             const wide = b.markWidth();
             try b.drawMark(c, Widget.placedIn(.init(text.x + 3, y, wide, size), inside));

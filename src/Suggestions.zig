@@ -170,18 +170,18 @@ fn place(s: *const Suggestions) Error!Rectangle {
     var field = s.input.widget.rect;
     var parent = s.input.widget.parentWidget();
     while (parent) |p| : (parent = p.parentWidget()) field = field.moved(p.rect.x, p.rect.y);
-    const screen = app.screen(field.x, field.y);
     var width: i32 = 0;
     for (s.texts.items) |t| {
         const size = try label_text.measureWith(default_style.get(.text_font), default_style.get(.text_size), t, 0, .{ .raw_label = true });
         width = @max(width, size.w);
     }
     const inside = Popup.box.inset(.{}, .sized(1000, 1000));
-    const w = @min(screen.w, @max(field.w, width + 8 + 1000 - inside.w));
+    const w = @max(field.w, width + 8 + 1000 - inside.w);
     const h = @as(i32, @intCast(s.texts.items.len)) * rowHeight() + 1000 - inside.h;
-    const x = if (app.right_to_left) field.right() - w else field.x;
-    const above = screen.bottom() < field.bottom() + h and screen.y <= field.y - h;
-    return .init(@max(screen.x, @min(x, screen.right() - w)), if (above) field.y - h else field.bottom(), w, h);
+    var r = Popup.placeBeside(field, .{ .w = w, .h = h });
+    // Without room for all of it the field is more important, as the user types there.
+    if (r.y < field.bottom() and field.y < r.bottom()) r.y = field.bottom();
+    return r;
 }
 
 fn select(s: *Suggestions, index: ?usize) void {

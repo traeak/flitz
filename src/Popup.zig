@@ -92,6 +92,17 @@ pub fn run(menu: *Menu, anchor: Rectangle) Error!?*Widget {
     return chosen;
 }
 
+/// Where to put a window of this size: below the anchor, or above it if there is only room there. Both are on the screen.
+pub fn placeBeside(anchor: Rectangle, size: Widget.Size) Rectangle {
+    const screen = app.screen(anchor.x, anchor.y);
+    const w = @min(size.w, screen.w);
+    const h = @min(size.h, screen.h);
+    const x = if (app.right_to_left) anchor.right() - w else anchor.x;
+    const above = screen.bottom() < anchor.bottom() + h and screen.y <= anchor.y - h;
+    const y = if (above) anchor.y - h else anchor.bottom();
+    return .init(@max(screen.x, @min(x, screen.right() - w)), @max(screen.y, @min(y, screen.bottom() - h)), w, h);
+}
+
 fn inBar(p: *const Popup) bool {
     return p.menu.look == .bar;
 }

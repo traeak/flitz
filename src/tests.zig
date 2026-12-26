@@ -1457,6 +1457,8 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     const shut: *flitz.SectionGroup = try .create(g, .{}, "Shut");
     _ = try flitz.Button.create(shut.inside, .init(0, 0, 80, 25), "Inside");
     try expect(shut.setOpen(false));
+    const popover: *flitz.Popover = try .create(g, .{}, "Popover");
+    const opener: *flitz.Button = try .createOpener(g, .{}, "Opens");
     const status: *flitz.StatusBar = try .create(g, .{});
     const shown: *flitz.TextDisplay = try .create(g, .{}, "");
     shown.rows = 4;
@@ -1596,6 +1598,8 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(arrow),
         fixed(section),
         fixed(shut),
+        fixed(popover),
+        fixed(opener),
         fixed(status),
         fixed(down),
         fixed(across),
@@ -16984,6 +16988,16 @@ test "suggestions while typing" {
     try expect(!x.all.isOpen() and !x.i.widget.isFocused());
 }
 
+test "suggestions without room do not cover the field" {
+    var x: SuggestTest = undefined;
+    try x.start();
+    defer x.end();
+    const field = x.i.widget.rect.moved(x.window.widget().rect.x, x.window.widget().rect.y);
+    x.s.headless.screen_rect = .init(0, field.y - 5, 1000, field.h + 15);
+    try typeText(&x.s, x.window, "ber");
+    try expectEqual(field.bottom(), x.all.list.?.window.widget().rect.y);
+}
+
 test "suggestions and the mouse" {
     var x: SuggestTest = undefined;
     try x.start();
@@ -19534,4 +19548,512 @@ test "watching a console" {
     try Typed.send(console, 'c');
     try app.wait(1);
     try expectText("ab\r\nc", Handles.got[0..Handles.length]);
+}
+
+const PopoverTest = struct {
+    s: Setup,
+    window: *flitz.Window,
+    before: *flitz.Input,
+    p: *flitz.Popover,
+    other: *flitz.Button,
+    name: *flitz.Input,
+    all: *flitz.Suggestions,
+    choice: *flitz.ComboBox,
+    done: *flitz.Button,
+
+    var others: u32 = 0;
+    fn countElsewhere(_: *flitz.Widget, _: ?*anyopaque) void {
+        others += 1;
+    }
+
+    fn start(x: *PopoverTest, scale: f32, rtl: bool) !void {
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.s.headless.scale = scale;
+        app.right_to_left = rtl;
+        x.window = try .create(300, 200, "test");
+        errdefer x.window.destroy();
+        x.window.widget().rect = .init(100, 50, 300, 200);
+        x.window.placed = true;
+        const g = &x.window.group;
+        x.before = try .create(g, .init(10, 10, 80, 24), "");
+        x.p = try .create(g, .init(100, 50, 90, 24), "&Filter");
+        x.p.group.widget.setCallback(countCall, null);
+        x.other = try .create(g, .init(200, 150, 80, 24), "&Other");
+        x.other.widget.setCallback(countElsewhere, null);
+        const inside = x.p.inside;
+        x.name = try .create(inside, .{}, "");
+        x.all = try .create(x.name, &.{ "Berlin", "Bern" });
+        x.choice = try .create(inside, .{}, "");
+        try x.choice.add("One");
+        try x.choice.add("Two");
+        x.done = try .create(inside, .{}, "&Done");
+        try inside.setLayout(layout.column(&.{ fixed(x.name), fixed(x.choice), fixed(x.done) }), .{ .border = 6 });
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+        try expect(x.before.widget.takeFocus());
+        calls = 0;
+        others = 0;
+    }
+    fn end(x: *PopoverTest) void {
+        x.window.destroy();
+        flitz.deinit();
+    }
+    fn click(x: *PopoverTest, w: *flitz.Widget) !void {
+        var at = [2]i32{ @divTrunc(w.rect.w, 2), @divTrunc(w.rect.h, 2) };
+        var v = w;
+        while (v.parentWidget()) |parent| : (v = parent) at = .{ at[0] + v.rect.x, at[1] + v.rect.y };
+        try single(&x.s, v.asWindow().?, at[0], at[1], .{});
+    }
+    fn open(x: *PopoverTest) !void {
+        try x.click(&x.p.button.widget);
+        try x.expectOpen(true);
+    }
+    fn expectOpen(x: *PopoverTest, on: bool) !void {
+        const window = &x.p.panel.window;
+        try expect(x.p.isOpen() == on and window.isShown() == on and x.p.button.value() == on);
+        try expect((app.modal() == window.widget()) == on);
+        if (on) try expect(window.widget().containsOptional(app.focus()));
+    }
+};
+
+test "a button with a panel" {
+    for ([_]f32{ 1, 1.5, 2 }, [_]bool{ false, true, false }) |scale, rtl| {
+        var x: PopoverTest = undefined;
+        try x.start(scale, rtl);
+        defer x.end();
+        const panel = x.p.panel.window.widget();
+        try x.open();
+        const size = try panel.measure();
+        const button = x.p.group.widget.rect.moved(100, 50);
+        try expectEqual(flitz.Rectangle.init(if (rtl) button.right() - size.w else button.x, button.bottom(), size.w, size.h), panel.rect);
+        try expect(x.name.widget.isFocused());
+
+        // The keys come to the other window, as the system gives none to this one.
+        try typeText(&x.s, x.window, "xy");
+        try expectText("xy", x.name.text());
+        try expectText("", x.before.text());
+        try x.click(&x.name.widget);
+        try x.expectOpen(true);
+        // So do the shortcuts, but not those outside, and the tab key stays inside.
+        x.done.widget.setCallback(PopoverTest.countElsewhere, null);
+        try hold(&x.s, x.window, @fromBackingInt('o'), .{ .alt = true });
+        try expectEqual(0, PopoverTest.others);
+        try hold(&x.s, x.window, @fromBackingInt('d'), .{ .alt = true });
+        try expectEqual(1, PopoverTest.others);
+        for (0..5) |_| {
+            try press(&x.s, x.window, .tab, "\t");
+            try x.expectOpen(true);
+        }
+        try expectEqual(0, calls);
+
+        // Escape closes it, and only it. The focus comes back.
+        _ = x.done.widget.takeFocus();
+        try press(&x.s, x.window, .escape, "");
+        try x.expectOpen(false);
+        try expect(x.window.isShown() and x.before.widget.isFocused());
+        try expectEqual(1, calls);
+
+        // From a field that takes back first what was typed, and only the panel's own if nothing was.
+        try x.name.setText("");
+        try x.open();
+        // The last one that had the focus in there has it again.
+        try expect(x.done.widget.isFocused() and x.name.widget.takeFocus());
+        try typeText(&x.s, x.window, "xy");
+        try press(&x.s, x.window, .escape, "");
+        try expectText("", x.name.text());
+        try x.expectOpen(true);
+        try press(&x.s, x.window, .escape, "");
+        try x.expectOpen(false);
+        try expectEqual(2, calls);
+        try x.name.setText("");
+        try x.open();
+        try press(&x.s, x.window, .escape, "");
+        try x.expectOpen(false);
+        try expectEqual(3, calls);
+        calls = 1;
+
+        // The lists of its widgets take all events, and give them back.
+        const date: *flitz.DateInput = try .create(x.p.inside, .init(0, 0, 120, 24), "");
+        try date.setValue(day(2026, 12, 24));
+        try x.open();
+        try expect(x.choice.input.widget.takeFocus());
+        for ([_]flitz.event.Key{ .down, .down, .enter }) |key| try x.s.headless.post(x.window, .{ .key = .{ .key = key, .down = true } });
+        try app.check();
+        try expectText("Two", x.choice.text());
+        try x.expectOpen(true);
+        try expect(x.choice.input.widget.isFocused());
+        try expect(date.input.widget.takeFocus());
+        for ([_]flitz.event.Key{ .down, .right, .enter }) |key| try x.s.headless.post(x.window, .{ .key = .{ .key = key, .down = true } });
+        try app.check();
+        try expectEqual(day(2026, 12, if (rtl) 23 else 25), date.value().?);
+        try x.expectOpen(true);
+        x.p.close();
+        date.group.widget.destroy();
+
+        // A click elsewhere only closes it, also one on the button.
+        for ([_]*flitz.Widget{ &x.other.widget, &x.p.button.widget }, 2..) |w, n| {
+            try x.open();
+            try x.click(w);
+            try x.expectOpen(false);
+            try expectEqual(n, calls);
+            try expectEqual(1, PopoverTest.others);
+        }
+        try x.click(&x.other.widget);
+        try expectEqual(2, PopoverTest.others);
+
+        // The program does it, which is no news to it.
+        try x.p.open();
+        try x.expectOpen(true);
+        try x.p.open();
+        x.p.close();
+        x.p.close();
+        try x.expectOpen(false);
+        try expectEqual(3, calls);
+        try expect(x.before.widget.isFocused());
+        // With the keyboard.
+        try expect(x.p.button.widget.takeFocus());
+        try press(&x.s, x.window, .space, " ");
+        try x.expectOpen(true);
+        x.p.close();
+        try expect(x.p.button.widget.isFocused());
+        try app.check();
+    }
+}
+
+test "what a panel is not closed by" {
+    var x: PopoverTest = undefined;
+    try x.start(1, false);
+    defer x.end();
+    try x.open();
+    const panel = &x.p.panel.window;
+    // A list that belongs to a field in it, and one that takes all events.
+    try typeText(&x.s, x.window, "be");
+    try expect(x.all.isOpen());
+    const list = &x.all.list.?.window;
+    try single(&x.s, list, 20, 8, .{});
+    try expectText("Berlin", x.name.text());
+    try x.expectOpen(true);
+    try x.name.setText("");
+    try typeText(&x.s, x.window, "be");
+    try expect(x.all.isOpen());
+    // The first escape is for the list.
+    try press(&x.s, x.window, .escape, "");
+    try expect(!x.all.isOpen());
+    try x.expectOpen(true);
+
+    // The mouse outside means nothing, also where it would be over something inside.
+    const r = x.name.widget.rect.moved(x.p.inside.widget.rect.x, x.p.inside.widget.rect.y);
+    try moveTo(&x.s, panel, r.centerX(), r.centerY());
+    try expect(x.p.inside.widget.contains(app.belowMouse().?));
+    try moveTo(&x.s, x.window, r.centerX(), r.centerY());
+    try expectEqual(null, app.belowMouse());
+    try wheel(&x.s, x.window, 150, 180, 1);
+    // The window did not move.
+    try x.s.headless.post(x.window, .{ .rect = x.window.widget().rect });
+    // A drag out of the panel, and its end.
+    try mouse(&x.s, panel, r.centerX(), r.centerY(), true);
+    try moveTo(&x.s, panel, -300, -300);
+    try mouse(&x.s, panel, -300, -300, false);
+    try x.expectOpen(true);
+
+    // Its contents need more room, and then the button moves.
+    const old = panel.widget().rect;
+    x.done.widget.setLabel("A label that is a lot longer than the one before it was");
+    try app.check();
+    try app.check();
+    try expect(old.w < panel.widget().rect.w and old.x == panel.widget().rect.x);
+    x.p.group.widget.resize(x.p.group.widget.rect.moved(7, 9));
+    try app.check();
+    try app.check();
+    try expect(old.x + 7 == panel.widget().rect.x and old.y + 9 == panel.widget().rect.y);
+
+    // The system puts it elsewhere, and that is respected.
+    const moved = panel.widget().rect.moved(-30, 0);
+    try x.s.headless.post(panel, .{ .rect = moved });
+    try app.check();
+    try app.check();
+    try expectEqual(moved, panel.widget().rect);
+    try expectEqual(0, calls);
+}
+
+test "what closes a panel" {
+    const Closes = enum { window_hidden, window_closed, moved, left, hidden, inactive_parent, panel_hidden };
+    for (std.enums.values(Closes)) |how| {
+        var x: PopoverTest = undefined;
+        try x.start(1, false);
+        defer x.end();
+        try x.open();
+        const r = x.window.widget().rect;
+        switch (how) {
+            .window_hidden => x.window.hide(),
+            .window_closed => try x.s.headless.post(x.window, .close),
+            .moved => try x.s.headless.post(x.window, .{ .rect = r.moved(5, 0) }),
+            .left => try x.s.headless.post(x.window, .focus_out),
+            .hidden => x.p.group.widget.hide(),
+            .inactive_parent => x.p.group.widget.deactivate(),
+            .panel_hidden => x.p.panel.window.hide(),
+        }
+        try app.check();
+        try x.expectOpen(false);
+        try expectEqual(null, app.modal());
+        // Only when the user did it.
+        try expectEqual(@as(u32, if (how == .moved or how == .left or how == .window_closed) 1 else 0), calls);
+        // The close button of the window works at once.
+        try expectEqual(how != .window_hidden and how != .window_closed, x.window.isShown());
+        if (how == .left) try expectEqual(null, app.focus());
+        x.p.group.widget.show();
+        x.p.group.widget.activate();
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+        try x.open();
+    }
+}
+
+test "where a panel opens" {
+    var x: PopoverTest = undefined;
+    try x.start(1, false);
+    defer x.end();
+    const w = x.p.panel.window.widget();
+    const size = try w.measure();
+    const button = x.p.group.widget.rect.moved(100, 50);
+    // Above, at the edge, and with too little room for all of it.
+    x.s.headless.screen_rect = .init(0, button.y - size.h, button.x + size.w - 10, size.h + 60);
+    try x.open();
+    try expectEqual(flitz.Rectangle.init(button.x - 10, button.y - size.h, size.w, size.h), w.rect);
+    x.p.close();
+    x.s.headless.screen_rect = .init(button.x - 20, button.y, size.w - 5, size.h - 10);
+    try x.open();
+    try expectEqual(x.s.headless.screen_rect, w.rect);
+}
+
+test "composing in a panel" {
+    var x: PopoverTest = undefined;
+    try x.start(1, false);
+    defer x.end();
+    try app.check();
+    try x.open();
+    try app.check();
+    // The place is told for the window that has the keys.
+    const spot = x.s.headless.text_spot;
+    const panel = x.p.panel.window.widget().rect;
+    try expect(panel.x - 100 < spot.x and panel.y - 50 < spot.y and spot.y < panel.y - 50 + x.name.widget.rect.bottom() + 10);
+    try composeText(&x.s, x.window, "ka", 2, .{ 0, 0 });
+    try expect(app.composedIn(&x.name.widget) != null);
+    try x.s.headless.post(x.window, .{ .composing = .{} });
+    try typeText(&x.s, x.window, "k");
+    try expectText("k", x.name.text());
+    // What the input method keeps goes to the field while the panel closes.
+    try composeText(&x.s, x.window, "e", 1, .{ 0, 0 });
+    x.s.headless.composed_kept = "e";
+    const ended = x.s.headless.composing_ended;
+    x.p.close();
+    try expectEqual(ended + 1, x.s.headless.composing_ended);
+    try expectEqual(x.window.handle, x.s.headless.composing_window);
+    try app.check();
+    try expectText("ke", x.name.text());
+    try expectText("", x.before.text());
+}
+
+const PopoverRun = struct {
+    var x: *PopoverTest = undefined;
+    var step: enum { choice, close, destroy, ask, below } = .choice;
+    var seen: bool = false;
+
+    /// While something waits for the user.
+    fn later(_: ?*anyopaque) void {
+        run() catch |err| std.debug.panic("{t}", .{err});
+    }
+    fn run() !void {
+        seen = true;
+        switch (step) {
+            .choice => {
+                // A click outside of both closes only the list.
+                try expect(app.isGrabbed());
+                try x.s.headless.post(x.window, .{ .button = .{ .at = .{ .x = 250, .y = 190 }, .button = .left, .down = true, .time_ms = 0 } });
+                try x.s.headless.post(x.window, .{ .button = .{ .at = .{ .x = 250, .y = 190 }, .button = .left, .down = false, .time_ms = 0 } });
+            },
+            .close => x.p.close(),
+            .destroy => x.p.group.widget.destroy(),
+            .ask => {
+                const dialog = app.windows.items[0];
+                try expect(app.modal() == dialog.widget());
+                // It is not outside, although it is another window.
+                try x.s.headless.post(x.window, .focus_out);
+                try x.s.headless.post(dialog, .focus_in);
+                try x.s.headless.post(dialog, .{ .key = .{ .key = .escape, .down = true } });
+            },
+            .below => x.p.close(),
+        }
+    }
+    fn destroyAll(_: *flitz.Widget, _: ?*anyopaque) void {
+        x.p.group.widget.destroy();
+    }
+};
+
+test "lists and dialogs from a panel" {
+    var x: PopoverTest = undefined;
+    try x.start(1, false);
+    defer x.end();
+    PopoverRun.x = &x;
+    // A list that waits.
+    const menu: *flitz.Menu = try .create(.choice, x.p.inside, .init(0, 0, 60, 24), "");
+    _ = try menu.add("One", null, null);
+    for ([_]@TypeOf(PopoverRun.step){ .choice, .close, .destroy }) |step| {
+        if (!x.p.isOpen()) try x.open();
+        PopoverRun.step = step;
+        PopoverRun.seen = false;
+        try app.addTimeout(0, .{ .function = PopoverRun.later });
+        menu.open(.sized(60, 24));
+        try expect(PopoverRun.seen and !app.isGrabbed());
+        try app.check();
+        if (step == .choice) try x.expectOpen(true) else try expectEqual(null, app.modal());
+    }
+    try expect(x.window.isShown());
+    try x.click(&x.other.widget);
+    try expectEqual(1, PopoverTest.others);
+}
+
+test "a dialog from a panel, and a panel in a dialog" {
+    for ([_]@TypeOf(PopoverRun.step){ .ask, .below }) |step| {
+        var x: PopoverTest = undefined;
+        try x.start(1, false);
+        defer x.end();
+        PopoverRun.x = &x;
+        // As if the window was a dialog itself.
+        app.setModal(x.window.widget());
+        try x.open();
+        PopoverRun.step = step;
+        const dialog: *flitz.Window = try .create(100, 100, "dialog");
+        defer dialog.destroy();
+        try app.addTimeout(0, .{ .function = PopoverRun.later });
+        if (step == .below) try app.addTimeout(0.01, .{ .function = struct {
+            fn call(_: ?*anyopaque) void {
+                app.exitModal();
+            }
+        }.call });
+        try dialog.exec();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+        if (step == .ask) {
+            try x.expectOpen(true);
+            x.p.close();
+        }
+        // What was below it is modal again, also if the panel closed first.
+        try expect(!x.p.isOpen() and app.modal() == x.window.widget());
+        app.setModal(null);
+    }
+}
+
+test "a panel in a panel" {
+    var x: PopoverTest = undefined;
+    try x.start(1, false);
+    defer x.end();
+    const more: *flitz.Popover = try .create(x.p.inside, .{}, "&More");
+    more.group.widget.setCallback(PopoverTest.countElsewhere, null);
+    _ = try flitz.Button.create(more.inside, .init(5, 5, 60, 24), "Deep");
+    try x.p.inside.setLayout(layout.column(&.{ fixed(x.name), fixed(x.choice), fixed(x.done), fixed(more) }), .{});
+    for (0..4) |how| {
+        calls = 0;
+        PopoverTest.others = 0;
+        try x.open();
+        try x.click(&more.button.widget);
+        try expect(more.isOpen() and x.p.isOpen() and app.modal() == more.panel.window.widget());
+        switch (how) {
+            // Elsewhere, both. On the outer one, or with escape, only the inner one.
+            0 => {
+                try x.click(&x.other.widget);
+                try expect(!x.p.isOpen());
+                try expect(calls == 1 and PopoverTest.others == 1);
+            },
+            1 => {
+                try x.click(&x.name.widget);
+                try expect(PopoverTest.others == 1 and calls == 0);
+                try x.expectOpen(true);
+            },
+            2 => {
+                try press(&x.s, x.window, .escape, "");
+                try x.expectOpen(true);
+                try expect(more.button.widget.takeFocus());
+            },
+            else => {},
+        }
+        x.p.close();
+        try expect(!more.isOpen() and app.modal() == null and x.before.widget.isFocused());
+        try x.expectOpen(false);
+    }
+}
+
+test "a panel that goes away while it is used" {
+    for (0..3) |how| {
+        var x: PopoverTest = undefined;
+        try x.start(1, false);
+        defer x.end();
+        PopoverRun.x = &x;
+        // From inside, when it closes, and when what was typed is told.
+        const destroys: flitz.Widget.Callback = .{ .function = PopoverRun.destroyAll };
+        switch (how) {
+            0 => x.done.widget.callback = destroys,
+            1 => x.p.group.widget.callback = destroys,
+            else => {
+                x.name.widget.when = .{ .release = true };
+                x.name.widget.callback = destroys;
+            },
+        }
+        try x.open();
+        if (how == 2) try typeText(&x.s, x.window, "a");
+        if (how == 0) try x.click(&x.done.widget) else try x.click(&x.other.widget);
+        try expect(app.modal() == null and x.window.group.children.items.len == 2);
+        try x.click(&x.other.widget);
+        try expectEqual(1, PopoverTest.others);
+    }
+    // The window goes, and what had the focus.
+    var x: PopoverTest = undefined;
+    try x.start(1, false);
+    defer flitz.deinit();
+    try x.open();
+    x.before.widget.destroy();
+    x.p.close();
+    try expect(x.p.button.widget.isFocused());
+    try x.open();
+    x.window.destroy();
+    try expect(app.modal() == null and app.windows.items.len == 0);
+    try app.check();
+}
+
+test "a panel that is filled each time, and dropping into it" {
+    var x: PopoverTest = undefined;
+    try x.start(1, false);
+    defer x.end();
+    x.p.fills = .{ .function = struct {
+        fn call(w: *flitz.Widget, data: ?*anyopaque) void {
+            const t: *PopoverTest = @ptrCast(@alignCast(data.?));
+            std.debug.assert(w == &t.p.group.widget and !t.p.isOpen());
+            t.name.setText("filled") catch unreachable;
+        }
+    }.call, .data = &x };
+    try x.open();
+    try expectText("filled", x.name.text());
+    try x.name.setText("");
+    // It is open already.
+    try x.p.open();
+    try expectText("", x.name.text());
+    const r = x.name.widget.rect;
+    try expect(app.dropped(&x.p.panel.window, r.centerX(), r.centerY(), .{ .text = "dropped" }));
+    try expectText("dropped", x.name.text());
+    try expect(!app.dropped(x.window, 20, 20, .{ .text = "outside" }));
+    // Not behind a dialog, and not where nobody can see it.
+    x.p.close();
+    const dialog: *flitz.Window = try .create(50, 50, "dialog");
+    defer dialog.destroy();
+    app.setModal(dialog.widget());
+    try x.p.open();
+    try expect(!x.p.isOpen());
+    try expectText("dropped", x.name.text());
+    app.setModal(null);
+    x.p.group.widget.hide();
+    try x.p.open();
+    try expect(!x.p.isOpen());
 }

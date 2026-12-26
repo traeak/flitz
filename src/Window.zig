@@ -445,7 +445,8 @@ pub fn titleChanged(w: *Window) void {
     app.backend.vtable.setTitle(app.backend.context, h, w.widget().label) catch {};
 }
 
-fn handleWidget(base: *Widget, e: Event) bool {
+/// For structs that embed a window.
+pub fn handleWidget(base: *Widget, e: Event) bool {
     if (Group.handleWidget(base, e)) return true;
     if (base.parent != null) return false;
     if (e == .shortcut and base.testShortcut()) {

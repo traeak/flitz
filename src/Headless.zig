@@ -43,6 +43,8 @@ text_spot: Rectangle = .{},
 composed_kept: []const u8 = "",
 /// How often it was.
 composing_ended: usize = 0,
+/// The window that this was for the last time.
+composing_window: ?platform.Handle = null,
 /// The size of the last icon.
 icon_size: Rectangle = .{},
 /// What setShape() was last called with. The pixels are ours.
@@ -159,8 +161,9 @@ fn setState(context: *anyopaque, _: platform.Handle, state: platform.State) void
 fn setTextSpot(context: *anyopaque, _: platform.Handle, r: Rectangle) void {
     from(context).text_spot = r;
 }
-fn endComposing(context: *anyopaque, _: platform.Handle) error{OutOfMemory}!?[]u8 {
+fn endComposing(context: *anyopaque, handle: platform.Handle) error{OutOfMemory}!?[]u8 {
     const h = from(context);
+    h.composing_window = handle;
     h.composing_ended += 1;
     return if (0 < h.composed_kept.len) try app.gpa.dupe(u8, h.composed_kept) else null;
 }

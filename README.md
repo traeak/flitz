@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -253,6 +253,33 @@ _ = s.setOpen(false); // Does not call back.
 - `Button.createArrow` is the heading alone, for showing something in another place.
 
 FLTK 2 has none of this. See examples/sections.zig.
+
+### A panel that a button opens
+
+A `Popover` is for what is needed only now and then, such as a filter or a few settings:
+
+```zig
+const filter: *flitz.Popover = try .create(&window.group, .{}, "&Filter");
+const name: *flitz.Input = try .create(filter.inside, .{}, "&Name:");
+try filter.inside.setLayout(column(&.{fixed(name)}), .{ .border = 8 });
+```
+
+- It opens below the button, or above it if there is only room there, and is as large as its contents need. It follows them
+  if they change.
+- It stays open while its widgets are used, with their lists, menus and dialogs. Meanwhile the rest of the program goes on, but
+  gets no events from the user.
+- A click elsewhere in the program closes it and does nothing else, also one on the button. The escape key closes it, too, but in
+  a field that first takes back what was typed there, as always, also if that was before the panel was opened again. It also closes when the window moves or loses the focus. Each time it
+  calls back, which is not so for `close`; `open` opens it.
+- Its first widget gets the focus, or the one that had it when the panel was open before. After that, what had it outside gets
+  it back.
+- `fills` is called each time before it opens, to show what is current.
+- With X11 a click on something that does not take the focus from the window, as the background of some desktops, does not
+  close it.
+- With X11, other programs cannot drop anything into it, but widgets of the same program can.
+- `Button.createOpener` is the button alone, for opening something else.
+
+FLTK 2 has none of this. See examples/filter.zig.
 
 ## Text display and editor
 
@@ -1306,7 +1333,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   WizardGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, GpuView, ProgressBar, ComboBox,
-  PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
+  PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
 - Images other than PNG, GIF and JPEG, such as BMP and XPM.

@@ -288,14 +288,24 @@ fn sendTextSpot() void {
     const send_to = backend.vtable.setTextSpot orelse return;
     const spot = text_spot orelse return;
     if (focus_widget != spot.widget) return;
-    const window = spot.widget.topWindow() orelse return;
+    const window = keyWindow(spot.widget) orelse return;
     const handle = window.handle orelse return;
     var r = spot.rect;
     var w = spot.widget;
     while (w.parentWidget()) |p| : (w = p) r = r.moved(w.rect.x, w.rect.y);
+    // Both are on the screen.
+    const base = window.widget();
+    if (w != base) r = r.moved(w.rect.x - base.rect.x, w.rect.y - base.rect.y);
     if (sent_spot) |s| if (s.window == window and s.rect.eql(r)) return;
     sent_spot = .{ .window = window, .rect = r };
     send_to(backend.context, handle, r);
+}
+
+/// The window that gets the keys for this widget. The system gives none to those of menus and panels.
+fn keyWindow(w: *Widget) ?*Window {
+    var window = w.topWindow() orelse return null;
+    while (window.kind == .popup) window = window.child_of orelse break;
+    return window;
 }
 
 // Text that is being composed
@@ -314,7 +324,7 @@ fn compose(window: *Window, new: platform.Composed) void {
         return;
     }
     const w = focus_widget orelse return;
-    if (grabbed or drag != null or w.topWindow() != window or outsideModal(w)) return;
+    if (grabbed or drag != null or keyWindow(w) != window or outsideModal(w)) return;
     composed_bytes.clearRetainingCapacity();
     composed_bytes.appendSlice(gpa, new.text) catch |err| return fail(err);
     const len = new.text.len;
@@ -346,7 +356,7 @@ fn stopComposing() ?[]u8 {
 
 fn tellComposingEnds(w: *Widget) ?[]u8 {
     const call = backend.vtable.endComposing orelse return null;
-    const window = w.topWindow() orelse return null;
+    const window = keyWindow(w) orelse return null;
     return call(backend.context, window.handle orelse return null) catch |err| {
         fail(err);
         return null;
@@ -694,7 +704,7 @@ pub fn setPushed(target: ?*Widget) void {
 /// Events for anything outside of this widget will go to it instead.
 pub fn setModal(target: ?*Widget) void {
     Tooltip.exit();
-    modal_widget = target;
+    modal_widget = notLeft(target);
     exit_modal_flag = false;
     fixFocus();
 }
@@ -715,10 +725,35 @@ pub fn beginGrab(target: *Widget, handle: platform.Handle) ?*Widget {
 }
 pub fn endGrab(saved: ?*Widget) void {
     backend.vtable.grab(backend.context, null);
-    modal_widget = saved;
+    modal_widget = if (saved == null and left_modal != null) notLeft(left_modal.?.widget) else notLeft(saved);
     grabbed = false;
     exit_modal_flag = false;
     fixFocus();
+}
+
+/// One that went away while a dialog or list from inside of it was open, and what was modal before that one.
+var left_modal: ?struct { widget: *Widget, before: ?*Widget } = null;
+
+/// For Popover: this one is not modal any more.
+pub fn leaveModal(w: *Widget, before: ?*Widget) void {
+    if (modal_widget == w) modal_widget = before else left_modal = .{ .widget = w, .before = before };
+}
+
+/// Only compares, as it may be gone.
+fn notLeft(saved: ?*Widget) ?*Widget {
+    const left = left_modal orelse return saved;
+    if (saved != left.widget) return saved;
+    left_modal = null;
+    return left.before;
+}
+
+pub fn isGrabbed() bool {
+    return grabbed;
+}
+
+/// If something modal keeps the events of this window for itself.
+pub fn isBlocked(window: *Window) bool {
+    return outsideModal(window.widget());
 }
 
 /// Makes Window.exec() return.
@@ -736,6 +771,10 @@ pub fn forget(w: *Widget) void {
         p.widget = null;
     };
     Tooltip.forget(w);
+    @import("Popover.zig").forget(w);
+    if (left_modal) |*left| if (w.containsOptional(left.before)) {
+        left.before = null;
+    };
     @import("row_lists.zig").forget(w);
     if (w.containsOptional(composed_in)) {
         const from = composed_in.?;
@@ -786,7 +825,8 @@ fn raise(window: *Window) void {
     windows.items[0] = window;
 }
 
-fn fixFocus() void {
+/// If the focus is where it cannot be, something else gets it.
+pub fn fixFocus() void {
     if (grabbed) return;
     const window = focus_window orelse return setFocus(null);
     const w = modal_widget orelse window.widget();
@@ -854,6 +894,7 @@ pub fn dispatch(window: *Window, incoming: platform.Incoming) void {
         else => {},
     }
     Suggestions.notice(window, incoming);
+    if (drag == null and @import("Popover.zig").notice(window, incoming)) return;
     const was_alone = alt_alone;
     switch (incoming) {
         .key => |k| {

@@ -503,16 +503,7 @@ pub fn ask(opener: *Widget, part: Rectangle, start: ?Date, limits: Limits) app.E
     k.popup = &p;
     const size = try k.widget.measure();
     k.widget.rect = .sized(size.w, size.h);
-    const screen = app.screen(anchor.x, anchor.y);
-    const x = if (app.right_to_left) anchor.right() - size.w else anchor.x;
-    const fits_above = screen.y <= anchor.y - size.h;
-    const y = if (screen.bottom() < anchor.bottom() + size.h and fits_above) anchor.y - size.h else anchor.bottom();
-    window.widget().rect = .init(
-        @max(screen.x, @min(x, screen.right() - size.w)),
-        @max(screen.y, @min(y, screen.bottom() - size.h)),
-        size.w,
-        size.h,
-    );
+    window.widget().rect = @import("Popup.zig").placeBeside(anchor, size);
     window.group.original_size = .sized(size.w, size.h);
     window.kind = .popup;
     window.placed = true;

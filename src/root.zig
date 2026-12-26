@@ -41,6 +41,7 @@ pub const SplitButton = @import("SplitButton.zig");
 /// A field for several short texts.
 pub const TagInput = @import("TagInput.zig");
 pub const SectionGroup = @import("SectionGroup.zig");
+pub const Popover = @import("Popover.zig");
 /// Buttons beside each other, one of which is chosen.
 pub const ChoiceBar = @import("ChoiceBar.zig");
 /// Names, and widgets that change what they stand for.
