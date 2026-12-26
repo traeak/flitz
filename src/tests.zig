@@ -1531,6 +1531,10 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     periods.choose(1);
     const viewer: *flitz.PictureView = try .create(g, .{}, "");
     viewer.setImage(.{ .width = 3, .height = 2, .rgba = try testing.allocator.dupe(u8, &@as([24]u8, @splat(200))) });
+    const icons: *flitz.IconView = try .create(g, .{}, "");
+    icons.wanted_rows = 1;
+    var things: Things = .{ .count = 9 };
+    try icons.setSource(things.source());
     const belongs: *flitz.Label = try .create(g, "Belongs to it", &check.widget);
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
     const cells = [_]flitz.layout.Cell{
@@ -1554,6 +1558,7 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(tags),
         fixed(periods),
         fixed(viewer),
+        fixed(icons),
         fixed(leads),
         fixed(help),
         fixed(digits),
@@ -17616,6 +17621,691 @@ test "a picture that gets its size before the window is seen" {
 fn destroyBar(_: *flitz.Widget, data: ?*anyopaque) void {
     const b: *flitz.ChoiceBar = @ptrCast(@alignCast(data.?));
     b.group.widget.destroy();
+}
+
+/// Items for an IconView. The pictures have the color of their number.
+const Things = struct {
+    count: usize,
+    asked: usize = 0,
+    named: usize = 0,
+    /// Gives no pictures at first.
+    is_slow: bool = false,
+    side: u32 = 8,
+    first: usize = 0,
+    names: []const []const u8 = &.{},
+    drags: usize = 0,
+    rgba: [4 * 64 * 64]u8 = undefined,
+
+    fn source(t: *Things) flitz.IconView.Source {
+        return .{ .context = t, .vtable = &.{ .count = number, .item = item, .picture = picture } };
+    }
+    fn number(context: *anyopaque) usize {
+        const t: *Things = @ptrCast(@alignCast(context));
+        return t.count;
+    }
+    fn item(context: *anyopaque, i: usize) error{OutOfMemory}!flitz.IconView.Item {
+        const t: *Things = @ptrCast(@alignCast(context));
+        t.named += 1;
+        std.debug.assert(i < t.count);
+        return .{ .name = if (i < t.names.len) t.names[i] else "Thing" };
+    }
+    fn picture(context: *anyopaque, i: usize) error{OutOfMemory}!?flitz.image.Image {
+        const t: *Things = @ptrCast(@alignCast(context));
+        t.asked += 1;
+        return if (t.is_slow) null else t.imageOf(i + t.first);
+    }
+    fn imageOf(t: *Things, i: usize) flitz.image.Image {
+        const n = 4 * t.side * t.side;
+        for (0..n / 4) |k| t.rgba[4 * k ..][0..4].* = colorOf(i);
+        return .{ .width = t.side, .height = t.side, .rgba = t.rgba[0..n] };
+    }
+    fn colorOf(i: usize) [4]u8 {
+        return .{ @intCast(i % 200), @intCast(i / 200 % 200), 99, 255 };
+    }
+    fn pixelOf(i: usize) u32 {
+        const c = colorOf(i);
+        return flitz.Color.rgb(c[0], c[1], c[2]).pixel();
+    }
+    fn startDrag(context: *anyopaque, v: *flitz.IconView) app.Error!bool {
+        const t: *Things = @ptrCast(@alignCast(context));
+        t.drags += 1;
+        const text = try v.selectedText(testing.allocator);
+        defer testing.allocator.free(text);
+        try app.startDrag(&v.group.widget, text);
+        return true;
+    }
+};
+
+/// The middle of an item in the window. The view is at its top left.
+fn middleOf(v: *const flitz.IconView, item: usize) [2]i32 {
+    const r = v.onScreen(v.plateOf(item));
+    return .{ v.group.widget.rect.x + r.centerX(), v.group.widget.rect.y + r.centerY() };
+}
+fn expectSelected(v: *const flitz.IconView, wanted: []const usize) !void {
+    var n: usize = 0;
+    var it = v.nextSelected(0);
+    while (it) |i| : (it = v.nextSelected(i + 1)) {
+        try expect(n < wanted.len);
+        try expectEqual(wanted[n], i);
+        n += 1;
+    }
+    try expectEqual(wanted.len, n);
+}
+
+test "pictures with names in as many columns as fit" {
+    for ([_]bool{ false, true }) |rtl| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        app.setRightToLeft(rtl);
+        const window: *flitz.Window = try .create(300, 200, "test");
+        defer window.destroy();
+        const v: *flitz.IconView = try .create(&window.group, .init(0, 0, 300, 200), "");
+        const w = &v.group.widget;
+        v.picture_size = 30;
+        v.name_length = 6;
+        var things: Things = .{ .count = 11 };
+        try v.setSource(things.source());
+        try window.show();
+        try app.check();
+        const cell = v.sizes.cell();
+        const frame = w.rect.w - v.area.view.w;
+        // Every width, also those where the scrollbar takes the room for a column.
+        var both = [2]bool{ false, false };
+        for (1..11) |count| {
+            things.count = count;
+            try v.itemsChanged();
+            for (0..3 * @as(usize, @intCast(cell.w))) |more| {
+                const width = cell.w + @as(i32, @intCast(more));
+                const high = 2 * cell.h;
+                w.resize(.init(0, 0, width + frame, high + frame));
+                try app.check();
+                const fits = struct {
+                    fn columns(room: i32, one: i32) usize {
+                        return @intCast(@max(1, @divTrunc(room, one)));
+                    }
+                }.columns;
+                const wide = fits(width, cell.w);
+                const has_bar = 2 * wide < count;
+                both[@intFromBool(has_bar)] = true;
+                try expectEqual(has_bar, v.area.vertical_bar.slider.widget.visible());
+                try expectEqual(if (has_bar) fits(width - flitz.Scrollbar.thickness, cell.w) else wide, v.columns);
+                try expect(!w.layout_damage.any());
+                // No two in the same place, all inside, and found where they are.
+                for (0..count) |i| {
+                    const r = v.plateOf(i);
+                    if (v.plateOf(0).w <= v.area.view.w) try expect(0 <= r.x and r.right() <= v.area.view.w);
+                    if (i % v.columns != 0) {
+                        const before = v.plateOf(i - 1);
+                        try expect(before.y == r.y and if (rtl) r.right() < before.x else before.right() < r.x);
+                    }
+                    const seen = v.onScreen(r);
+                    for ([_][2]i32{ .{ seen.x, seen.y }, .{ seen.right() - 1, seen.bottom() - 1 } }) |p| {
+                        if (v.area.view.contains(p[0], p[1])) try expectEqual(i, v.itemAt(p[0], p[1]).?);
+                    }
+                    try expect(v.itemAt(seen.x - 1, seen.y) != i and v.itemAt(seen.x, seen.bottom()) != i);
+                }
+            }
+        }
+        try expect(both[0] and both[1]);
+    }
+}
+
+test "choosing pictures with the mouse and the keys" {
+    for ([_]bool{ false, true }) |rtl| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        app.setRightToLeft(rtl);
+        const window: *flitz.Window = try .create(300, 260, "test");
+        defer window.destroy();
+        const v: *flitz.IconView = try .create(&window.group, .init(0, 0, 300, 260), "");
+        const w = &v.group.widget;
+        v.picture_size = 30;
+        v.name_length = 6;
+        v.multiple = true;
+        var things: Things = .{ .count = 1000 };
+        try v.setSource(things.source());
+        calls = 0;
+        w.setCallback(countCall, null);
+        w.when.enter_key = true;
+        try window.show();
+        try s.headless.post(window, .focus_in);
+        try expect(w.takeFocus());
+        try app.check();
+        const n = v.columns;
+        try expect(4 <= n and n < 8);
+        const onward: flitz.event.Key = if (rtl) .left else .right;
+        const back: flitz.event.Key = if (rtl) .right else .left;
+        // The first key goes to the first one.
+        for ([_]struct { flitz.event.Key, usize }{ .{ .down, 0 }, .{ onward, 1 }, .{ .down, n + 1 }, .{ back, n }, .{ back, n - 1 }, .{ .up, n - 1 }, .{ .end, 999 }, .{ .down, 999 }, .{ onward, 999 }, .{ .home, 0 }, .{ back, 0 } }) |k| {
+            try press(&s, window, k[0], "");
+            try app.check();
+            try expectEqual(k[1], v.current.?);
+            try expectSelected(v, &.{k[1]});
+            const r = v.onScreen(v.plateOf(k[1]));
+            try expect(v.area.view.contains(r.x, r.y) and v.area.view.contains(r.right() - 1, r.bottom() - 1));
+        }
+        // Only when something changes.
+        try expectEqual(7, calls);
+        try press(&s, window, .page_down, "");
+        try expect(n <= v.current.? and v.current.? % n == 0);
+        try press(&s, window, .page_up, "");
+        try expectEqual(0, v.current.?);
+        // A row that is not full.
+        _ = v.selectOnly(999 / n * n - 1);
+        try press(&s, window, .down, "");
+        try expectEqual(999, v.current.?);
+        _ = v.selectOnly(0);
+        v.show(0);
+        try app.check();
+        // With shift all between them in reading order, with ctrl one more.
+        try hold(&s, window, .down, .{ .shift = true });
+        try expectEqual(n + 1, v.selection.count());
+        try expect(v.isSelected(n) and !v.isSelected(n + 1));
+        try single(&s, window, middleOf(v, 2)[0], middleOf(v, 2)[1], .{});
+        try expectSelected(v, &.{2});
+        try hold(&s, window, onward, .{ .ctrl = true });
+        try expectSelected(v, &.{2});
+        try hold(&s, window, .char(' '), .{ .ctrl = true });
+        try expectSelected(v, &.{ 2, 3 });
+        try press(&s, window, .char(' '), " ");
+        try expectSelected(v, &.{2});
+        try hold(&s, window, .char('a'), .{ .ctrl = true });
+        try expectEqual(1000, v.selection.count());
+        try hold(&s, window, .char('a'), .{ .ctrl = true, .shift = true });
+        try expectSelected(v, &.{});
+        // Between them.
+        try single(&s, window, middleOf(v, 1)[0], middleOf(v, 1)[1], .{});
+        const gap = v.onScreen(v.plateOf(0));
+        try single(&s, window, gap.centerX(), gap.y - 1, .{});
+        try expectSelected(v, &.{});
+        try expectEqual(null, v.current);
+        // Twice.
+        calls = 0;
+        const p = middleOf(v, 3);
+        app.current.is_click = false;
+        try s.headless.click(window, p[0], p[1]);
+        try app.check();
+        try expect(calls == 1 and v.reason == .selected);
+        try s.headless.click(window, p[0], p[1]);
+        try app.check();
+        try expect(calls == 2 and v.reason == .activated and v.current == 3);
+        try press(&s, window, .enter, "\r");
+        try expect(calls == 3 and v.reason == .activated);
+    }
+}
+
+test "a rectangle around pictures" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 260, "test");
+    defer window.destroy();
+    const v: *flitz.IconView = try .create(&window.group, .init(0, 0, 300, 260), "");
+    const w = &v.group.widget;
+    v.picture_size = 30;
+    v.name_length = 6;
+    v.multiple = true;
+    var things: Things = .{ .count = 200 };
+    try v.setSource(things.source());
+    calls = 0;
+    w.setCallback(countCall, null);
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try expect(w.takeFocus());
+    try app.check();
+    const n = v.columns;
+    const first = v.onScreen(v.plateOf(0));
+    const last = middleOf(v, n + 1);
+    _ = v.setSelected(1, true);
+    _ = v.setSelected(n + 3, true);
+    app.current.is_click = false;
+    try mouse(&s, window, first.x, first.y - 1, true);
+    try expectSelected(v, &.{});
+    try moveTo(&s, window, last[0], last[1]);
+    try expectSelected(v, &.{ 0, 1, n, n + 1 });
+    try expectEqual(n + 1, v.current.?);
+    // Smaller again.
+    try moveTo(&s, window, first.right() - 1, first.bottom() - 1);
+    try expectSelected(v, &.{0});
+    try expectEqual(3, calls);
+    try mouse(&s, window, first.right() - 1, first.bottom() - 1, false);
+    try expect(v.push == .nothing);
+    // Escape brings back what was there, and ctrl changes each that is in it.
+    _ = v.setSelected(n + 3, true);
+    const button: flitz.event.Modifiers = .{ .ctrl = true };
+    for ([_]bool{ true, false }) |escape| {
+        try s.headless.post(window, .{ .button = .{ .at = .{ .x = first.x, .y = first.y - 1, .modifiers = button }, .button = .left, .down = true, .time_ms = 0 } });
+        try app.check();
+        try moveTo(&s, window, last[0], last[1]);
+        try expectSelected(v, &.{ 1, n, n + 1, n + 3 });
+        if (escape) {
+            try press(&s, window, .escape, "");
+            try expectSelected(v, &.{ 0, n + 3 });
+            try moveTo(&s, window, last[0], last[1] + 1);
+        }
+        try mouse(&s, window, last[0], last[1], false);
+        if (escape) try expectSelected(v, &.{ 0, n + 3 });
+    }
+    try expectSelected(v, &.{ 1, n, n + 1, n + 3 });
+    // At the edge it scrolls, and what was passed stays selected.
+    try mouse(&s, window, first.x, first.y - 1, true);
+    try moveTo(&s, window, last[0], 258);
+    var left: usize = 200;
+    while (v.area.y < 2 * v.sizes.cell().h) : (left -= 1) {
+        try expect(0 < left);
+        _ = try app.wait(0.02);
+    }
+    try expect(v.isSelected(0) and v.isSelected(5 * n + 1) and !v.isSelected(2));
+    // Other items end it.
+    try v.itemsInserted(0, 1);
+    try expect(v.push == .nothing and v.isSelected(1) and !v.isSelected(0));
+    try mouse(&s, window, last[0], 258, false);
+    // From an item, if there is nothing to drag.
+    v.area.scrollTo(0, 0);
+    try app.check();
+    const one = middleOf(v, 0);
+    try mouse(&s, window, one[0], one[1], true);
+    try moveTo(&s, window, last[0], last[1]);
+    try expectSelected(v, &.{ 0, 1, n, n + 1 });
+    try mouse(&s, window, last[0], last[1], false);
+    try expectSelected(v, &.{ 0, 1, n, n + 1 });
+    // The same again changes nothing.
+    calls = 0;
+    try mouse(&s, window, one[0], one[1], true);
+    try moveTo(&s, window, last[0], last[1]);
+    try mouse(&s, window, last[0], last[1], false);
+    try expectSelected(v, &.{ 0, 1, n, n + 1 });
+    try expectEqual(0, calls);
+    // Else the selected ones are dragged together.
+    v.dragging = .{ .context = &things, .start = Things.startDrag };
+    try mouse(&s, window, one[0], one[1], true);
+    try expectSelected(v, &.{ 0, 1, n, n + 1 });
+    try moveTo(&s, window, last[0], last[1]);
+    try expectEqual(1, things.drags);
+    try expectSelected(v, &.{ 0, 1, n, n + 1 });
+    try mouse(&s, window, last[0], last[1], false);
+    // A click only leaves one.
+    try single(&s, window, one[0], one[1], .{});
+    try expectSelected(v, &.{0});
+}
+
+test "pictures are asked for when they are seen" {
+    for ([_]f32{ 1, 1.25, 1.5, 2 }) |scale| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        s.headless.scale = scale;
+        const window: *flitz.Window = try .create(300, 260, "test");
+        defer window.destroy();
+        const v: *flitz.IconView = try .create(&window.group, .init(0, 0, 300, 260), "");
+        v.picture_size = 30;
+        v.name_length = 6;
+        v.multiple = true;
+        var things: Things = .{ .count = 1_000_000, .side = 60 };
+        try v.setSource(things.source());
+        try window.show();
+        try app.check();
+        const Shown = struct {
+            fn check(view: *flitz.IconView, win: *flitz.Window, by: f32, first: usize) !void {
+                try app.check();
+                const start = @as(usize, @intCast(@divTrunc(view.area.y, view.sizes.cell().h))) * view.columns;
+                for (start..start + 2 * view.columns) |i| {
+                    const r = view.onScreen(view.plateOf(i));
+                    const y = r.y + view.sizes.pad + 15;
+                    if (y < view.area.view.y or view.area.view.bottom() <= y) continue;
+                    try expectEqual(Things.pixelOf(i + first), win.surface.at(@intFromFloat(@as(f32, @floatFromInt(r.centerX())) * by), @intFromFloat(@as(f32, @floatFromInt(y)) * by)));
+                }
+            }
+        };
+        try Shown.check(v, window, scale, 0);
+        const in_view = things.asked;
+        try expect(v.columns * 3 <= in_view and in_view <= v.columns * 6);
+        try expect(things.named <= 2 * in_view);
+        // Kept, though something else changes.
+        _ = v.setSelected(2, true);
+        try Shown.check(v, window, scale, 0);
+        try expectEqual(in_view, things.asked);
+        // With new numbers.
+        things.first = 0;
+        try v.itemsRemoved(1, 2);
+        things.count -= 2;
+        try app.check();
+        try expectSelected(v, &.{});
+        try expectEqual(in_view + 2, things.asked);
+        for (1..v.columns) |i| {
+            const r = v.onScreen(v.plateOf(i));
+            try expectEqual(Things.pixelOf(i + 2), window.surface.at(@intFromFloat(@as(f32, @floatFromInt(r.centerX())) * scale), @intFromFloat(@as(f32, @floatFromInt(r.y + v.sizes.pad + 15)) * scale)));
+        }
+        try v.itemsChanged();
+        try Shown.check(v, window, scale, 0);
+        // Far away and back. It does not keep them all.
+        for (0..40) |i| {
+            v.show(i * 24_000);
+            try Shown.check(v, window, scale, 0);
+        }
+        try expect(v.pictures.count() < 8 * in_view);
+        v.show(0);
+        const before = things.asked;
+        try Shown.check(v, window, scale, 0);
+        try expectEqual(before + in_view, things.asked);
+        v.show(999_997);
+        try app.check();
+        try expectEqual(999_998, v.count);
+        try expect(v.itemAt(v.onScreen(v.plateOf(999_997)).x, v.onScreen(v.plateOf(999_997)).y) == 999_997);
+        // Later.
+        things.is_slow = true;
+        v.show(0);
+        try v.itemsChanged();
+        try app.check();
+        try v.setPicture(3, things.imageOf(77));
+        // Nobody sees it.
+        try v.setPicture(500_000, things.imageOf(78));
+        try app.check();
+        try expect(!v.pictures.contains(500_000));
+        const r = v.onScreen(v.plateOf(3));
+        try expectEqual(Things.pixelOf(77), window.surface.at(@intFromFloat(@as(f32, @floatFromInt(r.centerX())) * scale), @intFromFloat(@as(f32, @floatFromInt(r.y + v.sizes.pad + 15)) * scale)));
+    }
+}
+
+test "names that are cut where they end" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    for ([_][]const u8{ "Something that is long", "\u{5d0}\u{5d1}\u{5d2} \u{5d3}\u{5d4}\u{5d5} \u{5d6}\u{5d7}\u{5d8} \u{5d9}\u{5da}\u{5db}" }, [_]bool{ false, true }) |text, rtl| {
+        for ([_]flitz.Flags{ .{ .align_left = true }, .{ .align_right = true }, .{} }) |sides| for (30..70) |room_width| {
+            var drawn: [2]flitz.Surface = .{ .{}, .{} };
+            defer for (&drawn) |*d| d.deinit(testing.allocator);
+            var x: i32 = 0;
+            var width: i32 = 0;
+            var dots: i32 = 0;
+            for (&drawn, 0..) |*d, i| {
+                try d.resize(testing.allocator, 600, 30);
+                @memset(d.pixels, 0xffffff);
+                var c: flitz.Canvas = .init(testing.allocator, d, &app.fonts);
+                defer c.deinit();
+                c.color = .black;
+                if (i == 0) {
+                    const room: i32 = @intCast(room_width);
+                    dots = @intFromFloat(@ceil(try c.textWidth("\u{2026}")));
+                    // One letter after the other.
+                    var end: usize = 1;
+                    while (end < text.len) : (end += 1) {
+                        if (text[end] & 0xc0 == 0x80) continue;
+                        const w: i32 = @intFromFloat(@ceil(try c.textWidth(text[0..end])));
+                        if (room - dots < w) break;
+                        width = w;
+                    }
+                    try expect(0 < width);
+                    const free = room - width - dots;
+                    x = 300 + if (sides.align_left) 0 else if (sides.align_right) free else @divFloor(free, 2);
+                    try flitz.label.drawCut(&c, text, .init(300, 0, room, 30), sides);
+                } else {
+                    // All of it, with its start at the same place.
+                    try flitz.label.drawText(&c, text, if (rtl) .init(0, 0, x + dots + width, 30) else .init(x, 0, 600, 30), .{ .align_left = !rtl, .align_right = rtl });
+                }
+            }
+            var used: usize = 0;
+            const start = if (rtl) x + dots else x;
+            const dots_x = if (rtl) x else x + width;
+            for (0..30) |y| for (0..600) |at| {
+                const px: i32 = @intCast(at);
+                const got = drawn[0].at(@intCast(at), @intCast(y)) & 0xffffff;
+                // The pixel beside the dots can have a part of the next letter in the other one.
+                if (px == if (rtl) start else start + width - 1) {
+                    try expect(got == 0xffffff or got == drawn[1].at(@intCast(at), @intCast(y)) & 0xffffff);
+                } else if (start <= px and px < start + width) {
+                    try expectEqual(drawn[1].at(@intCast(at), @intCast(y)) & 0xffffff, got);
+                } else if (got != 0xffffff) {
+                    try expect(dots_x <= px and px < dots_x + dots);
+                    used += 1;
+                }
+            };
+            try expect(0 < used);
+        };
+    }
+    // No room, not even for the dots.
+    var surface: flitz.Surface = .{};
+    defer surface.deinit(testing.allocator);
+    try surface.resize(testing.allocator, 20, 20);
+    var c: flitz.Canvas = .init(testing.allocator, &surface, &app.fonts);
+    defer c.deinit();
+    for ([_][]const u8{ "a", "\u{5d0}", "\xff\x80\x80", "\x80" }) |text| for (0..3) |room| try flitz.label.drawCut(&c, text, .init(0, 0, @intCast(room), 20), .{});
+}
+
+test "one picture with a name at a time" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 260, "test");
+    defer window.destroy();
+    const v: *flitz.IconView = try .create(&window.group, .{}, "");
+    const w = &v.group.widget;
+    v.picture_size = 30;
+    v.name_length = 6;
+    var things: Things = .{ .count = 100 };
+    try v.setSource(things.source());
+    calls = 0;
+    w.setCallback(countCall, null);
+    // Before it has a size.
+    try expect(v.selectOnly(90));
+    v.show(90);
+    try window.group.setLayout(flitz.layout.column(&.{flitz.layout.grow(v)}), .{ .border = 0 });
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try expect(w.takeFocus());
+    try app.check();
+    const there = middleOf(v, 90);
+    try expect(v.itemAt(there[0] - w.rect.x, there[1] - w.rect.y) == 90 and calls == 0);
+    const n = v.columns;
+    for ([_]struct { flitz.event.Key, usize }{ .{ .home, 0 }, .{ .down, n }, .{ .right, n + 1 }, .{ .left, n }, .{ .up, 0 } }) |k| {
+        for ([_]bool{ false, true }) |with_ctrl| {
+            _ = v.selectOnly(if (k[0] == .home) 50 else if (k[0] == .down) 0 else if (k[0] == .right) n else if (k[0] == .left) n + 1 else n);
+            try hold(&s, window, k[0], .{ .ctrl = with_ctrl });
+            try expectEqual(k[1], v.current.?);
+            try expectSelected(v, &.{k[1]});
+        }
+    }
+    // There is nothing to change with space or ctrl+A.
+    try press(&s, window, .char(' '), " ");
+    try hold(&s, window, .char('a'), .{ .ctrl = true });
+    try expectSelected(v, &.{0});
+    calls = 0;
+    const p = middleOf(v, 2);
+    try single(&s, window, p[0], p[1], .{ .ctrl = true });
+    try expect(v.current == 2 and calls == 1);
+    // Along with the mouse, over gaps too.
+    const q = middleOf(v, n + 1);
+    app.current.is_click = false;
+    try mouse(&s, window, middleOf(v, 0)[0], middleOf(v, 0)[1], true);
+    try moveTo(&s, window, q[0], q[1]);
+    try expectSelected(v, &.{n + 1});
+    const gap = v.onScreen(v.plateOf(0));
+    try moveTo(&s, window, w.rect.x + gap.centerX(), w.rect.y + gap.y - 1);
+    try expectSelected(v, &.{n + 1});
+    try expect(v.push == .select);
+    try mouse(&s, window, w.rect.x + gap.centerX(), w.rect.y + gap.y - 1, false);
+    try expectEqual(3, calls);
+    try single(&s, window, w.rect.x + gap.centerX(), w.rect.y + gap.y - 1, .{});
+    try expect(v.current == null and v.push == .nothing and calls == 4);
+    app.current.is_click = false;
+    for ([_]flitz.IconView.Reason{ .selected, .activated }) |reason| {
+        try s.headless.click(window, p[0], p[1]);
+        try app.check();
+        try expectEqual(reason, v.reason);
+    }
+    const text = try v.selectedText(testing.allocator);
+    defer testing.allocator.free(text);
+    try testing.expectEqualStrings("Thing\n", text);
+    // With the item the selection is gone.
+    things.count = 99;
+    try v.itemsRemoved(0, 1);
+    try expectEqual(1, v.current.?);
+    things.count = 98;
+    try v.itemsRemoved(1, 1);
+    try expectEqual(null, v.current);
+    // Only when the mouse button goes up.
+    w.when = .{ .release = true };
+    calls = 0;
+    app.current.is_click = false;
+    try mouse(&s, window, p[0], p[1], true);
+    try expectEqual(0, calls);
+    try mouse(&s, window, p[0], p[1], false);
+    try expectEqual(1, calls);
+}
+
+test "what an item with a name can look like" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 260, "test");
+    defer window.destroy();
+    const v: *flitz.IconView = try .create(&window.group, .init(0, 0, 300, 260), "");
+    v.picture_size = 30;
+    v.name_length = 6;
+    const Fancy = struct {
+        fn fillSquare(_: *const flitz.Symbol, c: *flitz.Canvas, r: flitz.Rectangle) flitz.Canvas.Error!void {
+            c.fillRect(r);
+        }
+        fn count(_: *anyopaque) usize {
+            return 40;
+        }
+        fn item(_: *anyopaque, i: usize) error{OutOfMemory}!flitz.IconView.Item {
+            return switch (i) {
+                0 => .{ .name = "A long name with a hint", .symbol = &.{ .vtable = &.{ .draw = fillSquare } }, .color = .rgb(1, 2, 3), .text_color = .rgb(250, 9, 9), .tooltip = "hint" },
+                1 => .{ .name = "A long name without one" },
+                else => .{},
+            };
+        }
+    };
+    var nothing: u8 = 0;
+    try v.setSource(.{ .context = &nothing, .vtable = &.{ .count = Fancy.count, .item = Fancy.item } });
+    try window.show();
+    try app.check();
+    const r = v.onScreen(v.plateOf(0));
+    try expectEqual(flitz.Color.rgb(1, 2, 3).pixel(), window.surface.at(@intCast(r.x), @intCast(r.y)));
+    var red: usize = 0;
+    for (@intCast(r.bottom() - v.sizes.line - v.sizes.pad)..@intCast(r.bottom())) |y| for (@intCast(r.x)..@intCast(r.right())) |x| {
+        if (150 < (window.surface.at(@intCast(x), @intCast(y)) >> 16) & 0xff) red += 1;
+    };
+    try expect(5 < red);
+    // The symbol fills its square.
+    const middle = window.surface.at(@intCast(r.centerX()), @intCast(r.y + v.sizes.pad + 15));
+    try expectEqual(flitz.Color.rgb(250, 9, 9).pixel(), middle);
+    const saved = flitz.Tooltip.delay;
+    defer flitz.Tooltip.delay = saved;
+    flitz.Tooltip.delay = 0;
+    const high = v.sizes.plate.h;
+    for ([_]bool{ true, false }) |names| {
+        v.names = names;
+        v.group.widget.relayout();
+        try app.check();
+        for ([_][]const u8{ "hint", if (names) "A long name without one" else "", "" }, 0..) |wanted, i| {
+            const p = middleOf(v, i);
+            try expectEqual(i, v.itemAt(p[0], p[1]).?);
+            try moveTo(&s, window, p[0], p[1]);
+            try testing.expectEqualStrings(wanted, tipText() orelse "");
+        }
+    }
+    try expect(v.sizes.plate.h < high and v.sizes.plate.w == v.sizes.plate.h);
+}
+
+test "pictures with names that come and go" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(400, 260, "test");
+    defer window.destroy();
+    const v: *flitz.IconView = try .create(&window.group, .init(0, 0, 400, 260), "");
+    const w = &v.group.widget;
+    v.picture_size = 30;
+    v.name_length = 6;
+    v.multiple = true;
+    const names = [_][]const u8{ "Apple", "Apricot", "Banana", "blueberry", "Blackberry pie with cream", "Cherry", "a b" };
+    var things: Things = .{ .count = names.len, .names = &names };
+    try v.setSource(things.source());
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try expect(w.takeFocus());
+    // Typing. The same letter again goes on.
+    for ([_]struct { flitz.event.Key, []const u8, usize }{ .{ .char('b'), "b", 2 }, .{ .char('b'), "b", 3 }, .{ .char('b'), "b", 4 }, .{ .char('b'), "b", 2 } }) |k| {
+        try press(&s, window, k[0], k[1]);
+        try expectEqual(k[2], v.current.?);
+    }
+    v.typed_at -= 2 * std.time.ns_per_s;
+    for ([_]struct { flitz.event.Key, []const u8, usize }{ .{ .char('b'), "b", 3 }, .{ .char('l'), "l", 3 }, .{ .char('a'), "a", 4 }, .{ .char('x'), "x", 4 } }) |k| {
+        try press(&s, window, k[0], k[1]);
+        try expectEqual(k[2], v.current.?);
+    }
+    v.typed_at -= 2 * std.time.ns_per_s;
+    for ([_][]const u8{ "a", " ", "b" }) |text| try press(&s, window, .char(text[0]), text);
+    try expectSelected(v, &.{6});
+    const text = try v.selectedText(testing.allocator);
+    defer testing.allocator.free(text);
+    try testing.expectEqualStrings("a b\n", text);
+    // Numbers after inserting and removing, as with a list.
+    things.names = &.{};
+    var prng: std.Random.DefaultPrng = .init(7);
+    const random = prng.random();
+    var model: std.ArrayList(bool) = .empty;
+    defer model.deinit(testing.allocator);
+    try model.appendNTimes(testing.allocator, false, names.len);
+    _ = v.selectOnly(null);
+    for (0..500) |_| {
+        const at = random.uintAtMost(usize, model.items.len);
+        const n = random.uintLessThan(usize, 9);
+        if (random.boolean()) {
+            for (0..n) |_| try model.insert(testing.allocator, at, false);
+            things.count = model.items.len;
+            try v.itemsInserted(at, n);
+        } else {
+            const gone = @min(n, model.items.len - at);
+            try model.replaceRange(testing.allocator, at, gone, &.{});
+            things.count = model.items.len;
+            try v.itemsRemoved(at, n);
+        }
+        if (0 < model.items.len) {
+            const i = random.uintLessThan(usize, model.items.len);
+            model.items[i] = !model.items[i];
+            try expect(v.setSelected(i, model.items[i]));
+            v.setCurrent(i);
+        }
+        try app.check();
+        for (model.items, 0..) |on, i| try expectEqual(on, v.isSelected(i));
+        try expectEqual(model.items.len, v.count);
+    }
+    // The same one stays in view while the size changes, and comes back to its place.
+    things.count = 500;
+    try v.itemsChanged();
+    _ = v.selectOnly(null);
+    try app.check();
+    v.area.scrollTo(0, 20 * v.sizes.cell().h);
+    try app.check();
+    const top = 20 * v.columns;
+    const y = v.area.y;
+    var width: i32 = 400;
+    while (100 < width) : (width -= 7) {
+        w.resize(.init(0, 0, width, 260));
+        try app.check();
+        try expectEqual(v.plateOf(top).y, v.area.y + @divTrunc(v.sizes.gap, 2));
+    }
+    w.resize(.init(0, 0, 400, 260));
+    try app.check();
+    try expectEqual(y, v.area.y);
+    // A name that is too long is there as a tooltip.
+    things.names = &names;
+    try v.itemsChanged();
+    v.area.scrollTo(0, 0);
+    try app.check();
+    const saved = flitz.Tooltip.delay;
+    defer flitz.Tooltip.delay = saved;
+    flitz.Tooltip.delay = 0;
+    for ([_]usize{ 4, 0 }) |i| {
+        const p = middleOf(v, i);
+        try moveTo(&s, window, p[0], p[1]);
+        try testing.expectEqualStrings(if (i == 4) names[4] else "", tipText() orelse "");
+    }
 }
 
 test "one of several buttons" {

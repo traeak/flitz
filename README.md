@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -704,6 +704,40 @@ fn fill(_: *anyopaque, row: usize, column: usize, w: *flitz.Widget) error{OutOfM
 
 See examples/table.zig.
 
+## Pictures with names
+
+An `IconView` shows many pictures with their names below them, in as many columns as there is room for: photos, files, or
+things to choose from. It has no counterpart in FLTK 2. As a `Table` it only asks for what can be seen:
+
+```zig
+fn count(context: *anyopaque) usize { ... }
+fn item(context: *anyopaque, i: usize) error{OutOfMemory}!flitz.IconView.Item {
+    return .{ .name = photos[i].name };
+}
+fn picture(context: *anyopaque, i: usize) error{OutOfMemory}!?flitz.image.Image {
+    return photos[i].image; // Or null, and view.setPicture(i, image) when it has been read.
+}
+...
+view.multiple = true;
+try view.setSource(.{ .context = &data, .vtable = &.{ .count = count, .item = item, .picture = picture } });
+```
+
+- A picture is asked for once while it is in view or near it. The view keeps a small copy, so the program can free a large
+  one. An item can also have a `symbol`, such as one that all directories share.
+- `picture_size` and `name_length` set how large an item is, or else the font does. `names = false` leaves the names out. One
+  that is too long ends with "…", and all of it is in the tooltip.
+- Clicks, shift, ctrl, ctrl+A, ctrl+C and the paging keys work as in a `Table`, and so do `selectOnly`, `nextSelected` and
+  `reason`. The up and down keys go to the next row, and typing the start of a name goes to it. That may
+  ask for the names of all items.
+- With `multiple` a rectangle can be drawn with the mouse, beginning between the items. It selects what it touches, or changes
+  it with ctrl.
+- With `dragging` the selected items can be dragged to other widgets and programs, see [Drag and drop](#drag-and-drop).
+- Call `itemsInserted`, `itemsRemoved` or `itemsChanged` when there are other items. When the size of the view changes, what was
+  seen stays in view.
+- Names cannot be edited in place, and items cannot be put elsewhere with the mouse.
+
+See examples/icons.zig, which can also show the pictures in a directory.
+
 ## Windows
 
 `window.setState` makes a window minimized, maximized, fullscreen or normal again, and
@@ -1244,7 +1278,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
   WizardGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, GpuView, ProgressBar, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, GpuView, ProgressBar, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.

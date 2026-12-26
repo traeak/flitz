@@ -133,6 +133,55 @@ pub fn drawText(c: *Canvas, text: []const u8, area: Rectangle, flags: Flags) Err
     }
 }
 
+/// The same for one line without codes. If it is too wide the letters at its end are left out, and there are three dots
+/// instead. The program has to clip it if there may be several lines.
+pub fn drawCut(c: *Canvas, text: []const u8, r: Rectangle, sides: Flags) Error!void {
+    const room: f32 = @floatFromInt(r.w);
+    if (std.mem.indexOfScalar(u8, text, '\n') != null or try c.textWidth(text) <= room) return drawText(c, text, r, sides);
+    // Numbers without their first digits would be other numbers, so the start is always there, and
+    // the end shows that something is missing.
+    const dots = "\u{2026}";
+    const dots_width: i32 = @intFromFloat(@ceil(try c.textWidth(dots)));
+    // The most that fits. All of the text is drawn and clipped there, so that its letters look as they do in it.
+    var fits: usize = 0;
+    var too_long = text.len;
+    var width: i32 = 0;
+    // Without a part of the next letter in the last pixel.
+    var clean: i32 = 0;
+    while (true) {
+        var i = fits + (too_long - fits) / 2;
+        while (fits < i and text[i] & 0xc0 == 0x80) i -= 1;
+        if (i == fits) {
+            i += 1;
+            while (i < too_long and text[i] & 0xc0 == 0x80) i += 1;
+            if (too_long <= i) break;
+        }
+        const exact = try c.textWidth(text[0..i]);
+        const w: i32 = @intFromFloat(@ceil(exact));
+        if (w <= r.w - dots_width) {
+            fits = i;
+            width = w;
+            clean = @intFromFloat(@floor(exact));
+        } else too_long = i;
+    }
+    // Hebrew and Arabic start at the right.
+    const is_rtl = bidi.isNeeded(text) and rtl: {
+        const p: bidi.Paragraph = try .init(c.gpa, text, .automatic);
+        defer p.deinit(c.gpa);
+        break :rtl p.level == 1;
+    };
+    const all: Rectangle = .aligned(r, width + dots_width, r.h, sides);
+    var flags = sides;
+    flags.align_left = !is_rtl;
+    flags.align_right = is_rtl;
+    {
+        try c.pushClip(.init(if (is_rtl) all.right() - clean else all.x, r.y, clean, r.h));
+        defer c.popClip();
+        try drawText(c, text, all, flags);
+    }
+    try drawText(c, dots, .init(if (is_rtl) all.x else all.x + width, r.y, dots_width, r.h), flags);
+}
+
 fn units(c: *const Canvas, pixels: i32) i32 {
     return @intFromFloat(@round(@as(f32, @floatFromInt(pixels)) / c.density));
 }

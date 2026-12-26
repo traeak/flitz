@@ -22,6 +22,37 @@ pub const Image = struct {
     pub fn deinit(i: Image, gpa: std.mem.Allocator) void {
         gpa.free(i.rgba);
     }
+
+    /// A copy whose sides are half as long for each level, and at least 1. Each pixel is the average of all that were
+    /// there. For drawing it smaller than it is.
+    pub fn reduced(i: Image, gpa: std.mem.Allocator, level: u5) error{OutOfMemory}!Image {
+        const w = @max(1, i.width >> level);
+        const h = @max(1, i.height >> level);
+        const out = try gpa.alloc(u8, 4 * @as(usize, w) * h);
+        for (0..h) |y| {
+            const y0 = y * i.height / h;
+            const y1 = (y + 1) * i.height / h;
+            for (0..w) |x| {
+                const x0 = x * i.width / w;
+                const x1 = (x + 1) * i.width / w;
+                var alpha: u64 = 0;
+                var color: [3]u64 = @splat(0);
+                for (y0..y1) |j| {
+                    const row = i.rgba[4 * (j * i.width + x0) ..][0 .. 4 * (x1 - x0)];
+                    for (0..x1 - x0) |k| {
+                        const s = row[4 * k ..][0..4];
+                        // The color of what is transparent does not count.
+                        for (&color, s[0..3]) |*sum, part| sum.* += @as(u64, part) * s[3];
+                        alpha += s[3];
+                    }
+                }
+                const to = out[4 * (y * w + x) ..][0..4];
+                for (to[0..3], color) |*part, sum| part.* = if (alpha == 0) 0 else @intCast((sum + alpha / 2) / alpha);
+                to[3] = @intCast(alpha / ((x1 - x0) * (y1 - y0)));
+            }
+        }
+        return .{ .width = w, .height = h, .rgba = out };
+    }
 };
 
 pub const Size = struct {
@@ -33,6 +64,14 @@ pub const Size = struct {
         return most_pixels < @as(u64, s.width) * s.height;
     }
 };
+
+/// For Image.reduced, if a picture is drawn with this part of its width and height. Drawing mixes four pixels, which is
+/// enough for half the size. Below that some would be left out.
+pub fn levelFor(part: f64) u5 {
+    var level: u5 = 0;
+    while (level < 24 and part * @as(f64, @floatFromInt(@as(u32, 2) << level)) <= 1) level += 1;
+    return level;
+}
 
 /// Pictures with more are refused.
 pub const most_pixels = 40_000_000;

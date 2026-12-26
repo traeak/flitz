@@ -13,7 +13,6 @@
 
 const std = @import("std");
 const app = @import("app.zig");
-const bidi = @import("bidi.zig");
 const event = @import("event.zig");
 const Event = event.Event;
 const Canvas = @import("Canvas.zig");
@@ -1958,27 +1957,7 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
 }
 
 fn drawCell(c: *Canvas, text: []const u8, r: Rectangle, alignment: Column.Alignment) Error!void {
-    var flags = Widget.onScreen(.{ .raw_label = true, .align_left = alignment == .left, .align_right = alignment == .right });
-    const room: f32 = @floatFromInt(r.w);
-    if (std.mem.indexOfScalar(u8, text, '\n') != null or try c.textWidth(text) <= room) return label_text.drawText(c, text, r, flags);
-    // Numbers without their first digits would be other numbers, so the start is always there, and
-    // the end shows that something is missing.
-    const dots = "\u{2026}";
-    const wide: i32 = @intFromFloat(@ceil(try c.textWidth(dots)));
-    // Hebrew and Arabic start at the right.
-    const is_rtl = bidi.isNeeded(text) and rtl: {
-        const p: bidi.Paragraph = try .init(app.gpa, text, .automatic);
-        defer p.deinit(app.gpa);
-        break :rtl p.level == 1;
-    };
-    flags.align_left = !is_rtl;
-    flags.align_right = is_rtl;
-    {
-        try c.pushClip(.init(if (is_rtl) r.x + wide else r.x, r.y, r.w - wide, r.h));
-        defer c.popClip();
-        try label_text.drawText(c, text, r, flags);
-    }
-    try label_text.drawText(c, dots, .init(if (is_rtl) r.x else r.right() - wide, r.y, wide, r.h), flags);
+    return label_text.drawCut(c, text, r, Widget.onScreen(.{ .raw_label = true, .align_left = alignment == .left, .align_right = alignment == .right }));
 }
 
 fn drawRows(t: *Table, c: *Canvas) Error!void {

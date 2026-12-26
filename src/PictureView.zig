@@ -246,9 +246,7 @@ fn drawPicture(v: *PictureView, c: *Canvas) Error!void {
     const across = @as(f64, @floatFromInt(d.w)) / @as(f64, @floatFromInt(i.width));
     const down = @as(f64, @floatFromInt(d.h)) / @as(f64, @floatFromInt(i.height));
     if (v.blocks_from <= v.zoom and 1 < @min(across, down)) return v.drawBlocks(c, i, p, d);
-    // Mixing four pixels is enough for half the size, below that some would be left out.
-    var level: u5 = 0;
-    while (level < 24 and @max(across, down) * @as(f64, @floatFromInt(@as(u32, 2) << level)) <= 1) level += 1;
+    const level = images.levelFor(@max(across, down));
     const shown = if (level == 0) i else try v.reducedTo(i, level);
     c.drawImageIn(shown.rgba, shown.width, p);
 }
@@ -278,34 +276,10 @@ fn pixelAt(start: i32, n: usize, size: i32, count: u32) usize {
 /// Keeps it, so that scrolling is fast.
 fn reducedTo(v: *PictureView, i: images.Image, level: u5) Error!images.Image {
     if (v.reduced) |r| if (r.level == level) return r.image;
-    const w = @max(1, i.width >> level);
-    const h = @max(1, i.height >> level);
-    const out = try app.gpa.alloc(u8, 4 * @as(usize, w) * h);
-    for (0..h) |y| {
-        const y0 = y * i.height / h;
-        const y1 = (y + 1) * i.height / h;
-        for (0..w) |x| {
-            const x0 = x * i.width / w;
-            const x1 = (x + 1) * i.width / w;
-            var alpha: u64 = 0;
-            var color: [3]u64 = @splat(0);
-            for (y0..y1) |j| {
-                const row = i.rgba[4 * (j * i.width + x0) ..][0 .. 4 * (x1 - x0)];
-                for (0..x1 - x0) |k| {
-                    const s = row[4 * k ..][0..4];
-                    // The color of what is transparent does not count.
-                    for (&color, s[0..3]) |*sum, part| sum.* += @as(u64, part) * s[3];
-                    alpha += s[3];
-                }
-            }
-            const to = out[4 * (y * w + x) ..][0..4];
-            for (to[0..3], color) |*part, sum| part.* = if (alpha == 0) 0 else @intCast((sum + alpha / 2) / alpha);
-            to[3] = @intCast(alpha / ((x1 - x0) * (y1 - y0)));
-        }
-    }
+    const new = try i.reduced(app.gpa, level);
     v.forgetReduced();
-    v.reduced = .{ .image = .{ .width = w, .height = h, .rgba = out }, .level = level };
-    return v.reduced.?.image;
+    v.reduced = .{ .image = new, .level = level };
+    return new;
 }
 
 /// Only drawing starts this, so nothing happens while it cannot be seen.
