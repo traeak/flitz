@@ -20696,3 +20696,263 @@ test "the scale of a meter" {
         for ([_]*flitz.Meter{ lower, upright }) |m| try expectEqual(try m.widget.measure(), flitz.Widget.Size{ .w = @min(m.widget.rect.w, (try m.widget.measure()).w), .h = m.widget.rect.h });
     };
 }
+
+const Renamed = struct {
+    things: Things,
+    names: [30][]const u8 = undefined,
+    kept: std.heap.ArenaAllocator,
+    asked: usize = 0,
+    view: *flitz.IconView = undefined,
+    does: enum { keep, sort, remove_all } = .keep,
+
+    fn source(r: *Renamed) flitz.IconView.Source {
+        r.things.names = &r.names;
+        return .{ .context = r, .vtable = &.{ .count = number, .item = item, .rename = rename } };
+    }
+    fn number(context: *anyopaque) usize {
+        const r: *Renamed = @ptrCast(@alignCast(context));
+        return r.things.count;
+    }
+    fn item(context: *anyopaque, i: usize) error{OutOfMemory}!flitz.IconView.Item {
+        const r: *Renamed = @ptrCast(@alignCast(context));
+        const name = r.names[i];
+        return .{ .name = name, .read_only = i == 3, .stem = std.mem.findScalar(u8, name, '.') };
+    }
+    fn rename(context: *anyopaque, i: usize, name: []const u8) error{OutOfMemory}!bool {
+        const r: *Renamed = @ptrCast(@alignCast(context));
+        r.asked += 1;
+        if (std.mem.findScalar(u8, name, '/') != null) return false;
+        const new = try r.kept.allocator().dupe(u8, name);
+        r.names[i] = new;
+        switch (r.does) {
+            .keep => {},
+            // To the end.
+            .sort => {
+                const all = r.names[0..r.things.count];
+                std.mem.copyForwards([]const u8, all[i .. all.len - 1], all[i + 1 ..]);
+                all[all.len - 1] = new;
+                try r.view.itemsChanged();
+                _ = r.view.selectOnly(all.len - 1);
+            },
+            .remove_all => {
+                r.things.count = 0;
+                try r.view.itemsChanged();
+            },
+        }
+        return true;
+    }
+};
+
+test "renaming pictures" {
+    for ([_]f32{ 1, 1.5 }, [_]bool{ false, true }, [_]bool{ false, true }) |scale, rtl, multiple| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        s.headless.scale = scale;
+        app.right_to_left = rtl;
+        const window: *flitz.Window = try .create(400, 300, "test");
+        defer window.destroy();
+        const v: *flitz.IconView = try .create(&window.group, .init(0, 0, 400, 250), "");
+        const w = &v.group.widget;
+        const other: *flitz.Input = try .create(&window.group, .init(10, 260, 100, 25), "");
+        v.picture_size = 30;
+        v.name_length = 6;
+        v.multiple = multiple;
+        var r: Renamed = .{ .things = .{ .count = 30 }, .kept = .init(testing.allocator), .view = v };
+        defer r.kept.deinit();
+        for (&r.names, 0..) |*name, i| name.* = try std.fmt.allocPrint(r.kept.allocator(), "p{d}.jpg", .{i});
+        try v.setSource(r.source());
+        w.setCallback(countCall, null);
+        try window.show();
+        try s.headless.post(window, .focus_in);
+        try app.check();
+        calls = 0;
+        const click = struct {
+            fn on(setup: *Setup, view: *flitz.IconView, i: usize) !void {
+                const at = middleOf(view, i);
+                try single(setup, view.group.widget.topWindow().?, at[0], at[1], .{});
+            }
+        }.on;
+
+        // Nothing to rename.
+        try expect(w.takeFocus());
+        try press(&s, window, .f2, "");
+        try expect(v.renaming == null and v.editor == null);
+        try click(&s, v, 1);
+        try expectEqual(1, calls);
+        try press(&s, window, .f2, "");
+        try expectEqual(1, v.renaming.?);
+        const field = v.editor.?;
+        try expect(field.widget.isFocused());
+        // Without the ending, so that typing keeps that.
+        try expectText("p1", field.selected());
+        // Over the name, below the picture.
+        const plate = v.onScreen(v.plateOf(1));
+        try expect(plate.y + v.sizes.pad + v.sizes.picture <= field.widget.rect.y + 1);
+        try expect(field.widget.rect.bottom() <= plate.bottom() + v.sizes.gap);
+        try expect(v.area.view.eql(v.area.view.merge(field.widget.rect)));
+        try typeText(&s, window, "new");
+        // Drawing only the field looks like drawing all.
+        const alone = try testing.allocator.dupe(u32, window.surface.pixels);
+        defer testing.allocator.free(alone);
+        window.widget().redraw();
+        try app.check();
+        try testing.expectEqualSlices(u32, alone, window.surface.pixels);
+        try press(&s, window, .enter, "\r");
+        try expectText("new.jpg", r.names[1]);
+        try expect(v.renaming == null and !field.widget.visible() and w.isFocused());
+
+        // Escape keeps the old one, and does nothing else.
+        try press(&s, window, .f2, "");
+        try typeText(&s, window, "zzz");
+        try press(&s, window, .escape, "");
+        try expect(v.renaming == null and window.isShown());
+        try expectText("new.jpg", r.names[1]);
+        // Nothing is told if nothing has changed.
+        try press(&s, window, .f2, "");
+        try press(&s, window, .enter, "\r");
+        try expectEqual(1, r.asked);
+        try expectEqual(1, calls);
+
+        // The next ones, without the one that is read only.
+        try press(&s, window, .f2, "");
+        try press(&s, window, .tab, "\t");
+        try expectEqual(2, v.renaming.?);
+        try expectSelected(v, &.{2});
+        try expectEqual(2, calls);
+        try typeText(&s, window, "two");
+        try press(&s, window, .tab, "\t");
+        try expectEqual(4, v.renaming.?);
+        try expectText("two.jpg", r.names[2]);
+        try hold(&s, window, .tab, .{ .shift = true });
+        try expectEqual(2, v.renaming.?);
+        try expect(try v.stopRename(false));
+        try expect(!try v.startRename(3) and !try v.startRename(30));
+        // At the end there is no other.
+        try expect(try v.startRename(29));
+        try app.check();
+        try expect(v.area.view.eql(v.area.view.merge(field.widget.rect)));
+        try press(&s, window, .tab, "\t");
+        try expect(v.renaming == null and w.isFocused());
+
+        // One that cannot be used. The field stays, until the user goes elsewhere.
+        try expect(try v.startRename(5));
+        try typeText(&s, window, "a/b");
+        for ([_]flitz.event.Key{ .enter, .tab }) |key| {
+            try press(&s, window, key, "");
+            try expectEqual(5, v.renaming.?);
+            try expect(field.widget.isFocused());
+        }
+        try single(&s, window, 60, 270, .{});
+        try expect(v.renaming == null and other.widget.isFocused());
+        try expectText("p5.jpg", r.names[5]);
+        // A good one is kept then, also with a click on another item.
+        try expect(try v.startRename(5));
+        try typeText(&s, window, "five");
+        try single(&s, window, 60, 270, .{});
+        try expectText("five.jpg", r.names[5]);
+        try expect(try v.startRename(5));
+        try typeText(&s, window, "V");
+        try click(&s, v, 6);
+        try expectText("V.jpg", r.names[5]);
+        try expectEqual(6, v.current.?);
+        // A click in the field only puts the cursor there.
+        try expect(try v.startRename(5));
+        try app.check();
+        const inside = field.widget.rect;
+        try single(&s, window, inside.centerX(), inside.centerY(), .{});
+        try expectEqual(5, v.renaming.?);
+        try expectText("", field.selected());
+
+        // It waits while the window does not have the keyboard.
+        try typeText(&s, window, "x");
+        const typed = try testing.allocator.dupe(u8, field.text());
+        defer testing.allocator.free(typed);
+        try s.headless.post(window, .focus_out);
+        try app.check();
+        try expectEqual(5, v.renaming.?);
+        try s.headless.post(window, .focus_in);
+        try app.check();
+        try expect(field.widget.isFocused());
+        try expectText(typed, field.text());
+
+        // It stays with its item.
+        try v.itemsRemoved(0, 2);
+        try expectEqual(3, v.renaming.?);
+        try v.itemsInserted(1, 2);
+        try expectEqual(5, v.renaming.?);
+        try app.check();
+        try v.itemsRemoved(5, 1);
+        try expect(v.renaming == null and w.isFocused());
+        try v.itemsInserted(5, 1);
+
+        // Another order, and none at all.
+        r.does = .sort;
+        try expect(try v.startRename(7));
+        try typeText(&s, window, "last");
+        try press(&s, window, .enter, "\r");
+        try expect(v.renaming == null);
+        try expectEqual(29, v.current.?);
+        try expectText("last.jpg", r.names[29]);
+        r.does = .remove_all;
+        try expect(try v.startRename(7));
+        try typeText(&s, window, "none");
+        try press(&s, window, .tab, "\t");
+        try expect(v.renaming == null and v.count == 0);
+        try app.check();
+    }
+}
+
+test "renaming what has a long name, or none, or is hidden" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
+    defer window.destroy();
+    const v: *flitz.IconView = try .create(&window.group, .init(0, 0, 300, 200), "");
+    v.picture_size = 30;
+    v.name_length = 6;
+    const names = [_][]const u8{ "A name that has no room below its picture", "\u{e4}\u{f6}", "" };
+    var things: Renamed = .{ .things = .{ .count = 3 }, .kept = .init(testing.allocator), .view = v };
+    defer things.kept.deinit();
+    @memcpy(things.names[0..3], &names);
+    try v.setSource(things.source());
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    for (0..3) |i| {
+        try expect(try v.startRename(i));
+        try app.check();
+        const r = v.editor.?.widget.rect;
+        try expect(v.area.view.eql(v.area.view.merge(r)));
+        try expect(if (i == 0) v.sizes.plate.w + 50 < r.w else r.w == v.sizes.plate.w);
+        try expectText(names[i], v.editor.?.selected());
+    }
+    // What was typed is not lost when it is hidden.
+    try typeText(&s, window, "typed");
+    v.group.widget.hide();
+    try app.check();
+    try expectText("typed", things.names[2]);
+    v.group.widget.show();
+    // Without names there is nothing to edit.
+    v.names = false;
+    v.group.widget.relayout();
+    try expect(!try v.startRename(1));
+    v.names = true;
+    v.group.widget.deactivate();
+    try expect(!try v.startRename(1));
+    v.group.widget.activate();
+    try expect(try v.startRename(1));
+    v.names = false;
+    v.group.widget.relayout();
+    try app.check();
+    try expect(v.renaming == null);
+    v.names = true;
+    // There are fewer now. The program is not asked for one that is gone.
+    try expect(try v.startRename(2));
+    try typeText(&s, window, "more");
+    const times = things.asked;
+    things.things.count = 1;
+    try v.itemsChanged();
+    try expect(v.renaming == null and try v.stopRename(true));
+    try expectEqual(times, things.asked);
+}

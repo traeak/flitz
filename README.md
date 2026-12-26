@@ -828,7 +828,21 @@ try view.setSource(.{ .context = &data, .vtable = &.{ .count = count, .item = it
 - With `dragging` the selected items can be dragged to other widgets and programs, see [Drag and drop](#drag-and-drop).
 - Call `itemsInserted`, `itemsRemoved` or `itemsChanged` when there are other items. When the size of the view changes, what was
   seen stays in view.
-- Names cannot be edited in place, and items cannot be put elsewhere with the mouse.
+- Items cannot be put elsewhere with the mouse.
+
+The user can rename the items if the source has a `rename`, which keeps the new name or returns false if it cannot be used:
+
+```zig
+fn rename(context: *anyopaque, i: usize, name: []const u8) error{OutOfMemory}!bool { ... }
+```
+
+- F2 opens a field over the name of the current item, and so does `startRename`. Enter keeps the name and escape does not. Tab
+  goes on to the next item, and with shift to the one before.
+- After a click somewhere else the name is kept, too, but is lost if `rename` returns false. If the user goes to another
+  program the field stays open.
+- With `stem` only a part of the name is selected at first, such as what is before the ".jpg" of a file. An item that is
+  `read_only` keeps its name.
+- `rename` may add, remove or sort items. After sorting call `itemsChanged`, and `selectOnly` with the new place.
 
 See examples/icons.zig, which can also show the pictures in a directory.
 

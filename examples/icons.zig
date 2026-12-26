@@ -5,6 +5,7 @@
 
 //! Pictures with their names. Those of a directory: zig build run-icons -- ~/Pictures
 //! They are read one after the other, so the window can be used meanwhile. A double click shows one of them.
+//! F2 renames one that is drawn here, but no files.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -24,19 +25,27 @@ var large: *flitz.PictureView = undefined;
 var arena: std.mem.Allocator = undefined;
 
 /// Of files, or else of the pictures that are drawn here.
-var names: []const []const u8 = &.{};
+var names: [][]const u8 = &.{};
 var directory: ?[]const u8 = null;
 
 /// Files that are still to be read, the most urgent one at the end.
 var waiting: std.ArrayList(usize) = .empty;
 
-const source: flitz.IconView.Source = .{ .context = @ptrCast(&names), .vtable = &.{ .count = count, .item = item, .picture = picture } };
+const source: flitz.IconView.Source = .{ .context = @ptrCast(&names), .vtable = &.{ .count = count, .item = item, .picture = picture, .rename = rename } };
 
 fn count(_: *anyopaque) usize {
     return names.len;
 }
 fn item(_: *anyopaque, i: usize) error{OutOfMemory}!flitz.IconView.Item {
-    return .{ .name = names[i] };
+    return .{ .name = names[i], .read_only = directory != null };
+}
+fn rename(_: *anyopaque, i: usize, name: []const u8) error{OutOfMemory}!bool {
+    const new = std.mem.trim(u8, name, " ");
+    // All of them have different names, as files do.
+    for (names, 0..) |other, k| if (k != i and std.mem.eql(u8, other, new)) return false;
+    if (new.len == 0) return false;
+    names[i] = try arena.dupe(u8, new);
+    return true;
 }
 fn picture(_: *anyopaque, i: usize) error{OutOfMemory}!?flitz.image.Image {
     if (directory == null) {

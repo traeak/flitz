@@ -9,6 +9,8 @@
 //!
 //! It remembers which items are selected by their numbers, so it has to know when items come and go: see itemsInserted(),
 //! itemsRemoved() and itemsChanged().
+//!
+//! If the source has a "rename" the user can edit the names in place.
 
 const std = @import("std");
 const app = @import("app.zig");
@@ -17,12 +19,14 @@ const Event = event.Event;
 const Canvas = @import("Canvas.zig");
 const Color = @import("color.zig").Color;
 const Group = @import("Group.zig");
+const Input = @import("Input.zig");
 const ScrollArea = @import("ScrollArea.zig");
 const Scrollbar = @import("Scrollbar.zig");
 const Style = @import("Style.zig");
 const Symbol = @import("Symbol.zig");
 const Tooltip = @import("Tooltip.zig");
 const Widget = @import("Widget.zig");
+const boxes = @import("boxes.zig");
 const images = @import("image.zig");
 const label_text = @import("label.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
@@ -31,6 +35,8 @@ const IconView = @This();
 const Error = Widget.Error;
 
 pub var default_style: Style = .{ .parent = &Style.default };
+/// The field in which a name is edited. A thin box leaves room for the text.
+pub var editor_style: Style = .{ .parent = &Input.default_style, .box = &boxes.border.symbol };
 
 pub const Item = struct {
     /// Only has to be valid until the next item is asked for. There are no @ codes in it.
@@ -42,6 +48,11 @@ pub const Item = struct {
     text_color: ?Color = null,
     /// If empty a name that is too long for its place is shown.
     tooltip: []const u8 = "",
+    /// The user cannot rename it.
+    read_only: bool = false,
+    /// So many bytes of the name are selected when the user begins to rename it, such as those before the ".jpg" of a file. Null
+    /// is for all.
+    stem: ?usize = null,
 };
 
 pub const Source = struct {
@@ -55,6 +66,9 @@ pub const Source = struct {
         /// was out of sight for a while. The picture only has to be valid until the next call. If reading it takes long return null
         /// and call setPicture() later.
         picture: ?*const fn (*anyopaque, usize) Error!?images.Image = null,
+        /// The user has changed the name of an item. Keep it, or return false if it cannot be used; then the field stays
+        /// open. The text is gone afterwards. This may add and remove items, but not destroy the view.
+        rename: ?*const fn (*anyopaque, item: usize, name: []const u8) Error!bool = null,
     };
 };
 
@@ -134,6 +148,12 @@ pictures: std.AutoHashMapUnmanaged(usize, ?Kept) = .empty,
 /// The size of a picture on the screen. If it changes they are asked for again.
 picture_pixels: i32 = 0,
 wanted_in_view: ?usize = null,
+/// The item that is being renamed. See startRename() and stopRename().
+renaming: ?usize = null,
+/// Made for the first one.
+editor: ?*Input = null,
+/// Long names get more room than their items have.
+editor_width: i32 = 0,
 /// What stays in view when the number of columns changes, if it was not scrolled since then.
 anchor: ?struct { item: usize, offset: i32, y: i32 } = null,
 push: enum { nothing, hold, select, band } = .nothing,
@@ -186,6 +206,7 @@ fn destroy(w: *Widget) void {
 
 /// Selects nothing. The source has to stay valid as long as it is used.
 pub fn setSource(v: *IconView, source: ?Source) Error!void {
+    v.closeEditor();
     v.source = source;
     v.current = null;
     v.selection.unsetAll();
@@ -211,6 +232,7 @@ fn setCount(v: *IconView, n: usize) Error!void {
     if (v.wanted_in_view) |item| if (n <= item) {
         v.wanted_in_view = null;
     };
+    if (v.renaming) |item| if (n <= item) v.closeEditor();
     v.anchor = null;
     v.group.widget.relayout();
     v.group.widget.redraw();
@@ -229,7 +251,7 @@ pub fn itemsInserted(v: *IconView, at: usize, n: usize) Error!void {
         v.selection.setValue(i + n, v.selection.isSet(i));
     }
     v.selection.setRangeValue(.{ .start = start, .end = start + n }, false);
-    for ([_]*?usize{ &v.current, &v.wanted_in_view }) |of| if (of.*) |*item| if (start <= item.*) {
+    for ([_]*?usize{ &v.current, &v.wanted_in_view, &v.renaming }) |of| if (of.*) |*item| if (start <= item.*) {
         item.* += n;
     };
     try v.setCount(old + n);
@@ -249,6 +271,9 @@ pub fn itemsRemoved(v: *IconView, at: usize, n: usize) Error!void {
     if (v.wanted_in_view) |item| if (start <= item) {
         v.wanted_in_view = if (start + gone <= item) item - gone else null;
     };
+    if (v.renaming) |item| if (start + gone <= item) {
+        v.renaming = item - gone;
+    } else if (start <= item) v.closeEditor();
     try v.setCount(old - gone);
 }
 
@@ -393,6 +418,171 @@ pub fn selectedText(v: *const IconView, gpa: std.mem.Allocator) Error![]u8 {
     return out.toOwnedSlice(gpa);
 }
 
+// Renaming
+
+/// Opens a field for the name of an item and scrolls to it. False if it cannot be renamed, or if a name that is being
+/// edited now cannot be used. The item becomes the current one, but this does not call back.
+pub fn startRename(v: *IconView, item: usize) Error!bool {
+    if (!try v.stopRename(true)) return false;
+    const s = v.source orelse return false;
+    const w = &v.group.widget;
+    if (s.vtable.rename == null or !v.names or !w.reallyActive()) return false;
+    try v.layoutNow();
+    if (v.shown() <= item) return false;
+    const known = try s.vtable.item(s.context, item);
+    if (known.read_only) return false;
+    const i = try v.makeEditor();
+    try i.setText(known.name);
+    var stem = @min(known.stem orelse known.name.len, known.name.len);
+    // Not a part of a character.
+    while (stem < known.name.len and known.name[stem] & 0xc0 == 0x80) stem += 1;
+    // With some room for typing.
+    v.editor_width = (try i.widget.measure()).h + @as(i32, @intFromFloat(@ceil(try app.fonts.width(i.widget.style.get(.text_font), i.widget.style.get(.text_size), i.text()))));
+    v.renaming = item;
+    if (v.multiple) v.setCurrent(item) else _ = v.selectOnly(item);
+    v.show(item);
+    i.widget.show();
+    if (i.widget.takeFocus()) app.setPendingCallback(&i.widget);
+    // After that, as a key has moved the focus there, which selects all of it.
+    i.select(stem, 0);
+    return true;
+}
+
+/// Closes the field, after giving a changed name to the source if it is to be kept. False if the source did not take it;
+/// then the field stays open. True if nothing was being renamed.
+pub fn stopRename(v: *IconView, keep: bool) Error!bool {
+    const item = v.renaming orelse return true;
+    const i = v.editor.?;
+    if (keep and i.widget.flags.changed) if (v.source) |s| if (s.vtable.rename) |rename| {
+        _ = app.cancelPendingCallback(&i.widget);
+        const text = try app.gpa.dupe(u8, i.text());
+        defer app.gpa.free(text);
+        if (!try rename(s.context, item, text)) {
+            if (v.renaming == null) return true;
+            i.select(i.text().len, 0);
+            if (i.widget.isFocused()) app.setPendingCallback(&i.widget);
+            return false;
+        }
+    };
+    v.closeEditor();
+    return true;
+}
+
+/// The user does something else. What the source does not take is lost.
+fn leaveEditor(v: *IconView) Error!void {
+    if (!try v.stopRename(true)) v.closeEditor();
+}
+
+fn closeEditor(v: *IconView) void {
+    if (v.renaming == null) return;
+    v.renaming = null;
+    const w = &v.editor.?.widget;
+    _ = app.cancelPendingCallback(w);
+    if (app.focus() == w) app.setFocus(&v.group.widget);
+    w.hide();
+    v.group.widget.redraw();
+}
+
+fn makeEditor(v: *IconView) Error!*Input {
+    if (v.editor) |i| return i;
+    const i: *Input = try .create(&v.group, .{}, "");
+    i.widget.vtable = &editor_vtable;
+    i.widget.style = &editor_style;
+    i.widget.flags.tab_to_focus = false;
+    i.widget.when = .{ .release = true };
+    i.widget.setCallback(editorLeft, v);
+    i.widget.flags.invisible = true;
+    v.editor = i;
+    return i;
+}
+
+/// The focus has gone somewhere else.
+fn editorLeft(_: *Widget, data: ?*anyopaque) void {
+    const v: *IconView = @ptrCast(@alignCast(data.?));
+    // The user has gone to another program, and may come back.
+    if (app.focus() == null) return;
+    v.leaveEditor() catch |err| app.fail(err);
+}
+
+const editor_vtable: Widget.VTable = v: {
+    var v = Input.vtable;
+    v.handle = handleEditor;
+    break :v v;
+};
+
+fn handleEditor(w: *Widget, e: Event) bool {
+    if (e == .key) if (from(&w.parent.?.widget).handleEditorKey() catch |err| {
+        app.fail(err);
+        return true;
+    }) return true;
+    const used = Input.vtable.handle(w, e);
+    // Or else the arrows would go on to the next widget.
+    return used or (e == .key and switch (app.current.key) {
+        .up, .down, .left, .right, .home, .end, .page_up, .page_down => true,
+        else => false,
+    });
+}
+
+/// The keys that end it.
+fn handleEditorKey(v: *IconView) Error!bool {
+    const item = v.renaming orelse return false;
+    const m = app.current.modifiers;
+    const key = app.current.key;
+    if (key != .escape and key != .none) v.show(item);
+    if (m.ctrl or m.alt or m.meta) return false;
+    switch (key) {
+        .escape => v.closeEditor(),
+        .enter, .keypad_enter => _ = try v.stopRename(true),
+        .tab => try v.renameNext(m.shift),
+        else => return false,
+    }
+    return true;
+}
+
+/// The next item that can be renamed, or the one before. This may call back, so do nothing after it.
+fn renameNext(v: *IconView, back: bool) Error!void {
+    const place = v.renaming.?;
+    if (!try v.stopRename(true)) return;
+    try v.layoutNow();
+    const s = v.source orelse return;
+    // This may have put the item elsewhere.
+    var item = v.current orelse place;
+    // Not through a million that are read only.
+    for (0..1000) |_| {
+        if (back and item == 0) return;
+        item = if (back) item - 1 else item + 1;
+        if (v.shown() <= item) return;
+        if ((try s.vtable.item(s.context, item)).read_only) continue;
+        const changed = v.selectOnly(item);
+        _ = try v.startRename(item);
+        if (changed) v.tellAndFinish();
+        return;
+    }
+}
+
+/// Over the name, and in the view if there is room for it.
+fn placeEditor(v: *IconView) void {
+    const item = v.renaming orelse return;
+    if (v.shown() <= item or v.sizes.line == 0) return v.closeEditor();
+    const w = &v.editor.?.widget;
+    const plate = v.onScreen(v.plateOf(item));
+    const view = v.area.view;
+    const inside = w.style.get(.box).inset(w.flags, .sized(1000, 1000));
+    const h = v.sizes.line + 1000 - inside.h;
+    const wide = @min(@max(plate.w, v.editor_width), view.w);
+    const x = @max(view.x, @min(plate.centerX() - @divTrunc(wide, 2), view.right() - wide));
+    const r: Rectangle = .init(x, plate.bottom() - v.sizes.pad - v.sizes.line - @divTrunc(1000 - inside.h, 2), wide, h);
+    if (r.eql(w.rect)) return;
+    w.rect = r;
+    w.layout_damage.contents = true;
+}
+
+fn editorAtMouse(v: *const IconView) ?*Widget {
+    if (v.renaming == null or !Widget.eventInside(v.area.view)) return null;
+    const w = &v.editor.?.widget;
+    return if (Widget.eventInside(w.rect)) w else null;
+}
+
 // Places
 
 /// Scrolls no more than needed to show this item.
@@ -500,6 +690,7 @@ fn layout(w: *Widget) Error!void {
     }
     if (v.anchor) |*t| t.y = a.y;
     w.redraw();
+    v.placeEditor();
     try v.group.layoutChildren();
 }
 
@@ -570,10 +761,14 @@ fn handleEvent(v: *IconView, e: Event) app.Error!bool {
     switch (e) {
         .focus, .unfocus => {
             w.redraw();
+            // The window has got the keyboard back.
+            if (e == .focus and v.renaming != null) if (v.editor.?.widget.takeFocus()) app.setPendingCallback(&v.editor.?.widget);
             return true;
         },
+        .dnd_drag => return if (v.editorAtMouse()) |i| i.send(e) else Widget.handleDefault(w, e),
         .focus_change => return true,
         .enter, .move => {
+            if (v.editorAtMouse()) |i| if (i.send(e)) return true;
             if (a.send(e)) return true;
             _ = Widget.handleDefault(w, e);
             try v.showTooltip();
@@ -582,7 +777,10 @@ fn handleEvent(v: *IconView, e: Event) app.Error!bool {
         .mouse_wheel => return a.send(e) or a.turn(app.current.dx, app.current.dy),
         .push => {
             if (w.isPushed()) return true;
+            if (v.editorAtMouse()) |i| return i.send(e);
             if (!Widget.eventInside(a.view)) return a.send(e);
+            // Before the click selects something, as this may change the items.
+            try v.leaveEditor();
             try v.layoutNow();
             try v.pushed();
             return true;
@@ -625,7 +823,10 @@ fn handleEvent(v: *IconView, e: Event) app.Error!bool {
             return true;
         },
         .show, .hide, .activate, .deactivate => {
-            if (e == .hide or e == .deactivate) v.stopBand();
+            if (e == .hide or e == .deactivate) {
+                v.stopBand();
+                try v.leaveEditor();
+            }
             return Group.handleWidget(w, e);
         },
         else => return Widget.handleDefault(w, e),
@@ -757,6 +958,8 @@ fn moveBand(v: *IconView) app.Error!void {
 
 fn handleKey(v: *IconView) app.Error!bool {
     const w = &v.group.widget;
+    // The field did not want the key.
+    if (v.renaming != null) return false;
     const m = app.current.modifiers;
     const key = app.current.key;
     try v.layoutNow();
@@ -784,6 +987,7 @@ fn handleKey(v: *IconView) app.Error!bool {
         return true;
     }
     if (m.alt or m.meta or v.shown() == 0) return false;
+    if (key == .f2) return if (m.ctrl or m.shift) false else if (v.current) |item| v.startRename(item) else false;
     const last = v.shown() - 1;
     const n = v.columns;
     const page = n * @as(usize, @intCast(@max(1, @divTrunc(v.area.view.h, v.sizes.cell().h))));
@@ -867,6 +1071,12 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
         try c.pushClip(v.area.view);
         defer c.popClip();
         try v.drawItems(c);
+    }
+    if (v.editor) |i| {
+        try c.pushClip(v.area.view);
+        defer c.popClip();
+        if (own) i.widget.damage = .{ .all = true, .expose = true };
+        if (i.widget.damage.any()) try Group.drawChild(&i.widget, c);
     }
     try v.area.draw(c, own);
 }
