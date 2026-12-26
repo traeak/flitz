@@ -15,6 +15,7 @@ const Input = @import("Input.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
 const boxes = @import("boxes.zig");
+const items = @import("items.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const TagInput = @This();
 
@@ -347,17 +348,8 @@ fn drawTag(t: *const TagInput, c: *Canvas, index: usize) Error!void {
         const y = @as(f32, @floatFromInt(r.y)) + (@as(f32, @floatFromInt(r.h)) - m.ascent - m.descent) / 2 + m.ascent;
         try c.drawTextLine(text, @floatFromInt(x), @round(y));
     }
-    const saved = c.line;
-    defer c.line = saved;
-    c.line = .{ .width = @max(1, w.style.get(.text_size) / 9) };
-    const size: f32 = @floatFromInt(crossSize(w));
-    const x = @as(f32, @floatFromInt(cross.x)) + (@as(f32, @floatFromInt(cross.w)) - size) / 2;
-    const y = @as(f32, @floatFromInt(cross.y)) + (@as(f32, @floatFromInt(cross.h)) - size) / 2;
-    for ([_][4]f32{ .{ x, y, x + size, y + size }, .{ x, y + size, x + size, y } }) |p| {
-        try c.addVertex(p[0], p[1]);
-        try c.addVertex(p[2], p[3]);
-        try c.strokePath();
-    }
+    c.size = w.style.get(.text_size);
+    try items.drawCross(c, cross, crossSize(w));
 }
 
 // Events

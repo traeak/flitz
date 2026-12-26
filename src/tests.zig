@@ -1535,6 +1535,13 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     icons.wanted_rows = 1;
     var things: Things = .{ .count = 9 };
     try icons.setSource(things.source());
+    const documents: *flitz.TabGroup = try .create(g, .{});
+    documents.keeps_width = true;
+    var closer: TabCloser = .{};
+    documents.closing = closer.closing();
+    for ([_][]const u8{ "One text", "Another text", "And a third one that is long" }) |name| {
+        _ = try flitz.Button.create(&documents.group, .{}, name);
+    }
     const belongs: *flitz.Label = try .create(g, "Belongs to it", &check.widget);
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
     const cells = [_]flitz.layout.Cell{
@@ -1559,6 +1566,7 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(periods),
         fixed(viewer),
         fixed(icons),
+        fixed(documents),
         fixed(leads),
         fixed(help),
         fixed(digits),
@@ -2264,6 +2272,426 @@ test "tabs" {
     t.group.clear();
     try app.check();
     try expectEqual(null, t.value());
+}
+
+/// What the user wanted to close, for a TabGroup.
+const TabCloser = struct {
+    does: enum { nothing, card, card_and_focus, group, before } = .card,
+    asked: usize = 0,
+    last: ?*flitz.Widget = null,
+    fixed_card: ?*flitz.Widget = null,
+
+    fn closing(k: *TabCloser) flitz.TabGroup.Closing {
+        return .{ .context = k, .close = close, .accepts = accepts };
+    }
+    fn close(context: *anyopaque, t: *flitz.TabGroup, card: *flitz.Widget) app.Error!void {
+        const k: *TabCloser = @ptrCast(@alignCast(context));
+        k.asked += 1;
+        k.last = card;
+        switch (k.does) {
+            .nothing => {},
+            .card => card.destroy(),
+            // As if the window gets the focus back after a question.
+            .card_and_focus => {
+                card.destroy();
+                app.setFocus(&t.group.widget);
+            },
+            .group => t.group.widget.destroy(),
+            // All in front of it, too.
+            .before => while (true) {
+                const first = t.group.children.items[0];
+                first.destroy();
+                if (first == card) break;
+            },
+        }
+    }
+    fn accepts(context: *anyopaque, card: *flitz.Widget) bool {
+        const k: *TabCloser = @ptrCast(@alignCast(context));
+        return card != k.fixed_card;
+    }
+};
+
+/// The tabs in a window of their own, each with a field.
+fn manyTabs(window: *flitz.Window, n: usize) !*flitz.TabGroup {
+    const t: *flitz.TabGroup = try .create(&window.group, .init(0, 0, 300, 120));
+    for (0..n) |i| {
+        const card: *flitz.Group = try .create(&t.group, .{}, "");
+        // Of different widths.
+        const name = "Tab number one of them all"[0 .. 3 + i * 7 % 17];
+        card.widget.label = name;
+        const field: *flitz.Input = try .create(card, .{}, "");
+        try card.setLayout(flitz.layout.column(&.{fixed(field)}), .{});
+    }
+    return t;
+}
+fn tabPlace(t: *const flitz.TabGroup, card: *const flitz.Widget) !flitz.Rectangle {
+    var it = try t.tabs();
+    while (try it.next()) |tab| if (tab[0] == card) return tab[1];
+    return error.TestUnexpectedResult;
+}
+fn pushMiddle(s: *Setup, window: *flitz.Window, r: flitz.Rectangle, button: flitz.event.Button) !void {
+    app.current.is_click = false;
+    try moveTo(s, window, r.centerX(), r.centerY());
+    for ([_]bool{ true, false }) |down| {
+        try s.headless.post(window, .{ .button = .{ .at = .{ .x = r.centerX(), .y = r.centerY() }, .button = button, .down = down, .time_ms = 0 } });
+        try app.check();
+    }
+}
+
+test "tabs that keep their width" {
+    for ([_]bool{ false, true }) |rtl| for ([_]bool{ false, true }) |at_bottom| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        app.setRightToLeft(rtl);
+        const window: *flitz.Window = try .create(300, 120, "test");
+        defer window.destroy();
+        const t = try manyTabs(window, 12);
+        const w = &t.group.widget;
+        t.at_bottom = at_bottom;
+        const all = t.group.children.items;
+        const wide = try w.measure();
+        t.keeps_width = true;
+        const less = try w.measure();
+        try expect(less.w < wide.w and less.h == wide.h);
+        try window.show();
+        try s.headless.post(window, .focus_in);
+        try app.check();
+        // Each of them can be brought to where it is seen, with all of its width.
+        for ([_]usize{ 5, 11, 0, 7, 6, 1, 10 }) |i| {
+            t.setCurrent(all[i]);
+            try app.check();
+            const seen = (try t.tabs()).view();
+            const r = try tabPlace(t, all[i]);
+            try expectEqual(r, r.intersect(seen));
+            try expectEqual(try t.tabWidth(all[i]), r.w);
+            try expect((try t.tabs()).arrow().intersect(seen).isEmpty());
+        }
+        // Also one that is new, and gets the focus from the old one.
+        t.setCurrent(all[0]);
+        try app.check();
+        try expect(all[0].takeFocus());
+        const added: *flitz.Group = try .create(&t.group, .{}, "Added");
+        const its_field: *flitz.Input = try .create(added, .{}, "");
+        t.setCurrent(&added.widget);
+        try app.check();
+        const new_place = try tabPlace(t, &added.widget);
+        try expectEqual(new_place, new_place.intersect((try t.tabs()).view()));
+        try expect(t.current() == &added.widget and its_field.widget.isFocused());
+        // But not if it stays behind.
+        const kept_offset = t.offset;
+        t.setCurrent(all[11]);
+        try app.check();
+        added.widget.destroy();
+        const behind: *flitz.Group = try .create(&t.group, .{}, "Behind");
+        try wheel(&s, window, 100, (try t.tabs()).y + 8, -1000);
+        try expect(0 < kept_offset and t.offset == 0 and t.value() == 11);
+        behind.widget.destroy();
+        try app.check();
+        try expect(t.offset == 0 and t.value() == 11);
+        // The hints.
+        const saved = flitz.Tooltip.delay;
+        defer flitz.Tooltip.delay = saved;
+        flitz.Tooltip.delay = 0;
+        var closer: TabCloser = .{};
+        t.closing = closer.closing();
+        t.group.children.items[1].tooltip = "hint";
+        t.setCurrent(t.group.children.items[1]);
+        try app.check();
+        const hinted = try tabPlace(t, t.group.children.items[1]);
+        const its_cross = t.crossOf(t.group.children.items[1], hinted);
+        const its_arrow = (try t.tabs()).arrow();
+        const text_x = if (rtl) hinted.right() - 12 else hinted.x + 12;
+        for ([_][2]i32{ .{ text_x, hinted.centerY() }, .{ its_cross.centerX(), its_cross.centerY() }, .{ its_arrow.centerX(), its_arrow.centerY() } }, [_][]const u8{ "hint", flitz.TabGroup.close_text, flitz.TabGroup.more_text }, 0..) |p, wanted, i| {
+            try moveTo(&s, window, p[0], p[1]);
+            try testing.expectEqualStrings(wanted, tipText().?);
+            try expectEqual(i == 1, t.hovered != null);
+        }
+        t.closing = null;
+        // The wheel scrolls them, but not further than they go, and not away from the user when the card changes.
+        t.setCurrent(all[0]);
+        try app.check();
+        try expectEqual(0, t.offset);
+        const y = (try t.tabs()).y + 8;
+        try wheel(&s, window, 100, y, 1);
+        try expect(0 < t.offset and t.value() == 0);
+        const offset = t.offset;
+        all[0].relayout();
+        try app.check();
+        try expectEqual(offset, t.offset);
+        try wheel(&s, window, 100, y, 1000);
+        const last = try tabPlace(t, all[11]);
+        const seen = (try t.tabs()).view();
+        try expectEqual(last, last.intersect(seen));
+        try wheel(&s, window, 100, y, -1000);
+        try expectEqual(0, t.offset);
+        // The menu has all of them.
+        calls = 0;
+        w.setCallback(countCall, null);
+        const arrow = (try t.tabs()).arrow();
+        const Chooser = struct {
+            var setup: *Setup = undefined;
+            var win: *flitz.Window = undefined;
+            var marked: usize = 0;
+            var rows: usize = 0;
+            var key: enum { down, escape, destroy } = .down;
+            fn act(data: ?*anyopaque) void {
+                const g: *flitz.TabGroup = @ptrCast(@alignCast(data.?));
+                const m = &flitz.Popup.active.?.menu.group;
+                rows = m.children.items.len;
+                for (m.children.items, 0..) |item, i| if (item.flags.state) {
+                    marked = i;
+                };
+                // It is no card.
+                std.debug.assert(rows == g.group.children.items.len);
+                switch (key) {
+                    .down => for ([_]flitz.event.Key{ .down, .enter }) |k| post(k),
+                    .escape => post(.escape),
+                    .destroy => g.group.widget.destroy(),
+                }
+            }
+            fn post(k: flitz.event.Key) void {
+                setup.headless.post(win, .{ .key = .{ .key = k, .down = true, .text = "" } }) catch unreachable;
+            }
+        };
+        Chooser.setup = &s;
+        Chooser.win = window;
+        t.setCurrent(all[3]);
+        for ([_]@TypeOf(Chooser.key){ .down, .escape, .destroy }) |key| {
+            Chooser.key = key;
+            try app.check();
+            try app.addTimeout(0.01, .{ .function = Chooser.act, .data = t });
+            try mouse(&s, window, arrow.centerX(), arrow.centerY(), true);
+            try mouse(&s, window, arrow.centerX(), arrow.centerY(), false);
+            try expectEqual(null, flitz.Popup.active);
+            try expectEqual(12, Chooser.rows);
+            if (key == .destroy) break;
+            try expectEqual(@as(usize, if (key == .down) 3 else 4), Chooser.marked);
+            try expectEqual(4, t.value().?);
+            try expectEqual(1, calls);
+        }
+        try expectEqual(0, window.group.children.items.len);
+    };
+}
+
+test "closing tabs" {
+    for ([_]bool{ false, true }) |rtl| for ([_]f32{ 1, 1.25, 1.5, 2 }) |scale| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        s.headless.scale = scale;
+        app.setRightToLeft(rtl);
+        const window: *flitz.Window = try .create(300, 120, "test");
+        defer window.destroy();
+        const t = try manyTabs(window, 8);
+        const w = &t.group.widget;
+        t.keeps_width = true;
+        t.at_bottom = scale == 1 or scale == 1.5;
+        var closer: TabCloser = .{ .does = .nothing };
+        t.closing = closer.closing();
+        calls = 0;
+        w.setCallback(countCall, null);
+        try window.show();
+        try s.headless.post(window, .focus_in);
+        try app.check();
+        const all = t.group.children.items;
+        closer.fixed_card = all[1];
+        // Those that cannot be closed have none.
+        try expect(t.crossOf(all[1], try tabPlace(t, all[1])).isEmpty());
+        try pushMiddle(&s, window, try tabPlace(t, all[1]), .middle);
+        try expect(closer.asked == 0 and t.value() == 1);
+        t.setCurrent(all[2]);
+        try app.check();
+        calls = 0;
+        const place = try tabPlace(t, all[2]);
+        const cross = t.crossOf(all[2], place);
+        try expect(!cross.isEmpty() and cross.eql(cross.intersect(place)));
+        try expect(if (rtl) cross.x == place.x else cross.right() == place.right());
+        // Something is drawn in its middle, on every screen.
+        const x: u32 = @intFromFloat((@as(f32, @floatFromInt(cross.x)) + @as(f32, @floatFromInt(cross.w)) / 2) * scale);
+        const y: u32 = @intFromFloat((@as(f32, @floatFromInt(cross.y)) + @as(f32, @floatFromInt(cross.h)) / 2) * scale);
+        try expect(window.surface.at(x, y) != window.surface.at(@intFromFloat(@as(f32, @floatFromInt(cross.x + 1)) * scale), y));
+        // The program may refuse. The tab stays as it is, and a release elsewhere does nothing.
+        try pushMiddle(&s, window, cross, .left);
+        try expect(closer.asked == 1 and closer.last == all[2] and calls == 0 and t.value() == 2);
+        app.current.is_click = false;
+        try mouse(&s, window, cross.centerX(), cross.centerY(), true);
+        try moveTo(&s, window, 150, 90);
+        try mouse(&s, window, 150, 90, false);
+        try expectEqual(1, closer.asked);
+        // The next one comes to the front, and gets the focus that was in the old one.
+        closer.does = if (rtl) .card else .card_and_focus;
+        const field = all[2].asGroup().?.children.items[0];
+        try expect(field.takeFocus());
+        const following = all[3];
+        try pushMiddle(&s, window, cross, .left);
+        try expect(t.current() == following and following.visible() and following.containsOptional(app.focus()));
+        try expectEqual(7, t.group.children.items.len);
+        // One behind does not change what is in front.
+        closer.does = .card;
+        const other = t.group.children.items[0];
+        t.offset = 0;
+        w.redraw();
+        try app.check();
+        try pushMiddle(&s, window, try tabPlace(t, other), .middle);
+        try expect(t.current() == following and closer.last == other and t.group.children.items.len == 6);
+        // The last one: then it is the one before.
+        const end = t.group.children.items[5];
+        const before = t.group.children.items[4];
+        t.setCurrent(end);
+        try app.check();
+        try expect(w.takeFocus());
+        app.setFocus(w);
+        try press(&s, window, .delete, "");
+        try expect(closer.last == end and t.current() == before and w.isFocused());
+        // Several at once, and then all with the group.
+        closer.does = .before;
+        try press(&s, window, .delete, "");
+        try app.check();
+        try expectEqual(0, t.group.children.items.len);
+        try expectEqual(null, t.value());
+        const again = try manyTabs(window, 3);
+        closer.does = .group;
+        again.closing = closer.closing();
+        try app.check();
+        const first = again.group.children.items[0];
+        try pushMiddle(&s, window, try tabPlace(again, first), .middle);
+        try expectEqual(1, window.group.children.items.len);
+        // No room for a cross in narrow ones.
+        closer.does = .card;
+        const narrow = try manyTabs(window, 30);
+        narrow.closing = closer.closing();
+        try app.check();
+        for (narrow.group.children.items) |card| try expect(narrow.crossOf(card, try tabPlace(narrow, card)).isEmpty());
+        const chosen = narrow.group.children.items[9];
+        try pushMiddle(&s, window, try tabPlace(narrow, chosen), .left);
+        try expect(narrow.current() == chosen);
+    };
+}
+
+test "moving tabs" {
+    for ([_]bool{ false, true }) |rtl| for ([_]bool{ false, true }) |keeps_width| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        app.setRightToLeft(rtl);
+        const window: *flitz.Window = try .create(300, 120, "test");
+        defer window.destroy();
+        const t = try manyTabs(window, 5);
+        const w = &t.group.widget;
+        t.keeps_width = keeps_width;
+        w.setCallback(countCall, null);
+        try window.show();
+        try s.headless.post(window, .focus_in);
+        try app.check();
+        const total = (try t.tabs()).total + 40;
+        window.widget().resize(.sized(total, 120));
+        w.resize(.sized(total, 120));
+        try app.check();
+        var first: [5]*flitz.Widget = undefined;
+        @memcpy(&first, t.group.children.items);
+        // Not if it is not allowed.
+        const from_place = try tabPlace(t, first[1]);
+        const end_place = try tabPlace(t, first[4]);
+        app.current.is_click = false;
+        try mouse(&s, window, from_place.centerX(), from_place.centerY(), true);
+        try moveTo(&s, window, end_place.centerX(), end_place.centerY());
+        try mouse(&s, window, end_place.centerX(), end_place.centerY(), false);
+        try testing.expectEqualSlices(*flitz.Widget, &first, t.group.children.items);
+        try expectEqual(4, t.value().?);
+        t.moving = true;
+        // Type into it, then move it: the field keeps the focus.
+        t.setCurrent(first[1]);
+        try app.check();
+        const field = first[1].asGroup().?.children.items[0];
+        try expect(field.takeFocus());
+        calls = 0;
+        app.current.is_click = false;
+        const y = from_place.centerY();
+        try mouse(&s, window, from_place.centerX(), y, true);
+        // Pixel by pixel to the end and back. It only goes one way, though the tabs have different widths.
+        var changes: usize = 0;
+        var place: usize = 1;
+        const onward: i32 = if (rtl) -1 else 1;
+        for ([_]i32{ onward, -onward }) |step| {
+            for (0..@as(usize, @intCast(total)) * @as(usize, if (step == onward) 1 else 2)) |_| {
+                try moveTo(&s, window, app.current.x + step, y);
+                // Also when the mouse does not move.
+                for (0..2) |_| {
+                    const now = t.indexOf(first[1]).?;
+                    if (now != place) {
+                        try expect(if (step == onward) now == place + 1 else now + 1 == place);
+                        changes += 1;
+                        place = now;
+                    }
+                    try moveTo(&s, window, app.current.x, y);
+                }
+            }
+            try expectEqual(@as(usize, if (step == onward) 4 else 0), place);
+        }
+        try expectEqual(3 + 4, changes);
+        try expect(calls == 0 and field.isFocused());
+        try mouse(&s, window, app.current.x, y, false);
+        try expect(calls == 1 and t.reason == .moved and t.current() == first[1] and field.isFocused());
+        try testing.expectEqualSlices(*flitz.Widget, &.{ first[1], first[0], first[2], first[3], first[4] }, t.group.children.items);
+        // The group remembers whose card had it last.
+        try expectEqual(0, t.group.focus_index.?);
+        t.move(first[1], 2);
+        try expectEqual(2, t.group.focus_index.?);
+        t.move(first[4], 0);
+        try expect(t.group.focus_index.? == 3 and t.current() == first[1] and field.isFocused());
+        t.move(first[4], 4);
+        t.move(first[1], 0);
+        try testing.expectEqualSlices(*flitz.Widget, &.{ first[1], first[0], first[2], first[3], first[4] }, t.group.children.items);
+        try app.check();
+        // Escape puts it back, and what was in front.
+        const other = try tabPlace(t, first[3]);
+        app.current.is_click = false;
+        try mouse(&s, window, other.centerX(), y, true);
+        try moveTo(&s, window, if (rtl) total - 1 else 0, y);
+        try expect(t.current() == first[3] and t.indexOf(first[3]).? == 0);
+        // The focus is in the card, as usual.
+        try expect(first[3].containsOptional(app.focus()));
+        try press(&s, window, .escape, "");
+        try expect(t.current() == first[1] and t.indexOf(first[3]).? == 3);
+        try mouse(&s, window, 5, y, false);
+        try expectEqual(1, calls);
+        // Only a little: then it is a click. The callback comes once.
+        app.current.is_click = false;
+        try mouse(&s, window, other.centerX(), y, true);
+        try moveTo(&s, window, other.centerX() + 5, y);
+        try mouse(&s, window, other.centerX() + 5, y, false);
+        try expect(calls == 2 and t.reason == .chosen and t.current() == first[3]);
+        // With the keys, as they are seen.
+        app.setFocus(w);
+        try hold(&s, window, if (rtl) .left else .right, .{ .alt = true });
+        try expect(calls == 3 and t.reason == .moved and t.indexOf(first[3]).? == 4);
+        try hold(&s, window, if (rtl) .left else .right, .{ .alt = true });
+        try expectEqual(3, calls);
+        try hold(&s, window, if (rtl) .right else .left, .{ .alt = true });
+        try expect(calls == 4 and t.indexOf(first[3]).? == 3 and t.current() == first[3]);
+        if (!keeps_width) continue;
+        // At the edge they scroll.
+        w.resize(.sized(150, 120));
+        t.setCurrent(first[1]);
+        try app.check();
+        const start = try tabPlace(t, first[1]);
+        app.current.is_click = false;
+        try mouse(&s, window, start.centerX(), y, true);
+        const edge = (try t.tabs()).view();
+        try moveTo(&s, window, if (rtl) edge.x + 1 else edge.right() - 2, y);
+        var left: usize = 200;
+        while (t.indexOf(first[1]).? < 4) : (left -= 1) {
+            try expect(0 < left);
+            _ = try app.wait(0.02);
+        }
+        // It goes away while it is moved.
+        first[1].destroy();
+        try app.check();
+        try moveTo(&s, window, 20, y);
+        try mouse(&s, window, 20, y, false);
+        try expectEqual(4, t.group.children.items.len);
+    };
 }
 
 test "output fields can be copied, but not changed" {

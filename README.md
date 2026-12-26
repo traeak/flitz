@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -324,6 +324,33 @@ right of its room, for in front of a field.
 There is no AlignGroup, as labels line up in a `column`; no InvisibleBox, as a plain
 `Widget` or `layout.space` does the same; and no Adjuster, which FLTK 2 calls
 deprecated.
+
+### Tabs for documents
+
+A `TabGroup` can do more than in FLTK 2 if it is told to:
+
+```zig
+tabs.keeps_width = true;
+tabs.moving = true;
+tabs.closing = .{ .context = &data, .close = close };
+
+fn close(context: *anyopaque, t: *flitz.TabGroup, card: *flitz.Widget) flitz.app.Error!void {
+    if (isSaved(card) or try flitz.dialog.ask("Close {s} without saving?", .{card.label})) card.destroy();
+}
+```
+
+- With `keeps_width` the tabs do not get narrower when there are many. The mouse wheel scrolls them, and an arrow at the end
+  opens a menu with all of them. The one that comes to the front is scrolled to where it is seen.
+- With `closing` each tab has a cross. A click with the middle mouse button does the same, and so does the delete key while the tabs
+  have the focus. Nothing is closed until the program destroys the card. `accepts` tells which cards have a cross.
+- When the card in front is destroyed the next one takes its place, or the one before if it was the last.
+- With `moving` the user can drag a tab to another place, and escape puts it back. Alt with the left and right keys does the same while
+  the tabs have the focus. The order of the children changes with it, and `move` does that from the program.
+- The callback can look at `reason`, which is `.chosen` or `.moved`.
+- Tabs cannot be dragged to another `TabGroup` or window. If the tabs do get narrower the cross goes away when there is no room
+  for it.
+
+See examples/documents.zig.
 
 ## Dates
 

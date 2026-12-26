@@ -321,6 +321,21 @@ pub fn drawRadioIn(c: *Canvas, r: Rectangle, on: bool, box: *const Symbol) Error
 
 pub const Arrow = enum { up, down, left, right };
 
+/// For something that can be closed or removed, in the middle of the rectangle. The lines go by the size of the font.
+pub fn drawCross(c: *Canvas, r: Rectangle, side: i32) Error!void {
+    const saved = c.line;
+    defer c.line = saved;
+    c.line = .{ .width = @max(1, c.size / 9) };
+    const size: f32 = @floatFromInt(side);
+    const x = @as(f32, @floatFromInt(r.x)) + (@as(f32, @floatFromInt(r.w)) - size) / 2;
+    const y = @as(f32, @floatFromInt(r.y)) + (@as(f32, @floatFromInt(r.h)) - size) / 2;
+    for ([_][4]f32{ .{ x, y, x + size, y + size }, .{ x, y + size, x + size, y } }) |p| {
+        try c.addVertex(p[0], p[1]);
+        try c.addVertex(p[2], p[3]);
+        try c.strokePath();
+    }
+}
+
 /// A triangle.
 pub fn drawArrow(c: *Canvas, r: Rectangle, direction: Arrow) Error!void {
     const n = @divTrunc(@min(r.w, r.h) + 2, 3);

@@ -6,15 +6,22 @@
 //! Cards on top of each other, with a tab for each. The children are the cards,
 //! usually groups, and their labels are on the tabs. The cards get all of the
 //! room, so give them layouts.
+//!
+//! For documents see "keeps_width", "closing" and "moving".
 
+const std = @import("std");
 const app = @import("app.zig");
 const Event = @import("event.zig").Event;
 const Canvas = @import("Canvas.zig");
 const Group = @import("Group.zig");
+const Item = @import("items.zig").Item;
+const Menu = @import("Menu.zig");
+const Popup = @import("Popup.zig");
 const Style = @import("Style.zig");
 const Tooltip = @import("Tooltip.zig");
 const Widget = @import("Widget.zig");
 const boxes = @import("boxes.zig");
+const items = @import("items.zig");
 const label_text = @import("label.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const TabGroup = @This();
@@ -24,6 +31,27 @@ const Error = Widget.Error;
 /// The selection colors are for the tab in front.
 pub var default_style: Style = .{ .parent = &Style.default, .box = &boxes.thin_up.symbol, .color = .gray75 };
 
+/// Appear when the mouse rests on a cross, and on the arrow. Change them for another language.
+pub var close_text: []const u8 = "Close";
+pub var more_text: []const u8 = "All tabs";
+
+/// For cards that the user can close.
+pub const Closing = struct {
+    context: *anyopaque,
+    /// The user wants to close this card. Nothing happened yet: destroy it, or first ask what to do with something that was not
+    /// saved. May also destroy the whole TabGroup.
+    close: *const fn (*anyopaque, *TabGroup, *Widget) app.Error!void,
+    /// Which cards have a cross. Null is for all. Also asked while measuring and drawing, so it must not change anything.
+    accepts: ?*const fn (*anyopaque, *Widget) bool = null,
+};
+
+pub const Reason = enum {
+    /// Another card is in front.
+    chosen,
+    /// A card is at another place, and in front now if it was not before.
+    moved,
+};
+
 /// The sides of a tab lean by this much.
 const slope = 5;
 /// The tabs behind are lower.
@@ -31,12 +59,40 @@ const lower = 3;
 
 group: Group,
 at_bottom: bool = false,
+/// If there is not enough room the tabs are as wide as before, and the wheel scrolls them. An arrow at the end opens a menu
+/// with all of them. Else they get narrower. Call group.widget.relayout() after setting this.
+keeps_width: bool = false,
+/// If set there is a cross on each tab that has room for one. A click with the middle mouse button closes a card, too, and so
+/// does the delete key while the tabs have the focus.
+closing: ?Closing = null,
+/// If the user can drag tabs to other places. Alt with the left and right keys does the same while the tabs have the focus.
+moving: bool = false,
+/// Why it called back.
+reason: Reason = .chosen,
 /// The tab that the mouse button went down on.
 pushed: ?*Widget = null,
+push: enum { nothing, tab, cross, middle, move } = .nothing,
+/// Whose cross is below the mouse.
+hovered: ?*Widget = null,
+/// Which card was in front the last time. If it is gone the one that has its place now comes to the front.
+front: ?usize = null,
+/// How much of the tabs is hidden before the first one that is seen.
+offset: i32 = 0,
+/// If the next layout scrolls to the one in front.
+reveals: bool = true,
+/// While a tab is moved: where in it the mouse is, and what was before.
+grabbed: i32 = 0,
+moved_from: struct { place: usize, front: usize } = .{ .place = 0, .front = 0 },
+/// If there is a timeout for scrolling.
+scrolls: bool = false,
+/// While it is open.
+menu: ?*Menu = null,
+/// How many cards there were when the one with the focus was about to be closed.
+refocus: ?usize = null,
 
 const vtable: Widget.VTable = .{ .draw = draw, .handle = handle, .measure = measure, .layout = layout, .destroy = destroy };
 
-/// Calls back when the user changes to another card.
+/// Calls back when the user changes to another card, or moves one. See "reason".
 pub fn create(parent: *Group, rect: Rectangle) Error!*TabGroup {
     const t = try app.gpa.create(TabGroup);
     t.* = .{ .group = .init(&vtable, rect, "") };
@@ -53,6 +109,11 @@ fn from(w: *Widget) *TabGroup {
 
 fn destroy(w: *Widget) void {
     const t = from(w);
+    // It is no child, so nobody else would close it.
+    if (t.menu) |m| {
+        app.forget(m.widget());
+        m.widget().parent = null;
+    }
     t.group.deinit();
     app.gpa.destroy(t);
 }
@@ -61,7 +122,8 @@ fn destroy(w: *Widget) void {
 pub fn value(t: *const TabGroup) ?usize {
     const all = t.group.children.items;
     for (all, 0..) |card, i| if (card.visible()) return i;
-    return if (all.len == 0) null else all.len - 1;
+    if (all.len == 0) return null;
+    return @min(t.front orelse all.len, all.len - 1);
 }
 
 pub fn current(t: *const TabGroup) ?*Widget {
@@ -70,20 +132,79 @@ pub fn current(t: *const TabGroup) ?*Widget {
 
 /// Does not call back.
 pub fn setCurrent(t: *TabGroup, card: *Widget) void {
+    const old = t.front;
+    t.bringUp(card);
+    if (t.front == old) return;
+    t.reveals = true;
+    t.group.widget.relayout();
+}
+
+fn bringUp(t: *TabGroup, card: *Widget) void {
     const w = &t.group.widget;
-    const inside = w.containsOptional(app.focus()) and !w.isFocused();
-    for (t.group.children.items) |other| if (other != card and other.visible()) other.hide();
-    if (card.visible()) return;
-    card.show();
-    w.redraw();
+    const inside = w.containsOptional(app.focus()) and !w.isFocused() and !card.containsOptional(app.focus());
+    t.front = t.indexOf(card);
+    for (t.group.children.items) |other| if (other != card and other.visible()) {
+        other.hide();
+        w.redraw();
+    };
+    if (!card.visible()) {
+        t.reveals = true;
+        w.relayout();
+        card.show();
+        w.redraw();
+    }
     if (inside and !card.takeFocus()) _ = w.takeFocus();
+}
+
+pub fn indexOf(t: *const TabGroup, card: *const Widget) ?usize {
+    return for (t.group.children.items, 0..) |other, i| {
+        if (other == card) break i;
+    } else null;
+}
+
+/// Gives a card another place. It is "to" afterwards. Does not call back.
+pub fn move(t: *TabGroup, card: *Widget, to: usize) void {
+    const g = &t.group;
+    const all = g.children.items;
+    const from_place = t.indexOf(card) orelse return;
+    const place = @min(to, all.len - 1);
+    if (place == from_place) return;
+    const shown = t.current();
+    const focused = if (g.focus_index) |i| if (i < all.len) all[i] else null else null;
+    // Not with insert(), as that takes the card out of the window for a moment, and the focus from what is in it.
+    if (from_place < place) {
+        std.mem.rotate(*Widget, all[from_place .. place + 1], 1);
+    } else std.mem.rotate(*Widget, all[place .. from_place + 1], from_place - place);
+    if (focused) |w| g.focus_index = t.indexOf(w);
+    if (shown) |w| t.front = t.indexOf(w);
+    g.forgetSizes();
+    g.widget.redraw();
 }
 
 /// May call back, so do nothing after it.
 fn choose(t: *TabGroup, card: *Widget) void {
     if (card == t.current()) return;
     t.setCurrent(card);
+    t.tell(.chosen);
+}
+
+/// The same.
+fn tell(t: *TabGroup, reason: Reason) void {
+    t.reason = reason;
     t.group.widget.doCallback();
+}
+
+fn canClose(t: *const TabGroup, card: *Widget) bool {
+    const c = t.closing orelse return false;
+    return if (c.accepts) |accepts| accepts(c.context, card) else true;
+}
+
+/// Asks the program to close it. The group may be gone after this.
+fn close(t: *TabGroup, card: *Widget) app.Error!void {
+    if (!t.canClose(card)) return;
+    t.refocus = if (card.containsOptional(app.focus())) t.group.children.items.len else null;
+    const c = t.closing.?;
+    try c.close(c.context, t, card);
 }
 
 fn step(t: *TabGroup, back: bool) void {
@@ -110,45 +231,119 @@ fn tabLabelSize(card: *const Widget) Error!Widget.Size {
     return size;
 }
 
-fn tabWidth(card: *const Widget) Error!i32 {
-    return (try tabLabelSize(card)).w + 10 + slope;
+fn crossSize(t: *const TabGroup) i32 {
+    return @max(5, t.group.widget.scaled(7));
 }
 
-/// Goes through the tabs. They get narrower if there is not enough room.
-const Tabs = struct {
+/// With the room around it, which is a square.
+fn crossRoom(t: *const TabGroup) i32 {
+    return t.crossSize() + t.group.widget.scaled(6);
+}
+
+pub fn tabWidth(t: *const TabGroup, card: *Widget) Error!i32 {
+    return (try tabLabelSize(card)).w + 10 + slope + if (t.canClose(card)) t.crossRoom() else 0;
+}
+
+/// Goes through the tabs. If there is not enough room they get narrower, or some of them are outside of it.
+pub const Tabs = struct {
     t: *const TabGroup,
     y: i32,
     h: i32,
     total: i32,
     room: i32,
+    /// If they keep their width, and do not have enough room.
+    scrolls: bool = false,
+    offset: i32 = 0,
     sum: i32 = 0,
     i: usize = 0,
 
     /// Without the slope at the right, which overlaps the next one.
-    fn next(it: *Tabs) Error!?struct { *Widget, Rectangle } {
+    pub fn next(it: *Tabs) Error!?struct { *Widget, Rectangle } {
         const all = it.t.group.children.items;
         if (it.i == all.len) return null;
         const card = all[it.i];
         const left = it.scaled(it.sum);
-        it.sum += try tabWidth(card);
+        it.sum += try it.widthOf(card);
         it.i += 1;
-        return .{ card, it.t.group.widget.placed(.init(left, it.y, it.scaled(it.sum) - left, it.h)) };
+        return .{ card, it.t.group.widget.placed(.init(left - it.offset, it.y, it.scaled(it.sum) - left, it.h)) };
     }
     fn strip(it: *const Tabs) Rectangle {
         return .init(0, it.y, it.t.group.widget.rect.w, it.h);
     }
+    /// Where they can be seen.
+    pub fn view(it: *const Tabs) Rectangle {
+        return if (it.scrolls) it.t.group.widget.placed(.init(0, it.y, @max(0, it.room + slope + 1), it.h)) else it.strip();
+    }
+    /// The one that opens the menu.
+    pub fn arrow(it: *const Tabs) Rectangle {
+        const left = @max(0, it.room + slope + 1);
+        return if (it.scrolls) it.t.group.widget.placed(.init(left, it.y, it.t.group.widget.rect.w - left, it.h)) else .{};
+    }
+    /// One that is wider than the view would hide its cross.
+    fn widthOf(it: *const Tabs, card: *Widget) Error!i32 {
+        const wide = try it.t.tabWidth(card);
+        return if (it.scrolls) @min(wide, @max(1, it.room)) else wide;
+    }
     fn scaled(it: *const Tabs, x: i32) i32 {
-        if (it.total <= it.room) return x;
+        if (it.scrolls or it.total <= it.room) return x;
         return @intCast(@divTrunc(@as(i64, x) * @max(0, it.room), it.total));
     }
 };
 
-fn tabs(t: *const TabGroup) Error!Tabs {
+fn arrowWidth(t: *const TabGroup) i32 {
+    return t.group.widget.scaled(20);
+}
+
+/// Where the tabs are now.
+pub fn tabs(t: *const TabGroup) Error!Tabs {
     const r = t.group.widget.rect;
     const h = try t.stripHeight();
     var total: i32 = 0;
-    for (t.group.children.items) |card| total += try tabWidth(card);
-    return .{ .t = t, .y = if (t.at_bottom) r.h - h else 0, .h = h, .total = total, .room = r.w - slope - 1 };
+    for (t.group.children.items) |card| total += try t.tabWidth(card);
+    var it: Tabs = .{ .t = t, .y = if (t.at_bottom) r.h - h else 0, .h = h, .total = total, .room = r.w - slope - 1 };
+    if (!t.keeps_width or total <= it.room) return it;
+    it.scrolls = true;
+    it.room -= t.arrowWidth();
+    it.total = 0;
+    for (t.group.children.items) |card| it.total += try it.widthOf(card);
+    it.offset = std.math.clamp(t.offset, 0, @max(0, it.total - it.room));
+    return it;
+}
+
+/// Scrolls no more than needed to show the one in front.
+fn revealFront(t: *TabGroup) Error!void {
+    const card = t.current() orelse return;
+    var it = try t.tabs();
+    if (!it.scrolls) {
+        t.offset = 0;
+        return;
+    }
+    while (try it.next()) |tab| if (tab[0] == card) {
+        t.offset = @min(@max(it.offset, it.sum - it.room), it.sum - tab[1].w);
+        return;
+    };
+}
+
+fn scrollBy(t: *TabGroup, pixels: i32) Error!void {
+    const it = try t.tabs();
+    const old = it.offset;
+    t.offset = std.math.clamp(old + pixels, 0, @max(0, it.total - it.room));
+    if (it.scrolls and t.offset != old) t.group.widget.redraw();
+}
+
+/// The cross of a card. Empty if it has none, or no room for it beside the text.
+pub fn crossOf(t: *const TabGroup, card: *Widget, tab: Rectangle) Rectangle {
+    const size = t.crossRoom();
+    if (!t.canClose(card) or tab.w < 3 * size + slope) return .{};
+    const d: i32 = if (t.at_bottom) 0 else lower;
+    return Widget.placedIn(.init(tab.right() - size, tab.y + d + @divTrunc(tab.h - lower - size, 2), size, size), tab);
+}
+
+fn crossAtMouse(t: *const TabGroup) Error!?*Widget {
+    var it = try t.tabs();
+    if (!Widget.eventInside(it.view())) return null;
+    while (try it.next()) |tab| if (Widget.eventInside(t.crossOf(tab[0], tab[1]))) return tab[0];
+    return null;
 }
 
 fn cardArea(t: *const TabGroup) Error!Rectangle {
@@ -159,8 +354,114 @@ fn cardArea(t: *const TabGroup) Error!Rectangle {
 
 fn tabAtMouse(t: *const TabGroup) Error!?*Widget {
     var it = try t.tabs();
+    if (!Widget.eventInside(it.view())) return null;
     while (try it.next()) |tab| if (Widget.eventInside(tab[1])) return tab[0];
     return null;
+}
+
+/// From the start of the first one.
+fn mouseAlong(t: *const TabGroup) Error!i32 {
+    const x = app.current.x;
+    return (if (app.right_to_left) t.group.widget.rect.w - 1 - x else x) + (try t.tabs()).offset;
+}
+
+/// The tab that is moved goes where its start is nearest to where the mouse has it. This does not depend on where it is now,
+/// so tabs of different widths do not change places again and again.
+fn moveOn(t: *TabGroup) Error!void {
+    const card = t.pushed.?;
+    const wanted = try t.mouseAlong() - t.grabbed;
+    const it = try t.tabs();
+    var best: usize = 0;
+    var nearest: i32 = std.math.maxInt(i32);
+    var sum: i32 = 0;
+    var place: usize = 0;
+    for (t.group.children.items) |other| {
+        if (other == card) continue;
+        const d: i32 = @intCast(@abs(it.scaled(sum) - wanted));
+        if (d < nearest) {
+            nearest = d;
+            best = place;
+        }
+        place += 1;
+        sum += try it.widthOf(other);
+    }
+    if (@abs(it.scaled(sum) - wanted) < nearest) best = place;
+    t.move(card, best);
+    if (t.scrolls or !it.scrolls or try t.edgeAtMouse() == 0) return;
+    try t.group.widget.addTimeout(0.05);
+    t.scrolls = true;
+}
+
+/// -1 at the start of the tabs or before it, 1 at their end, else 0. Also if they do not scroll further.
+fn edgeAtMouse(t: *const TabGroup) Error!i32 {
+    const it = try t.tabs();
+    const x = try t.mouseAlong() - it.offset;
+    const near = @min(t.group.widget.scaled(12), @divTrunc(it.room, 4));
+    if (x < near and 0 < it.offset) return -1;
+    return if (it.room - near <= x and it.offset < it.total - it.room) 1 else 0;
+}
+
+fn startMoving(t: *TabGroup) Error!void {
+    const card = t.pushed.?;
+    t.moved_from = .{ .place = t.indexOf(card) orelse return, .front = t.value().? };
+    t.push = .move;
+    t.setCurrent(card);
+    // Else it could scroll away from the mouse.
+    t.reveals = false;
+}
+
+/// With "undo" everything is as before it began.
+fn stopPush(t: *TabGroup, undo: bool) void {
+    if (t.push == .move and undo) if (t.pushed) |card| if (t.indexOf(card) != null) {
+        t.move(card, t.moved_from.place);
+        const all = t.group.children.items;
+        t.setCurrent(all[@min(t.moved_from.front, all.len - 1)]);
+    };
+    t.push = .nothing;
+    t.pushed = null;
+    t.group.widget.redraw();
+}
+
+/// All tabs in a menu. May call back, so do nothing after it.
+fn openMenu(t: *TabGroup) app.Error!void {
+    if (try t.askMenu()) |card| t.choose(card);
+}
+
+/// If it is null the group may be gone.
+fn askMenu(t: *TabGroup) app.Error!?*Widget {
+    const g = &t.group;
+    const m: *Menu = try .create(.button, g, .{}, "");
+    // It is not a card. While it is open it only has to know its window.
+    g.remove(m.widget());
+    m.widget().parent = g;
+    t.menu = m;
+    defer {
+        // Else this group is gone.
+        if (m.widget().parent != null) t.menu = null;
+        m.widget().parent = null;
+        m.widget().destroy();
+    }
+    m.drops_down = true;
+    m.group.focus_index = t.value();
+    const front = t.current();
+    for (g.children.items) |card| {
+        const item = &(try Item.create(&m.group, "", null)).widget;
+        item.flags.raw_label = card.flags.raw_label;
+        try item.copyLabel(card.label);
+        item.image = card.image;
+        item.tooltip = card.tooltip;
+        item.type = .radio;
+        item.flags.state = card == front;
+        item.callback.data = card;
+    }
+    var area = (try t.tabs()).arrow();
+    var w: ?*Widget = &g.widget;
+    while (w) |v| : (w = v.parentWidget()) area = area.moved(v.rect.x, v.rect.y);
+    // If this group is gone by then nothing was chosen.
+    const chosen = try Popup.run(m, area) orelse return null;
+    return for (g.children.items) |card| {
+        if (@as(?*anyopaque, card) == chosen.callback.data) break card;
+    } else null;
 }
 
 fn measure(w: *const Widget) Error!Widget.Size {
@@ -171,8 +472,11 @@ fn measure(w: *const Widget) Error!Widget.Size {
         size = .{ .w = @max(size.w, v.w), .h = @max(size.h, v.h) };
     }
     const inside = w.style.get(.box).inset(.{}, .sized(1000, 1000));
+    var wide: i32 = 0;
+    for (t.group.children.items) |card| wide += try t.tabWidth(card);
+    if (t.keeps_width) wide = @min(wide, w.scaled(100) + t.arrowWidth());
     return .{
-        .w = @max(size.w + 1000 - inside.w, (try t.tabs()).total + slope + 1),
+        .w = @max(size.w + 1000 - inside.w, wide + slope + 1),
         .h = size.h + 1000 - inside.h + try t.stripHeight(),
     };
 }
@@ -181,7 +485,16 @@ fn layout(w: *Widget) Error!void {
     const t = from(w);
     try Widget.layoutDefault(w);
     // New cards are visible.
-    if (t.current()) |card| t.setCurrent(card);
+    if (t.current()) |card| t.bringUp(card);
+    if (t.refocus) |before| if (t.group.children.items.len < before) {
+        t.refocus = null;
+        // After a question the window may have given it to the tabs, as no card could be seen then.
+        if (app.focus() == null or w.isFocused()) if (t.current()) |card| if (!card.takeFocus()) {
+            _ = w.takeFocus();
+        };
+    };
+    if (t.reveals or (w.layout_damage.w and t.push != .move)) try t.revealFront();
+    t.reveals = false;
     const place = w.style.get(.box).inset(.{}, try t.cardArea());
     for (t.group.children.items) |card| {
         card.resize(place);
@@ -202,40 +515,96 @@ fn handle(w: *Widget, e: Event) bool {
     };
 }
 
-fn handleEvent(t: *TabGroup, e: Event) Error!bool {
+fn handleEvent(t: *TabGroup, e: Event) app.Error!bool {
     const w = &t.group.widget;
     const card = t.current() orelse return Widget.handleDefault(w, e);
     const contents = try t.cardArea();
+    // The program did not close it then.
+    if (e == .push or e == .key) t.refocus = null;
     switch (e) {
         .push => {
             if (w.isPushed()) return true;
             if (Widget.eventInside(contents)) return card.send(e);
+            if (Widget.eventInside((try t.tabs()).arrow())) {
+                try t.openMenu();
+                return true;
+            }
             t.pushed = try t.tabAtMouse();
+            const tab = t.pushed orelse return false;
             w.redraw();
-            return t.pushed != null;
+            t.push = if (app.current.button == .middle and t.canClose(tab)) .middle else if (try t.crossAtMouse() != null) .cross else .tab;
+            var it = try t.tabs();
+            while (try it.next()) |other| if (other[0] == tab) {
+                t.grabbed = try t.mouseAlong() - (it.scaled(it.sum) - other[1].w);
+            };
+            return true;
         },
         .drag => {
-            const at = try t.tabAtMouse();
-            if (at != t.pushed) w.redraw();
-            t.pushed = at;
+            // It may have been destroyed meanwhile.
+            if (t.pushed) |tab| if (t.indexOf(tab) == null) t.stopPush(false);
+            if (t.push == .tab and t.moving and !app.current.is_click and t.pushed != null) try t.startMoving();
+            switch (t.push) {
+                .move => try t.moveOn(),
+                .tab => {
+                    const at = try t.tabAtMouse();
+                    if (at != t.pushed) w.redraw();
+                    t.pushed = at;
+                },
+                .cross => try t.hover(),
+                else => {},
+            }
             return true;
         },
         .release => {
             if (w.isPushed()) return true;
-            const at = try t.tabAtMouse();
-            t.pushed = null;
-            w.redraw();
-            if (at) |chosen| t.choose(chosen);
+            const was = t.push;
+            const tab = t.pushed;
+            const from_place = t.moved_from;
+            t.stopPush(false);
+            switch (was) {
+                .tab => if (try t.tabAtMouse()) |chosen| t.choose(chosen),
+                .cross => if (try t.crossAtMouse()) |at| if (at == tab) try t.close(at),
+                .middle => if (try t.tabAtMouse()) |at| if (at == tab) try t.close(at),
+                .move => {
+                    if (t.indexOf(tab.?)) |place| if (place != from_place.place) t.tell(.moved) else if (place != from_place.front) t.tell(.chosen);
+                },
+                .nothing => {},
+            }
             return true;
         },
-        .hide => t.pushed = null,
-        .mouse_wheel, .dnd_drag => return Widget.eventInside(contents) and card.send(e),
+        .timeout => {
+            t.scrolls = false;
+            if (t.push != .move or t.indexOf(t.pushed.?) == null) return true;
+            try t.scrollBy(try t.edgeAtMouse() * w.scaled(12));
+            try t.moveOn();
+            return true;
+        },
+        .hide => t.stopPush(true),
+        .leave => {
+            if (t.hovered != null) w.redraw();
+            t.hovered = null;
+        },
+        .mouse_wheel => {
+            if (Widget.eventInside(contents)) return card.send(e);
+            if (!(try t.tabs()).scrolls) return false;
+            try t.scrollBy(@intFromFloat(@round((app.current.dx + app.current.dy) * @as(f32, @floatFromInt(w.scaled(40))))));
+            try t.hover();
+            return true;
+        },
+        .dnd_drag => return Widget.eventInside(contents) and card.send(e),
         .enter, .move => {
             if (Widget.eventInside(contents) and card.send(e)) return true;
             _ = Widget.handleDefault(w, e);
+            try t.hover();
+            const it = try t.tabs();
+            const arrow = it.arrow();
+            if (Widget.eventInside(arrow)) {
+                Tooltip.enter(w, arrow, more_text);
+                return true;
+            }
             // The hint of a card is also on its tab.
             const tab = try t.tabAtMouse();
-            Tooltip.enter(w, (try t.tabs()).strip(), if (tab) |other| other.tooltip else "");
+            Tooltip.enter(w, it.strip(), if (t.hovered != null) close_text else if (tab) |other| other.tooltip else "");
             return true;
         },
         .focus => {
@@ -257,6 +626,23 @@ fn handleEvent(t: *TabGroup, e: Event) Error!bool {
         },
         .key => {
             const key = app.readingKey();
+            if (t.push == .move and key == .escape) {
+                t.stopPush(true);
+                return true;
+            }
+            const m = app.current.modifiers;
+            if (w.isFocused() and t.moving and m.alt and !m.ctrl and !m.meta and !m.shift and (key == .left or key == .right)) {
+                const i = t.value().?;
+                if (if (key == .left) i == 0 else i + 1 == t.group.children.items.len) return true;
+                t.move(card, if (key == .left) i - 1 else i + 1);
+                t.reveals = true;
+                t.tell(.moved);
+                return true;
+            }
+            if (w.isFocused() and key == .delete and t.canClose(card)) {
+                try t.close(card);
+                return true;
+            }
             if (w.isFocused()) switch (key) {
                 .space, .right => {
                     t.step(false);
@@ -293,6 +679,13 @@ fn handleEvent(t: *TabGroup, e: Event) Error!bool {
     return Group.handleWidget(w, e);
 }
 
+fn hover(t: *TabGroup) Error!void {
+    const at = try t.crossAtMouse();
+    if (at == t.hovered) return;
+    t.hovered = at;
+    t.group.widget.redraw();
+}
+
 /// With ctrl and the tab key.
 fn otherCard(t: *TabGroup) bool {
     const m = app.current.modifiers;
@@ -318,10 +711,23 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
     // From both sides to the one in front.
     var it = try t.tabs();
     var front: ?Rectangle = null;
-    while (try it.next()) |tab| {
-        if (tab[0] == card) front = tab[1] else try t.drawTab(c, tab[0], tab[1], false);
+    {
+        // The one in front reaches into the edge of the card.
+        const seen = it.view();
+        if (it.scrolls) try c.pushClip(.init(seen.x, seen.y - 1, seen.w, seen.h + 2));
+        defer if (it.scrolls) c.popClip();
+        while (try it.next()) |tab| {
+            if (tab[0] == card) front = tab[1] else try t.drawTab(c, tab[0], tab[1], false);
+        }
+        if (front) |r| try t.drawTab(c, card.?, r, true);
     }
-    if (front) |r| try t.drawTab(c, card.?, r, true);
+    if (it.scrolls) {
+        c.setStyle(w.style, w.flags);
+        c.color = c.color.contrast(w.style.get(.color));
+        const r = it.arrow();
+        const size = w.scaled(12);
+        try items.drawArrow(c, .init(r.x + @divTrunc(r.w - size, 2), r.y + @divTrunc(r.h - size, 2), size, size), .down);
+    }
     if (card) |v| {
         v.damage = .{ .all = true, .expose = true };
         try Group.drawChild(v, c);
@@ -343,7 +749,7 @@ fn drawTab(t: *const TabGroup, c: *Canvas, card: *Widget, place: Rectangle, fron
     for ([_][2]i32{ .{ r.x, foot }, .{ r.x + slope, top }, .{ r.right(), top }, .{ r.right() + slope, foot } }) |p|
         try c.addVertex(@as(f32, @floatFromInt(p[0])) + 0.5, @as(f32, @floatFromInt(p[1])) + 0.5);
     try c.fillPath();
-    const down = !front and t.pushed == card;
+    const down = !front and t.pushed == card and t.push == .tab;
     c.color = if (down) .gray33 else .gray99;
     c.drawLine(r.x, foot, r.x + slope, top);
     if (!t.at_bottom) c.drawLine(r.x + slope, top, r.right(), top);
@@ -351,13 +757,27 @@ fn drawTab(t: *const TabGroup, c: *Canvas, card: *Widget, place: Rectangle, fron
     if (t.at_bottom) c.drawLine(r.x + slope, top, r.right(), top);
     c.drawLine(r.right(), top, r.right() + slope, foot);
 
-    const inside: Rectangle = .init(if (app.right_to_left) place.x else r.x + slope, if (t.at_bottom) r.y else r.y + d, r.w - slope, r.h - d);
+    var inside: Rectangle = .init(if (app.right_to_left) place.x else r.x + slope, if (t.at_bottom) r.y else r.y + d, r.w - slope, r.h - d);
     if (inside.w <= 0) return;
+    const cross = t.crossOf(card, place);
+    if (!cross.isEmpty()) {
+        const fill = if (front) w.style.get(.selection_color) else card.style.get(.color);
+        const ink = (if (front) w.style.get(.selection_text_color) else card.style.get(.label_color)).contrast(fill);
+        if (t.hovered == card) {
+            c.color = fill.lerp(ink, if (t.push == .cross and t.pushed == card) 0.35 else 0.2);
+            c.fillRect(cross);
+        }
+        c.color = if (w.reallyActive()) ink else ink.lerp(fill, 0.5);
+        try items.drawCross(c, cross, t.crossSize());
+        inside = if (app.right_to_left) .init(cross.right(), inside.y, inside.right() - cross.right(), inside.h) else .init(inside.x, inside.y, cross.x - inside.x, inside.h);
+    }
     try c.pushClip(inside);
     defer c.popClip();
     var flags = card.flags.without(.align_mask).with(.{ .output = true, .align_inside = true });
     flags.highlight = false;
     flags.focused = front and w.isFocused();
+    // The start of a text is more useful than its middle.
+    if (t.keeps_width and inside.w < (try tabLabelSize(card)).w) flags = flags.with(Widget.onScreen(.{ .align_left = true }));
     c.setStyle(card.style, flags);
     if (front) c.color = w.style.get(.selection_text_color).contrast(w.style.get(.selection_color));
     if (!active) c.color = c.color.lerp(if (front) w.style.get(.selection_color) else card.style.get(.color), 0.5);

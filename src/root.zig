@@ -47,8 +47,9 @@ pub const ChoiceBar = @import("ChoiceBar.zig");
 pub const PropertyList = @import("PropertyList.zig");
 /// Bars and lines.
 pub const Chart = @import("Chart.zig");
-/// Can be made larger and smaller, and moved.
+/// Many pictures with their names.
 pub const IconView = @import("IconView.zig");
+/// Can be made larger and smaller, and moved.
 pub const PictureView = @import("PictureView.zig");
 pub const StatusBar = @import("StatusBar.zig");
 pub const TextBuffer = @import("TextBuffer.zig");
