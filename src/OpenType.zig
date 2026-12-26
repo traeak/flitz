@@ -175,6 +175,8 @@ pub const Lookup = struct {
     mask: u32,
     /// If joiners are something to look for, and not skipped.
     sees_joiners: bool = false,
+    /// But not those that forbid it, around what is exchanged.
+    skips_non_joiners: bool = false,
 
     fn less(_: void, a: Lookup, b: Lookup) bool {
         return a.index < b.index;
@@ -259,6 +261,7 @@ pub const Machine = struct {
     filter: u16 = 0,
     mask: u32 = 0,
     sees_joiners: bool = false,
+    skips_non_joiners: bool = false,
     ligatures: u16 = 0,
     /// How much may still be done.
     steps: u32 = 500_000,
@@ -272,6 +275,7 @@ pub const Machine = struct {
             while (i < lookups.len and lookups[i].index == l.index) : (i += 1) {
                 l.mask |= lookups[i].mask;
                 l.sees_joiners = l.sees_joiners and lookups[i].sees_joiners;
+                l.skips_non_joiners = l.skips_non_joiners or lookups[i].skips_non_joiners;
             }
             try m.applyLookup(l);
         }
@@ -293,6 +297,7 @@ pub const Machine = struct {
         const data = m.open(l.index) catch return;
         m.mask = l.mask;
         m.sees_joiners = l.sees_joiners;
+        m.skips_non_joiners = l.skips_non_joiners;
         if (!m.places and try m.kindOfLookup(data) == 8) {
             var i = m.glyphs.items.len;
             while (0 < i) {
@@ -413,7 +418,7 @@ pub const Machine = struct {
             if (!try m.mayUse(i)) continue;
             // Joiners are skipped if they are not asked for.
             const optional = g.isIgnorable() and
-                (!g.is_non_joiner or m.places or (range == .context and !m.sees_joiners)) and
+                (!g.is_non_joiner or m.places or (range == .context and (!m.sees_joiners or m.skips_non_joiners))) and
                 (!g.is_joiner or range == .context or !m.sees_joiners);
             const fits = (range == .context or g.mask & m.mask != 0) and try wanted.fits(g.id);
             if (fits and !(optional and wanted == .any)) return i;
@@ -838,7 +843,7 @@ pub const Machine = struct {
             4, 5, 6 => {
                 const n: usize = try covered(try follow(sub, 2), id) orelse return null;
                 const g = m.glyphs.items[i];
-                const base = (if (kind == 6) try m.markBefore(i) else m.baseBefore(i)) orelse return null;
+                const base = (if (kind == 6) try m.markBefore(i) else try m.baseBefore(i, if (kind == 4) try follow(sub, 4) else null)) orelse return null;
                 const b = m.glyphs.items[base];
                 const k: usize = try covered(try follow(sub, 4), b.id) orelse return null;
                 const classes: usize = try u16At(sub, 6);
@@ -869,17 +874,18 @@ pub const Machine = struct {
         }
     }
 
-    fn baseBefore(m: *Machine, i: usize) ?usize {
+    /// The letter before a mark. `letters` are those that can have one here.
+    fn baseBefore(m: *Machine, i: usize, letters: ?[]const u8) TrueType.Error!?usize {
         var k = i;
         while (0 < k) {
             k -= 1;
             const g = m.glyphs.items[k];
             if (g.kind == .mark or g.isIgnorable()) continue;
-            // Of several that come from one character the first one counts.
-            if (g.is_multiplied and 0 < g.part and 0 < k) {
+            // Of several that come from one character the first one counts, or one that the font has a place on.
+            if (g.is_multiplied and 0 < g.part and 0 < k) if (letters) |list| if (try covered(list, g.id) == null) {
                 const before = m.glyphs.items[k - 1];
                 if (before.is_multiplied and before.kind != .mark and before.ligature == g.ligature and before.part + 1 == g.part) continue;
-            }
+            };
             return k;
         }
         return null;

@@ -4,7 +4,8 @@
 // see COPYING at the top of the repository.
 
 //! Turns text of scripts whose letters change with their neighbors into glyphs, with the tables of
-//! the font: Arabic and its relatives, Hebrew, Thai, Lao and nine scripts of India. This goes by
+//! the font: Arabic and its relatives, Hebrew, Thai, Lao, nine scripts of India, Sinhala, Tibetan,
+//! Burmese and Khmer. This goes by
 //! pieces that have no influence on each other: a syllable, a letter with its marks, or Arabic
 //! letters that join. They are short, so what they look like can be remembered.
 
@@ -12,6 +13,7 @@ const std = @import("std");
 const bidi = @import("bidi.zig");
 const OpenType = @import("OpenType.zig");
 pub const TrueType = @import("TrueType.zig");
+const syllables = @import("syllables.zig");
 const tables = @import("unicode_tables.zig");
 const Codepoints = @import("fonts.zig").Codepoints;
 const Allocator = std.mem.Allocator;
@@ -41,6 +43,10 @@ pub const Script = enum(u8) {
     telugu,
     kannada,
     malayalam,
+    sinhala,
+    tibetan,
+    burmese,
+    khmer,
 
     pub fn isRtl(s: Script) bool {
         return switch (s) {
@@ -56,7 +62,11 @@ pub const Script = enum(u8) {
         return s == .arabic or s == .syriac or s == .nko;
     }
     fn isIndic(s: Script) bool {
-        return @backingInt(Script.devanagari) <= @backingInt(s);
+        return @backingInt(Script.devanagari) <= @backingInt(s) and @backingInt(s) <= @backingInt(Script.malayalam);
+    }
+    /// Those that syllables.zig knows.
+    fn isSyllabic(s: Script) bool {
+        return @backingInt(Script.sinhala) <= @backingInt(s);
     }
     /// The newer way to write a font for it comes first.
     fn tags(s: Script) []const [4]u8 {
@@ -80,6 +90,10 @@ pub const Script = enum(u8) {
             .telugu => &.{ "tel2".*, "telu".* },
             .kannada => &.{ "knd2".*, "knda".* },
             .malayalam => &.{ "mlm2".*, "mlym".* },
+            .sinhala => &.{"sinh".*},
+            .tibetan => &.{"tibt".*},
+            .burmese => &.{ "mym2".*, "mymr".* },
+            .khmer => &.{"khmr".*},
         };
     }
 };
@@ -103,6 +117,10 @@ pub fn scriptOf(c: u21) ?Script {
             if (indicOf(c)[1] == .X) return null;
             return @fromBackingInt(@intCast(@backingInt(Script.devanagari) + ((c - 0x900) >> 7)));
         },
+        0xd80...0xdff, 0xf00...0x109f, 0x1780...0x17ff, 0xa9e0...0xa9ff, 0xaa60...0xaa7f => {
+            if (syllables.roleOf(c) == .X) return null;
+            return if (c < 0xe00) .sinhala else if (c < 0x1000) .tibetan else if (c & ~@as(u21, 0x7f) == 0x1780) .khmer else .burmese;
+        },
         else => return null,
     }
 }
@@ -114,8 +132,8 @@ fn isIn(c: u21, classes: []const bidi.Class) bool {
 /// If some of the text needs all this. Most text does not, and is not looked at any further.
 pub fn isNeeded(text: []const u8) bool {
     for (text, 0..) |b, i| switch (b) {
-        // U+0580 to U+0FFF, Hebrew letters with marks, and what emoji consist of.
-        0xd6...0xe0, 0xe2, 0xef, 0xf0, 0xf3 => {
+        // U+0580 to U+1FFF, more of Burmese, Hebrew letters with marks, and what emoji consist of.
+        0xd6...0xe2, 0xea, 0xef, 0xf0, 0xf3 => {
             const c = codeAt(text, i);
             if (scriptOf(c) != null or isPartOfEmoji(c)) return true;
         },
@@ -335,6 +353,22 @@ pub fn pieceAt(text: []const u8, at: usize) ?Piece {
     const c = it.next().?;
     script = scriptOf(c);
     if (script == null and c != zwj and c != zwnj) return null;
+    if (script == null) {
+        // A joiner belongs to what is before it.
+        var p = at;
+        for (0..longest) |_| {
+            if (p == 0) return null;
+            p = previous(text, p);
+            const before = codeAt(text, p);
+            if (before == zwj or before == zwnj) continue;
+            script = scriptOf(before) orelse return null;
+            break;
+        } else return null;
+    }
+    if (script.?.isSyllabic()) {
+        const found = syllables.around(text, at, script.?) orelse return null;
+        return .{ .start = found[0], .end = found[1], .script = script.? };
+    }
     var next = c;
     for (0..longest) |_| {
         if (start == 0) break;
@@ -605,7 +639,7 @@ fn run(arena: Allocator, font: *const TrueType, text: []const u8, script: Script
     } else if (script.joins()) {
         const g = s.gsub orelse return null;
         if (!try s.hasFeature(g, "fina") or !try s.hasFeature(g, "init")) return null;
-    } else if (script.isIndic()) {
+    } else if (script.isIndic() or script.isSyllabic()) {
         const g = s.gsub orelse return null;
         for (script.tags()) |tag| {
             if (std.mem.eql(u8, &g.tag, &tag)) break;
@@ -615,7 +649,7 @@ fn run(arena: Allocator, font: *const TrueType, text: []const u8, script: Script
         if (!try s.hasFeature(g, "mark")) return null;
     }
     try s.readText(text);
-    if (script.joins()) try s.joinLetters() else if (script.isIndic()) try s.shapeSyllable() else try s.exchangeAll();
+    if (script.joins()) try s.joinLetters() else if (script.isIndic()) try s.shapeSyllable() else if (script.isSyllabic()) try s.shapeSyllabic() else try s.exchangeAll();
     try s.placeAll();
     const placed = try s.finish();
     return if (script.isPlain()) try share(arena, text, placed) else placed;
@@ -664,6 +698,7 @@ const Bit = struct {
     const abvf = 1 << 11;
     const half = 1 << 12;
     const pstf = 1 << 13;
+    const cfar = 1 << 14;
 };
 
 const Shaper = struct {
@@ -737,8 +772,14 @@ const Shaper = struct {
         while (k < chars.items.len) {
             const c = chars.items[k];
             const class = combiningOf(c.code, s.script);
+            const composes = switch (s.script) {
+                // Their vowels stay apart.
+                .sinhala, .tibetan, .khmer => false,
+                .burmese => class == 0,
+                else => class != 0,
+            };
             const free = letter + 1 == k or combiningOf(chars.items[k - 1].code, s.script) < class;
-            if (class != 0 and free) if (compose(chars.items[letter].code, c.code)) |both| if (s.has(both)) {
+            if (composes and free) if (compose(chars.items[letter].code, c.code)) |both| if (s.has(both)) {
                 chars.items[letter].code = both;
                 _ = chars.orderedRemove(k);
                 continue;
@@ -776,12 +817,12 @@ const Shaper = struct {
                 try chars.append(s.arena, .{ .code = p[0], .cluster = cluster });
                 return chars.append(s.arena, .{ .code = p[1], .cluster = cluster });
             },
-            0x900...0xd7f => if (bidi.entryOf(tables.Parts, &tables.indic_parts, c)) |p| {
-                const all = for (p[1]) |part| {
+            0x900...0xdff, 0xf00...0x17ff => if (syllables.partsOf(c)) |parts| {
+                const all = for (parts) |part| {
                     if (part != 0 and !s.has(part)) break false;
                 } else true;
                 if (all) {
-                    for (p[1]) |part| if (part != 0) try chars.append(s.arena, .{ .code = part, .cluster = cluster });
+                    for (parts) |part| if (part != 0) try chars.append(s.arena, .{ .code = part, .cluster = cluster });
                     return;
                 }
             },
@@ -831,14 +872,25 @@ const Shaper = struct {
 
     // Exchanging glyphs
 
-    const Asked = struct { tag: *const [4]u8, mask: u32 = OpenType.everywhere };
+    const Asked = struct {
+        tag: *const [4]u8,
+        mask: u32 = OpenType.everywhere,
+        /// Joiners are nothing to these.
+        skips: bool = false,
+    };
 
     /// These features, all at once.
     fn stage(s: *Shaper, from: ?OpenType.Script, tags: []const Asked, sees_joiners: bool) OpenType.Error!void {
         const g = from orelse return;
         var list: std.ArrayList(Lookup) = .empty;
-        for (tags) |t| _ = try g.find(t.tag, &list, s.arena, t.mask);
-        for (list.items) |*l| l.sees_joiners = sees_joiners;
+        for (tags) |t| {
+            const from_here = list.items.len;
+            _ = try g.find(t.tag, &list, s.arena, t.mask);
+            for (list.items[from_here..]) |*l| {
+                l.sees_joiners = sees_joiners and !t.skips;
+                l.skips_non_joiners = s.script.isSyllabic() and s.script != .khmer;
+            }
+        }
         try s.machine.applyAll(list.items);
     }
 
@@ -1263,10 +1315,76 @@ const Shaper = struct {
         return to;
     }
 
+    // Sinhala, Tibetan, Burmese and Khmer
+
+    /// A font from before there were rules for Burmese, which does all by itself.
+    fn isOld(s: *Shaper) bool {
+        const g = s.gsub orelse return false;
+        return std.mem.eql(u8, &g.tag, "mymr");
+    }
+
+    fn shapeSyllabic(s: *Shaper) OpenType.Error!void {
+        if (s.isOld()) return s.exchangeAll();
+        syllables.setRoles(s.glyphs.items);
+        const first = [_]Asked{ .{ .tag = "locl", .skips = true }, .{ .tag = "ccmp", .skips = true } };
+        switch (s.script) {
+            .khmer => {
+                syllables.orderKhmer(s.glyphs.items, .{ .before = Bit.pref, .after = Bit.cfar, .below = Bit.blwf | Bit.abvf | Bit.pstf });
+                try s.stage(s.gsub, &(first ++ [_]Asked{
+                    .{ .tag = "pref", .mask = Bit.pref },
+                    .{ .tag = "blwf", .mask = Bit.blwf },
+                    .{ .tag = "abvf", .mask = Bit.abvf },
+                    .{ .tag = "pstf", .mask = Bit.pstf },
+                    .{ .tag = "cfar", .mask = Bit.cfar },
+                }), true);
+            },
+            .burmese => {
+                try s.stage(s.gsub, &first, true);
+                syllables.orderBurmese(s.glyphs.items);
+                for ([_]Asked{ .{ .tag = "rphf" }, .{ .tag = "pref" }, .{ .tag = "blwf" }, .{ .tag = "pstf" } }) |t| try s.stage(s.gsub, &.{t}, true);
+            },
+            else => {
+                try s.stage(s.gsub, &(first ++ [_]Asked{ .{ .tag = "nukt", .skips = true }, .{ .tag = "akhn" } }), true);
+                for (s.glyphs.items, 0..) |*g, i| {
+                    g.is_substituted = false;
+                    if (i < 3) g.mask |= Bit.rphf;
+                }
+                try s.stage(s.gsub, &.{.{ .tag = "rphf", .mask = Bit.rphf }}, true);
+                for (s.glyphs.items) |*g| if (g.is_substituted) {
+                    g.category = @backingInt(syllables.Role.Repha);
+                    break;
+                };
+                try s.stage(s.gsub, &.{
+                    .{ .tag = "rkrf" }, .{ .tag = "abvf" }, .{ .tag = "blwf" }, .{ .tag = "half" },
+                    .{ .tag = "pstf" }, .{ .tag = "vatu" }, .{ .tag = "cjct" },
+                }, true);
+                syllables.orderUniversal(s.glyphs.items);
+            },
+        }
+        const last = [_]Asked{
+            .{ .tag = "pres" },
+            .{ .tag = "abvs" },
+            .{ .tag = "blws" },
+            .{ .tag = "psts" },
+            .{ .tag = "rlig", .skips = true },
+            .{ .tag = "calt", .skips = true },
+            .{ .tag = "clig", .skips = true },
+            .{ .tag = "rclt", .skips = true },
+        };
+        const liga: Asked = .{ .tag = "liga", .skips = true };
+        switch (s.script) {
+            // Fonts have ligatures there that are not for this.
+            .khmer => try s.stage(s.gsub, &last, true),
+            .burmese => try s.stage(s.gsub, &(last ++ [_]Asked{liga}), true),
+            else => try s.stage(s.gsub, &(last ++ [_]Asked{ liga, .{ .tag = "haln" } }), true),
+        }
+    }
+
     // Places
 
     fn placeAll(s: *Shaper) OpenType.Error!void {
-        for (s.glyphs.items) |*g| g.advance = @intFromFloat(s.font.advance(g.id));
+        const marks_first = s.script.isSyllabic() and s.script != .khmer and !s.isOld();
+        for (s.glyphs.items) |*g| g.advance = if (marks_first and g.kind == .mark) 0 else @intFromFloat(s.font.advance(g.id));
         s.machine.table = s.font.layout.gpos;
         s.machine.places = true;
         try s.stage(s.gpos, &.{
@@ -1277,7 +1395,7 @@ const Shaper = struct {
             if (i < s.glyphs.items.len) g.advance += s.font.oldKerning(g.id, s.glyphs.items[i].id);
         };
         const has_marks = if (s.gpos) |g| try s.hasFeature(g, "mark") else false;
-        if (!s.script.isIndic()) for (s.glyphs.items, 0..) |*g, i| if (g.kind == .mark) {
+        if (!s.script.isIndic() and s.script != .khmer and !marks_first) for (s.glyphs.items, 0..) |*g, i| if (g.kind == .mark) {
             // Without a place from the font it goes to the middle of the letter.
             if (g.on == null and !has_marks and s.script.isRtl()) s.center(i);
             g.advance = 0;
@@ -1354,7 +1472,7 @@ const Shaper = struct {
 };
 
 /// The order of marks, where it differs from Unicode's as in other programs.
-fn combiningOf(c: u21, script: Script) u8 {
+pub fn combiningOf(c: u21, script: Script) u8 {
     const entry = bidi.entryOf(tables.Combining, &tables.combining, c) orelse return 0;
     return switch (entry[1]) {
         10 => 22,
@@ -1382,6 +1500,11 @@ fn combiningOf(c: u21, script: Script) u8 {
         33 => 27,
         84, 91 => 0,
         103 => if (script == .thai) 3 else 103,
+        // Tibetan: the u is closer than the i, and the sign on a tsa closer than all.
+        130 => 132,
+        132 => 131,
+        216 => if (c == 0xf39) 127 else 216,
+        220 => if (c == 0xfc6) 254 else 220,
         else => |v| v,
     };
 }
@@ -1398,6 +1521,19 @@ test "pieces of text" {
         .{ .devanagari, "\u{915}\u{94d}\u{937}\u{93f}|\u{930}\u{94d}\u{915}" },
         .{ .devanagari, "\u{915}\u{94d}\u{200c}|\u{937}\u{902}|\u{905}|\u{906}" },
         .{ .devanagari, "\u{915}\u{94d}\u{200d}\u{937}|\u{915}\u{93e}\u{94d}|\u{915}" },
+        // Consonants that a joiner writes together, and those that are only silent.
+        .{ .sinhala, "\u{d9a}\u{dca}\u{200d}\u{dba}\u{dd9}|\u{d9a}\u{dca}|\u{d9a}\u{200d}\u{dca}\u{d9a}|\u{dbb}\u{dda}\u{d82}" },
+        .{ .sinhala, "\u{d9a}\u{dca}\u{200c}|\u{d9a}\u{200c}\u{dd2}|\u{d9a}" },
+        .{ .tibetan, "\u{f56}|\u{f66}\u{f92}\u{fb2}\u{f74}|\u{f56}|\u{f40}\u{f72}\u{f71}\u{f7e}|\u{f69}\u{f77}" },
+        // Marks that change places, with a joiner after them.
+        .{ .tibetan, "\u{f5c}\u{f81}\u{f84}\u{200c}|\u{f46}\u{f74}" },
+        // Nga above the next letter, a silent consonant, marks in any order.
+        .{ .burmese, "\u{1021}|\u{1004}\u{103a}\u{1039}\u{1000}\u{102c}|\u{1014}\u{103a}|\u{1000}\u{103a}\u{1037}|\u{1000}\u{1037}\u{103a}\u{1038}" },
+        .{ .burmese, "\u{1019}\u{103b}\u{103c}\u{103d}\u{103e}\u{1031}\u{102c}\u{1038}|\u{1040}|\u{1010}\u{1039}\u{1010}\u{102d}\u{102f}|\u{aa60}" },
+        .{ .khmer, "\u{1781}\u{17d2}\u{1798}\u{17c2}|\u{179a}|\u{179f}\u{17d2}\u{178f}\u{17d2}\u{179a}\u{17b8}|\u{1780}\u{17ca}\u{200d}\u{17b7}\u{17c6}\u{17c7}|\u{17e0}" },
+        // Signs without a letter, and one that joins nothing.
+        .{ .khmer, "\u{17b6}|\u{17b6}|\u{1780}\u{17d2}|\u{17b6}" },
+        .{ .burmese, "\u{103a}\u{1031}|\u{1050}\u{1039}|\u{1031}" },
         .{ .bengali, "\u{995}\u{9cb}|\u{9b0}\u{9cd}\u{9af}" },
     }) |case| {
         var text: [100]u8 = undefined;
@@ -1423,10 +1559,42 @@ test "pieces of text" {
             }
         }
     }
-    for ([_][]const u8{ "a", "\u{660}", "\u{60c}", "\u{966}", "\u{964}", "\u{e50}", "\u{6f22}", "\u{200d}" }) |text| try std.testing.expectEqual(null, pieceAt(text, 0));
+    for ([_][]const u8{ "a", "\u{660}", "\u{60c}", "\u{966}", "\u{964}", "\u{e50}", "\u{f0b}", "\u{104c}", "\u{17d4}", "\u{df4}", "\u{6f22}", "\u{200d}" }) |text| try std.testing.expectEqual(null, pieceAt(text, 0));
     // Without an end.
     const long: [200]u8 = @bitCast(@as([100][2]u8, @splat("\u{628}".*)));
     try std.testing.expectEqual(null, pieceAt(&long, 100));
+    const signs: [300]u8 = @bitCast(@as([100][3]u8, @splat("\u{17b6}".*)));
+    try std.testing.expectEqual(null, pieceAt(&signs, 270));
+}
+
+test "every character of a syllable knows the same syllable" {
+    var prng: std.Random.DefaultPrng = .init(3);
+    const random = prng.random();
+    const blocks = [_][2]u21{ .{ 0xd81, 0xddf }, .{ 0xf35, 0xfbc }, .{ 0x1000, 0x109d }, .{ 0x1780, 0x17dd } };
+    for (0..20000) |n| {
+        const block = blocks[n % blocks.len];
+        var text: [40 * 3]u8 = undefined;
+        var len: usize = 0;
+        while (len < 60) {
+            const c: u21 = switch (random.uintLessThan(u8, 12)) {
+                0 => 0x200c,
+                1 => 0x200d,
+                2, 3 => ([_]u21{ 0xdca, 0xfb2, 0x1039, 0x17d2 })[n % blocks.len],
+                else => random.intRangeAtMost(u21, block[0], block[1]),
+            };
+            len += try std.unicode.utf8Encode(c, text[len..]);
+        }
+        var at: usize = 0;
+        while (at < len) {
+            const p = pieceAt(text[0..len], at) orelse {
+                // Joiners and signs that are no part of any, or more signs than any has.
+                at += 3;
+                continue;
+            };
+            try std.testing.expectEqual(at, p.start);
+            while (at < p.end) : (at += 3) try std.testing.expectEqual(p, pieceAt(text[0..len], at).?);
+        }
+    }
 }
 
 test "the same glyphs and places as HarfBuzz" {
@@ -1452,8 +1620,8 @@ test "the same glyphs and places as HarfBuzz" {
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(gpa);
         var total: f32 = 0;
-        for (placed, 0..) |g, i| {
-            try out.print(gpa, "{s}{d},{d},{d}", .{ if (i == 0) "" else " ", g.glyph, g.x, g.y });
+        for (placed) |g| {
+            if (g.glyph != 0xffff) try out.print(gpa, "{s}{d},{d},{d}", .{ if (out.items.len == 0) "" else " ", g.glyph, g.x, g.y });
             total += g.advance;
         }
         try out.print(gpa, "\t{d}", .{total});
@@ -1471,7 +1639,7 @@ test "shaping with a broken font" {
     const random = prng.random();
     const bytes = try gpa.dupe(u8, good);
     defer gpa.free(bytes);
-    const texts = [_][]const u8{ "\u{633}\u{64e}\u{628}\u{651}\u{64e}\u{644}\u{627}", "\u{5e9}\u{5c1}\u{5b8}", "\u{e01}\u{e34}\u{e49}\u{e33}", "\u{930}\u{94d}\u{915}\u{94d}\u{937}\u{94d}\u{930}\u{93f}\u{902}", "AVffi" };
+    const texts = [_][]const u8{ "\u{633}\u{64e}\u{628}\u{651}\u{64e}\u{644}\u{627}", "\u{5e9}\u{5c1}\u{5b8}", "\u{e01}\u{e34}\u{e49}\u{e33}", "\u{930}\u{94d}\u{915}\u{94d}\u{937}\u{94d}\u{930}\u{93f}\u{902}", "AVffi", "\u{dbb}\u{dca}\u{200d}\u{d9a}\u{dca}\u{200d}\u{dba}\u{ddd}", "\u{f40}\u{fb1}\u{f74}\u{f72}\u{f7e}", "\u{1004}\u{103a}\u{1039}\u{101b}\u{1039}\u{1000}\u{103c}\u{103e}\u{1031}\u{102f}\u{1036}", "\u{1780}\u{17d2}\u{1780}\u{17d2}\u{179a}\u{17c4}\u{17bb}\u{17c6}" };
     for (0..4000) |_| {
         @memcpy(bytes, good);
         for ([_][]const u8{ "GSUB", "GPOS", "GDEF" }) |tag| {

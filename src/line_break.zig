@@ -4,8 +4,9 @@
 // see COPYING at the top of the repository.
 
 //! Where a line may be divided without a space: between Chinese and Japanese characters, but not
-//! before a full stop or after an opening bracket. A small part of the Unicode rules (UAX 14).
-//! Korean is only divided at spaces, as its words have them.
+//! before a full stop or after an opening bracket, and after the dot between the syllables of Tibetan. A small part of the Unicode rules (UAX 14).
+//! Korean is only divided at spaces, as its words have them. Burmese, Khmer and Thai have none between
+//! words, but finding those needs a dictionary; a text can have U+200B there.
 
 const std = @import("std");
 
@@ -22,6 +23,7 @@ pub fn allowed(text: []const u8, at: usize) bool {
         i = start(text, i) orelse return false;
         const before = decode(text, i) orelse return false;
         if (before == 0x200b) return true;
+        if (before == 0xf0b) return !endsTibetan(after);
         // These hold together what is on both sides.
         if (before == 0x200d or never(before)) return false;
         if (isMark(before) and 0 < i) continue;
@@ -33,6 +35,14 @@ fn between(before: u21, after: u21) bool {
     if (!isIdeograph(before) and !isIdeograph(after)) return false;
     if (before <= ' ' or after <= ' ') return false;
     return !opens(before) and !cannotBegin(after);
+}
+
+/// The dot itself, and the strokes that end a sentence.
+fn endsTibetan(c: u21) bool {
+    return switch (c) {
+        0xf08, 0xf0b...0xf12, 0xf14, 0xf3b, 0xf3d => true,
+        else => c <= ' ' or cannotBegin(c),
+    };
 }
 
 fn decode(text: []const u8, at: usize) ?u21 {
@@ -131,6 +141,10 @@ test "where lines may be divided" {
     try expectBreaks("人々|は|100|円");
     try expectBreaks("漢 字|a|字 b");
     try expectBreaks("한국어 텍스트");
+    try expectBreaks("བོད་|སྐད་|ཡིག།");
+    try expectBreaks("བོད་།");
+    try expectBreaks("བོད་ (བོད་)");
+    try expectBreaks("မြန်မာ");
     // Marks stay with what they change.
     try expectBreaks("か\u{3099}|は|葛\u{e0100}|飾");
     try expectBreaks("😀|👍\u{1f3fd}|👩\u{200d}👧|x");

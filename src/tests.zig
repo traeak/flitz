@@ -9544,6 +9544,45 @@ test "editing Hindi and Thai" {
     try testing.expectEqualStrings(text[0 .. text.len - 3], d.buffer.text());
 }
 
+test "editing Burmese, Khmer, Sinhala and Tibetan" {
+    var d: FontDir = try .init();
+    defer d.deinit();
+    try d.tmp.dir.writeFile(testing.io, .{ .sub_path = "e.ttf", .data = @embedFile("testdata/shaping.ttf") });
+    var s: Setup = undefined;
+    try d.start(&s.headless);
+    defer flitz.deinit();
+    const font = (try app.fonts.get("Shaping")).?;
+    // Nga above a ka, a ka with an asat; ka, coeng, ro, e; ka, virama, joiner, ya, e; ka, subjoined ya, u.
+    const text = "\u{1004}\u{103a}\u{1039}\u{1000}\u{102c}\u{1000}\u{103a}" ++ "\u{1780}\u{17d2}\u{179a}\u{17c1}" ++
+        "\u{d9a}\u{dca}\u{200d}\u{dba}\u{dd9}" ++ "\u{f40}\u{fb1}\u{f74}";
+    const stops = [_]usize{ 0, 15, 21, 33, 48, text.len };
+    var at: usize = 0;
+    for (stops[1..]) |end| {
+        try expect(0 < try app.fonts.widthAt(font, 14, text, &at));
+        while (at < end) try expectEqual(0, try app.fonts.widthAt(font, 14, text, &at));
+    }
+    const window: *flitz.Window = try .create(400, 200, "test");
+    defer window.destroy();
+    const input: *flitz.Input = try .create(&window.group, .init(0, 0, 400, 30), "");
+    const style: flitz.Style = .{ .parent = input.widget.style, .text_font = font };
+    input.widget.style = &style;
+    try input.setText(text);
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try expect(input.widget.takeFocus());
+    input.select(0, 0);
+    for (stops[1..]) |stop| {
+        try press(&s, window, .right, "");
+        try expectEqual(stop, input.cursor);
+    }
+    try press(&s, window, .left, "");
+    try expectEqual(stops[4], input.cursor);
+    // Only the last sign of the syllable.
+    try press(&s, window, .backspace, "");
+    try testing.expectEqualStrings(text[0..45], input.text()[0..45]);
+    try expectEqual(text.len - 3, input.text().len);
+}
+
 test "editing Hebrew and Arabic at random" {
     var s: Setup = undefined;
     try s.start();

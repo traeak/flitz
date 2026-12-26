@@ -151,6 +151,7 @@ test {
     _ = bidi;
     _ = @import("shape.zig");
     _ = @import("complex.zig");
+    _ = @import("syllables.zig");
     _ = @import("OpenType.zig");
     _ = @import("ColorFont.zig");
     _ = @import("gif.zig");

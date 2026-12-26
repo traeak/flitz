@@ -58,6 +58,12 @@ pub const Category = enum(u8) { X, C, V, N, H, ZWNJ, ZWJ, M, SM, A, PLACEHOLDER,
 /// Where it goes, in this order.
 pub const Position = enum(u8) { START, RA_TO_BECOME_REPH, PRE_M, PRE_C, BASE_C, AFTER_MAIN, ABOVE_C, BEFORE_SUB, BELOW_C, AFTER_SUB, BEFORE_POST, POST_C, AFTER_POST, SMVD, END };
 pub const IndicRange = struct { u21, Category, Position };
+/// What a character does in a syllable of Sinhala, Tibetan, Burmese or Khmer. H joins two consonants, As and Killer
+/// silence one, GB can be there instead of a consonant, SUB is written below one, CM are signs that change it. V are
+/// vowels, VM and FM signs that come after them, by their place: above, below, before (pre) and after (post). Robatic,
+/// Xgroup and Ygroup are signs of Khmer; DB, A, SM, PT and those that begin with M are Burmese. X is no part of any.
+pub const Role = enum(u8) { X, C, Ra, V, GB, CS, H, Killer, SUB, CMAbv, CMBlw, VPre, VAbv, VBlw, VPst, VMAbv, VMBlw, VMPst, FMBlw, Robatic, Xgroup, Ygroup, As, DB, A, SM, PT, MY, MR, MW, MH, ML, Repha, Joiner, NonJoiner };
+pub const RoleRange = struct { u21, Role };
 /// The first and last of those that can be emoji, and if they are pictures without a selector after them.
 pub const EmojiRange = struct { u21, u21, bool };
 /// Lam and an alef: the alef, and both together, alone and at the end.
@@ -80,10 +86,10 @@ for c in [*range(0xfb50, 0xfe00), *range(0xfe70, 0xfefd)]:
 table('forms', 'Forms', [f'.{{ {c:#x}, .{{ {", ".join(hex(x) for x in f)} }} }}' for c, f in sorted(forms.items())])
 table('lam_alef', 'LamAlef', [f'.{{ {c:#x}, .{{ {", ".join(hex(x) for x in f)} }} }}' for c, f in sorted(lam.items())])
 
-table('combining', 'Combining', [f'.{{ {c:#x}, {unicodedata.combining(chr(c))} }}' for c in range(0x590, 0xf00) if unicodedata.combining(chr(c))])
+table('combining', 'Combining', [f'.{{ {c:#x}, {unicodedata.combining(chr(c))} }}' for c in range(0x590, 0x1800) if unicodedata.combining(chr(c))])
 
 pairs, parts = [(0x9af, 0x9bc, 0x9df)], []
-for c in range(0x590, 0xe00):
+for c in range(0x590, 0x1800):
     d = unicodedata.decomposition(chr(c)).split()
     if not d or d[0][0] == '<' or len(d) != 2: continue
     a, b = (int(x, 16) for x in d)
@@ -136,6 +142,37 @@ for c in range(0x900, 0xd80):
     if c == 0xb01: side = 'BEFORE_SUB'
     if not indic or indic[-1][1:] != (category, side): indic.append((c, category, side))
 table('indic', 'IndicRange', [f'.{{ {c:#x}, .{a}, .{b} }}' for c, a, b in indic])
+
+# The other ones, which again are not always as in Unicode. Tibetan vowels are sorted by class, so some are said to be elsewhere.
+roles = {}
+def role(first, last, short, places, special, moved={}):
+    for c in range(first, last + 1):
+        kind = short.get(syllabic.get(c), 'X')
+        place = moved.get(c) or {'Bottom_And_Left': 'Blw', 'Top': 'Abv', 'Bottom': 'Blw', 'Left': 'Pre', 'Right': 'Pst'}.get(positional.get(c)) or places.get(positional.get(c))
+        if kind[-1] == '*': kind = kind[:-1] + (place or 'Pst')
+        roles[c] = special.get(c, kind)
+def several(d): return {c: name for name, l in d.items() for c in l}
+letters = dict(Consonant='C', Vowel_Independent='V', Vowel_Dependent='V*', Consonant_Placeholder='GB', Number='GB')
+split = dict(Top_And_Left='Pre', Top_And_Left_And_Right='Pre', Left_And_Right='Pre', Top_And_Bottom='Abv', Top_And_Right='Abv', Bottom_And_Right='Blw')
+universal = letters | dict(Vowel_Independent='C', Number='C', Consonant_Subjoined='SUB', Nukta='CM*', Consonant_Killer='CM*', Virama='Killer',
+    Pure_Killer='V*', Bindu='VM*', Visarga='VM*', Tone_Mark='VM*', Cantillation_Mark='VM*', Syllable_Modifier='FM*')
+role(0xd80, 0xdff, universal, split, {})
+syllabic |= {c: 'Consonant' for c in (0xf00, 0xf01, 0xf04, 0xf05, 0xf06)} | {c: 'Vowel_Dependent' for c in (0xf18, 0xf19, 0xf3e, 0xf3f)}
+syllabic |= {0xf7f: 'Other', 0xf71: 'Nukta', 0xf39: 'Nukta', 0xf86: 'Tone_Mark', 0xf87: 'Tone_Mark'}
+role(0xf00, 0xfff, universal, split, {}, {c: 'Blw' for c in (0xf72, 0xf7a, 0xf7b, 0xf7c, 0xf7d, 0xf80)} | {0xf74: 'Abv'})
+burmese = letters | dict(Consonant_With_Stacker='CS', Invisible_Stacker='H', Tone_Mark='DB', Visarga='SM', Syllable_Modifier='SM')
+last = dict(Left_And_Right='Pst', Top_And_Bottom='Blw', Top_And_Left='Abv', Top_And_Right='Pst', Bottom_And_Right='Pst', Top_And_Left_And_Right='Pst')
+special = several(dict(C=[0x104e], Ra=[0x1004, 0x101b, 0x105a], A=[0x1032, 0x1036], As=[0x103a], MH=[0x103e], ML=[0x1060], MR=[0x103c], MW=[0x103d, 0x1082],
+    MY=[0x103b, 0x105e, 0x105f], PT=[0x1063, 0x1064, *range(0x1069, 0x106e), 0xaa7b], SM=[0x1038, *range(0x1087, 0x108e), 0x108f, 0x109a, 0x109b, 0x109c], GB=[0x104a]))
+for a, b in ((0x1000, 0x109f), (0xa9e0, 0xa9ff), (0xaa60, 0xaa7f)): role(a, b, burmese, last, special)
+role(0x1780, 0x17ff, letters | dict(Invisible_Stacker='H'), last, several(dict(Ra=[0x179a], Robatic=[0x17c9, 0x17ca, 0x17cc],
+    Xgroup=[0x17c6, 0x17cb, *range(0x17cd, 0x17d2)], Ygroup=[0x17c7, 0x17c8, 0x17d3, 0x17dd], GB=[0x17d9])))
+runs = [(0, 'X')]
+for c, name in sorted(roles.items()):
+    if c - 1 not in roles and runs[-1][1] != 'X': runs.append((c, 'X'))
+    if runs[-1][1] != name: runs.append((c, name))
+    if c + 1 not in roles and name != 'X': runs.append((c + 1, 'X'))
+table('roles', 'RoleRange', [f'.{{ {c:#x}, .{name} }}' for c, name in runs])
 
 emoji = {}
 for missing, a, b, f in rows('emoji-data.txt'):

@@ -906,8 +906,8 @@ changed at any time. The example `right_to_left` has a button for it, and all ot
 
 In some scripts letters join, change places or carry marks. What that looks like is in the tables GSUB, GPOS and
 GDEF of a font, which src/OpenType.zig applies. src/complex.zig has the rules of the scripts: Arabic, N'Ko,
-Hebrew, Thai, Lao, Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada and Malayalam. This
-needs no other library.
+Hebrew, Thai, Lao, Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada and Malayalam.
+src/syllables.zig has those of Sinhala, Tibetan, Burmese and Khmer. This needs no other library.
 
 - The text is taken in small pieces: a syllable, a letter with its marks, or Arabic letters that join. All
   of a piece comes from one font. If the chosen one cannot do it then others are searched, as for
@@ -915,11 +915,14 @@ needs no other library.
 - The cursor goes from syllable to syllable. Backspace takes away one character of it, though.
 - An Arabic font without these tables is used with the ready-made joined characters in U+FB50 to U+FEFF, if it
   has them, and its marks go to the middle of the letter.
-- Pieces do not know of each other, so a font cannot change the distance between two syllables or words.
+- Pieces do not know of each other, so a font cannot change the distance between two syllables or words. Some fonts
+  for Burmese and Tibetan also use narrower signs, or a small gap, where those of two syllables come close, which is not done.
+- Tibetan lines are divided after the dot between syllables. Khmer, Burmese and Thai have no spaces between words, and
+  finding the words needs a dictionary. A line of them is divided at U+200B, which many texts have, or else where it is full.
 
 The results were compared with those of HarfBuzz for 7,000 to 53,000 words in each script, taken from the
-translations of programs, in one to seven fonts; for N'Ko only with random letters. They only differ for
-spellings that make no sense, and where a font puts several marks on a hamza that is a mark itself. src/testdata/shaping.py makes a small font with all kinds of
+translations of programs, in one to seven fonts; for N'Ko only with random letters. For Sinhala, Tibetan, Burmese and Khmer it was 4,900 to 17,900 pieces of text without
+spaces, and random letters. They only differ for spellings that make no sense, and where a font puts several marks on a hamza that is a mark itself. src/testdata/shaping.py makes a small font with all kinds of
 tables, for the tests.
 
 Latin, Greek and Cyrillic letters are drawn closer together or farther apart where the font says so (kerning, from GPOS
