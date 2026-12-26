@@ -1526,6 +1526,11 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     _ = try split.menu.add("Other", null, null);
     const tags: *flitz.TagInput = try .create(g, .{}, "");
     for ([_][]const u8{ "one", "two" }) |tag| try expect(try tags.add(tag));
+    const periods: *flitz.ChoiceBar = try .create(g, .{}, "");
+    for ([_][]const u8{ "Day", "Month" }) |name| _ = try periods.add(name);
+    periods.choose(1);
+    const viewer: *flitz.PictureView = try .create(g, .{}, "");
+    viewer.setImage(.{ .width = 3, .height = 2, .rgba = try testing.allocator.dupe(u8, &@as([24]u8, @splat(200))) });
     const belongs: *flitz.Label = try .create(g, "Belongs to it", &check.widget);
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
     const cells = [_]flitz.layout.Cell{
@@ -1547,6 +1552,8 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(slides),
         fixed(split),
         fixed(tags),
+        fixed(periods),
+        fixed(viewer),
         fixed(leads),
         fixed(help),
         fixed(digits),
@@ -17315,6 +17322,400 @@ test "button with a menu" {
     try s.headless.click(window, 160, 20);
     try app.check();
     try expectEqual(0, window.group.children.items.len);
+}
+
+/// Each pixel says where it is.
+fn placesPicture(width: u32, height: u32) !flitz.image.Image {
+    const rgba = try app.gpa.alloc(u8, 4 * width * height);
+    for (0..width * height) |i| rgba[4 * i ..][0..4].* = .{ @truncate(i % width), @truncate(i / width), 77, 255 };
+    return .{ .width = width, .height = height, .rgba = rgba };
+}
+/// The place of the picture that is at a place of the widget.
+fn placeIn(v: *const flitz.PictureView, x: i32, y: i32) [2]f64 {
+    const a = &v.area;
+    const i = v.image().?;
+    const left = @max(0, @divFloor(a.view.w - @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(i.width)) * v.zoom))), 2));
+    const top = @max(0, @divFloor(a.view.h - @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(i.height)) * v.zoom))), 2));
+    return .{ @as(f64, @floatFromInt(x - a.view.x - left + a.x)) / v.zoom, @as(f64, @floatFromInt(y - a.view.y - top + a.y)) / v.zoom };
+}
+fn zoomWheel(s: *Setup, window: *flitz.Window, x: i32, y: i32, dy: f32) !void {
+    try s.headless.post(window, .{ .wheel = .{ .at = .{ .x = x, .y = y, .modifiers = .{ .ctrl = true } }, .dx = 0, .dy = dy } });
+    try app.check();
+}
+fn destroyView(_: *flitz.Widget, data: ?*anyopaque) void {
+    const v: *flitz.PictureView = @ptrCast(@alignCast(data.?));
+    v.group.widget.destroy();
+}
+
+test "looking at a picture" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
+    defer window.destroy();
+    const v: *flitz.PictureView = try .create(&window.group, .init(0, 0, 104, 64), "");
+    v.group.widget.setCallback(countCall, null);
+    calls = 0;
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    // Nothing is there yet.
+    try zoomWheel(&s, window, 50, 30, -1);
+    try press(&s, window, .char('+'), "+");
+    v.setImage(try placesPicture(200, 100));
+    try app.check();
+    try expectEqual(0, calls);
+    const a = &v.area;
+    const across = &a.horizontal_bar.slider.widget;
+    try expectEqual(flitz.Rectangle.init(2, 2, 100, 60), a.view);
+    try expectEqual(0.5, v.zoom);
+    try expect(!across.visible());
+    // In the middle, with what is behind it above and below.
+    const back = flitz.PictureView.default_style.get(.color).pixel();
+    try expectEqual(back, window.surface.at(50, 6));
+    try expect(window.surface.at(50, 7) != back and window.surface.at(50, 56) != back);
+    try expectEqual(back, window.surface.at(50, 57));
+    // Without a size of its own it is as large as the picture, or as default_view.
+    try expectEqual(flitz.Widget.Size{ .w = 204, .h = 104 }, try v.group.widget.measure());
+    v.group.widget.resize(.init(0, 0, 54, 64));
+    try app.check();
+    try expectEqual(0.25, v.zoom);
+    v.group.widget.resize(.init(0, 0, 104, 64));
+    try app.check();
+
+    // The wheel, at a place that stays where it is. It stops at 1 on the way.
+    var here = placeIn(v, 30, 25);
+    for ([_]f64{ 0.625, 0.78125, 0.9765625, 1, 1.25 }, 1..) |zoom, n| {
+        try zoomWheel(&s, window, 30, 25, -1);
+        try expectEqual(n, calls);
+        try testing.expectApproxEqAbs(zoom, v.zoom, 1e-9);
+        const now = placeIn(v, 30, 25);
+        // What fits is in the middle instead.
+        if (a.view.w < a.content.w) try testing.expectApproxEqAbs(here[0], now[0], 1.7);
+    }
+    try expect(!v.fits and across.visible());
+    try v.setZoom(8);
+    try app.check();
+    try expectEqual(5, calls);
+    // Now the pixels are blocks.
+    for ([_][2]i32{ .{ 10, 10 }, .{ 30, 25 }, .{ 77, 40 } }) |at| {
+        here = placeIn(v, at[0], at[1]);
+        const color: flitz.Color = .rgb(@intFromFloat(here[0]), @intFromFloat(here[1]), 77);
+        try expectEqual(color.pixel(), window.surface.at(@intCast(at[0]), @intCast(at[1])));
+    }
+    here = placeIn(v, 77, 40);
+    try zoomWheel(&s, window, 77, 40, -2);
+    try expectEqual(12.5, v.zoom);
+    const now = placeIn(v, 77, 40);
+    for (here, now) |before, after| try testing.expectApproxEqAbs(before, after, 0.05);
+    // Without ctrl it scrolls, and dragging moves it.
+    const top = a.y;
+    try wheel(&s, window, 50, 30, 1);
+    try expect(top < a.y);
+    here = placeIn(v, 60, 30);
+    app.current.is_click = false;
+    try mouse(&s, window, 60, 30, true);
+    try expectEqual(.move, v.group.widget.cursor.?);
+    try moveTo(&s, window, 41, 38);
+    try expectEqual(here, placeIn(v, 41, 38));
+    try mouse(&s, window, 41, 38, false);
+    try expectEqual(null, v.group.widget.cursor);
+    // No further than its edge.
+    app.current.is_click = false;
+    try mouse(&s, window, 10, 10, true);
+    try moveTo(&s, window, 30000, 30000);
+    try mouse(&s, window, 30000, 30000, false);
+    try expectEqual(.{ 0, 0 }, .{ a.x, a.y });
+
+    // A double click shows all of it, and another one its own size.
+    calls = 0;
+    try single(&s, window, 40, 30, .{});
+    try expectEqual(0, calls);
+    try s.headless.click(window, 40, 30);
+    try app.check();
+    try expect(v.fits and v.zoom == 0.5 and calls == 1);
+    here = placeIn(v, 40, 30);
+    try single(&s, window, 40, 30, .{});
+    try s.headless.click(window, 40, 30);
+    try app.check();
+    try expect(!v.fits and v.zoom == 1 and calls == 2);
+    try expectEqual(here, placeIn(v, 40, 30));
+    // The keys.
+    const other: *flitz.Button = try .create(&window.group, .init(120, 0, 60, 30), "Other");
+    try app.check();
+    try expect(v.group.widget.takeFocus());
+    try press(&s, window, .end, "");
+    try expectEqual(a.content.h - a.view.h, a.y);
+    try press(&s, window, .home, "");
+    try expectEqual(0, a.y);
+    const x = a.x;
+    try press(&s, window, .right, "");
+    try expect(x < a.x);
+    try press(&s, window, .char('-'), "-");
+    try expectEqual(0.8, v.zoom);
+    try press(&s, window, .keypad_add, "+");
+    try press(&s, window, .char('+'), "+");
+    try expectEqual(1.25, v.zoom);
+    try press(&s, window, .char('1'), "1");
+    try expectEqual(1, v.zoom);
+    try press(&s, window, .char('0'), "0");
+    try expect(v.fits and v.zoom == 0.5 and calls == 7);
+    try press(&s, window, .char('0'), "0");
+    try expectEqual(7, calls);
+    // There is nothing to scroll, so it moves the focus.
+    try press(&s, window, .right, "");
+    try expect(other.widget.isFocused());
+
+    // The limits.
+    for ([_]f64{ 1e300, std.math.inf(f64) }) |zoom| {
+        try v.setZoom(zoom);
+        try app.check();
+        try expectEqual(32, v.zoom);
+    }
+    for ([_]f64{ 0, -3, 1e-300 }) |zoom| {
+        try v.setZoom(zoom);
+        try app.check();
+        try expectEqual(1.0 / 32.0, v.zoom);
+    }
+    v.setImage(try placesPicture(5000, 1));
+    v.most_zoom = 1e9;
+    try v.setZoom(1e9);
+    try app.check();
+    try v.setZoom(std.math.nan(f64));
+    try app.check();
+    try expectEqual(1, v.zoom);
+    v.setImage(.{ .width = 0, .height = 0, .rgba = &.{} });
+    try app.check();
+    v.clear();
+    try app.check();
+    try testing.expectError(error.UnknownFormat, v.setBytes("nothing"));
+    // This may destroy it.
+    v.setImage(try placesPicture(20, 20));
+    v.group.widget.setCallback(destroyView, v);
+    try app.check();
+    try zoomWheel(&s, window, 50, 30, -1);
+    try expectEqual(1, window.group.children.items.len);
+}
+
+test "the pixels of a picture on a screen with more of them" {
+    for ([_]f32{ 1.25, 1.5, 2 }) |scale| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        s.headless.scale = scale;
+        const window: *flitz.Window = try .create(104, 64, "test");
+        defer window.destroy();
+        const v: *flitz.PictureView = try .create(&window.group, .init(0, 0, 104, 64), "");
+        v.setImage(try placesPicture(200, 100));
+        try window.show();
+        try v.setZoom(4);
+        v.area.scrollTo(37, 21);
+        try app.check();
+        // The middle of each block. Its edges may be rounded to either side.
+        for (0..14) |j| for (0..24) |i| {
+            const x = 4 * @as(i32, @intCast(i + 10)) + 2 - v.area.x + 2;
+            const y = 4 * @as(i32, @intCast(j + 6)) + 2 - v.area.y + 2;
+            if (v.area.view.right() - 2 <= x or v.area.view.bottom() - 2 <= y) continue;
+            const color: flitz.Color = .rgb(@intCast(i + 10), @intCast(j + 6), 77);
+            try expectEqual(color.pixel(), window.surface.at(@intFromFloat(@as(f32, @floatFromInt(x)) * scale), @intFromFloat(@as(f32, @floatFromInt(y)) * scale)));
+        };
+    }
+}
+
+test "a picture much smaller than it is, and one that moves" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(104, 104, "test");
+    defer window.destroy();
+    const v: *flitz.PictureView = try .create(&window.group, .init(0, 0, 104, 104), "");
+    // Every eighth line is white, and all lines count.
+    const side = 800;
+    const rgba = try app.gpa.alloc(u8, 4 * side * side);
+    for (0..side * side) |i| rgba[4 * i ..][0..4].* = if (i / side % 8 == 3) .{ 255, 255, 255, 255 } else .{ 0, 0, 0, 255 };
+    v.setImage(.{ .width = side, .height = side, .rgba = rgba });
+    try window.show();
+    try app.check();
+    try expectEqual(0.125, v.zoom);
+    for ([_]u32{ 2, 50, 101 }) |y| for ([_]u32{ 2, 50, 101 }) |x| try expectEqual(0x202020, window.surface.at(x, y) & 0xffffff);
+    try expectEqual(3, v.reduced.?.level);
+    // Scrolling does not do that again.
+    try v.setZoom(0.25);
+    try app.check();
+    const kept = v.reduced.?.image.rgba.ptr;
+    v.area.scrollBy(20, 20);
+    try app.check();
+    try expectEqual(kept, v.reduced.?.image.rgba.ptr);
+    // What is transparent has no color.
+    const glass = try app.gpa.alloc(u8, 4 * side * side);
+    for (0..side * side) |i| glass[4 * i ..][0..4].* = if (i % 2 == 0) .{ 255, 255, 255, 255 } else .{ 0, 0, 0, 0 };
+    v.setImage(.{ .width = side, .height = side, .rgba = glass });
+    v.fit();
+    try app.check();
+    const behind: u32 = flitz.PictureView.default_style.get(.color).pixel() & 0xff;
+    try testing.expectApproxEqAbs(@as(f32, @floatFromInt(255 + behind)) / 2, @as(f32, @floatFromInt(window.surface.at(50, 50) & 0xff)), 1.5);
+
+    try v.setBytes(@embedFile("testdata/moving.gif"));
+    try app.check();
+    // Also from a copy with less pixels.
+    for ([_]f64{ 1, 0.5 }) |zoom| {
+        try v.setZoom(zoom);
+        try app.check();
+        try expectEqual(zoom != 1, v.reduced != null);
+        const first = try testing.allocator.dupe(u32, window.surface.pixels);
+        defer testing.allocator.free(first);
+        var left: usize = 200;
+        while (std.mem.eql(u32, first, window.surface.pixels)) : (left -= 1) {
+            try expect(0 < left);
+            _ = try app.wait(0.02);
+        }
+    }
+    // Not while it is hidden.
+    v.group.widget.hide();
+    _ = try app.wait(0.3);
+    const shown = try testing.allocator.dupe(u8, v.image().?.rgba);
+    defer testing.allocator.free(shown);
+    for (0..20) |_| {
+        _ = try app.wait(0.05);
+        try testing.expectEqualSlices(u8, shown, v.image().?.rgba);
+    }
+}
+
+test "a picture that gets its size before the window is seen" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const v: *flitz.PictureView = try .create(&window.group, .{}, "");
+    v.setImage(try placesPicture(200, 100));
+    try v.setZoom(2);
+    try window.group.setLayout(flitz.layout.column(&.{flitz.layout.grow(v)}), .{});
+    try window.show();
+    try app.check();
+    try expect(v.zoom == 2 and !v.fits);
+    try expectEqual(flitz.Widget.Size{ .w = 400, .h = 200 }, v.area.content);
+    try expect(100 < v.area.view.w and 0 <= v.area.x and v.area.x <= 400 - v.area.view.w and 0 <= v.area.y and v.area.y <= 200 - v.area.view.h);
+    // Known at once.
+    v.fit();
+    try expect(v.fits and v.zoom <= 1);
+    const zoom = v.zoom;
+    try app.check();
+    try expectEqual(zoom, v.zoom);
+    // Dragging gives back the cursor that the program has set.
+    try v.setZoom(8);
+    v.group.widget.setCursor(.cross);
+    try app.check();
+    app.current.is_click = false;
+    try mouse(&s, window, 60, 30, true);
+    try expectEqual(.move, v.group.widget.cursor.?);
+    try mouse(&s, window, 60, 30, false);
+    try expectEqual(.cross, v.group.widget.cursor.?);
+}
+
+fn destroyBar(_: *flitz.Widget, data: ?*anyopaque) void {
+    const b: *flitz.ChoiceBar = @ptrCast(@alignCast(data.?));
+    b.group.widget.destroy();
+}
+
+test "one of several buttons" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(400, 100, "test");
+    defer window.destroy();
+    const before: *flitz.Button = try .create(&window.group, .init(0, 60, 50, 24), "Before");
+    const b: *flitz.ChoiceBar = try .create(&window.group, .init(50, 10, 200, 24), "Show:");
+    const after: *flitz.Button = try .create(&window.group, .init(300, 60, 50, 24), "After");
+    b.group.widget.setCallback(countCall, null);
+    calls = 0;
+    // It may be empty.
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    try expectEqual(null, b.value());
+    const first = try b.add("&Day");
+    const week = try b.add("&Week");
+    const month = try b.add("A &month");
+    try app.check();
+    try expectEqual(null, b.value());
+    // All are as wide as the widest needs, and leave nothing over.
+    const widest = (try month.widget.measure()).w;
+    try expectEqual(3 * widest, (try b.group.widget.measure()).w);
+    try expectEqual(.{ 0, 66, 133, 200 }, .{ first.widget.rect.x, week.widget.rect.x, month.widget.rect.x, month.widget.rect.right() });
+    try s.headless.click(window, 50 + 80, 20);
+    try app.check();
+    try expect(b.value() == 1 and calls == 1);
+    // The same again.
+    try s.headless.click(window, 50 + 80, 20);
+    try app.check();
+    try expect(b.value() == 1 and calls == 1);
+    b.choose(0);
+    try expect(b.value() == 0 and calls == 1 and !week.widget.flags.state);
+    try hold(&s, window, .char('m'), .{ .alt = true });
+    try expect(b.value() == 2 and calls == 2);
+    // One stop for the tab key, at the one that is chosen.
+    try expect(before.widget.takeFocus());
+    try press(&s, window, .tab, "");
+    try expect(month.widget.isFocused());
+    try press(&s, window, .tab, "");
+    try expect(after.widget.isFocused());
+    try hold(&s, window, .tab, .{ .shift = true });
+    try expect(month.widget.isFocused());
+    // The arrow keys choose, and stay in there.
+    try press(&s, window, .right, "");
+    try expect(month.widget.isFocused() and calls == 2);
+    week.widget.deactivate();
+    try press(&s, window, .left, "");
+    try expect(first.widget.isFocused() and b.value() == 0 and calls == 3);
+    try press(&s, window, .left, "");
+    try expect(first.widget.isFocused() and calls == 3);
+    week.widget.activate();
+    // From right to left.
+    app.right_to_left = true;
+    b.group.widget.relayout();
+    try app.check();
+    try expectEqual(200, first.widget.rect.right());
+    try press(&s, window, .left, "");
+    app.right_to_left = false;
+    try expect(week.widget.isFocused() and b.value() == 1 and calls == 4);
+    b.group.widget.relayout();
+    // The focus goes along with a click, and with what the program chooses.
+    try app.check();
+    try s.headless.click(window, 50 + 180, 20);
+    try app.check();
+    try expect(month.widget.isFocused() and b.value() == 2 and calls == 5);
+    b.choose(1);
+    try expect(week.widget.isFocused());
+    // But not if it was elsewhere.
+    try expect(before.widget.takeFocus());
+    b.choose(2);
+    try s.headless.click(window, 50 + 80, 20);
+    try app.check();
+    try expect(before.widget.isFocused() and calls == 6);
+    // Hidden ones leave their room to the others. The first is the stop if none is chosen.
+    first.widget.hide();
+    b.choose(null);
+    try app.check();
+    try expectEqual(null, b.value());
+    try expectEqual(.{ 0, 100, 200 }, .{ week.widget.rect.x, month.widget.rect.x, month.widget.rect.right() });
+    try expect(before.widget.takeFocus());
+    try press(&s, window, .tab, "");
+    try expect(week.widget.isFocused());
+    // The program may remove one.
+    b.choose(1);
+    week.widget.destroy();
+    try app.check();
+    try expectEqual(null, b.value());
+    try s.headless.click(window, 60, 20);
+    try app.check();
+    try expect(b.value() == 1 and calls == 7);
+    // This may destroy it.
+    b.choose(null);
+    b.group.widget.setCallback(destroyBar, b);
+    try s.headless.click(window, 60, 20);
+    try app.check();
+    try expectEqual(2, window.group.children.items.len);
 }
 
 const TagTest = struct {

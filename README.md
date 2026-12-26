@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -478,6 +478,23 @@ frames and when they are due. See examples/moving.zig.
 Any other widget can have a moving picture as its `image` or box. `ImageSymbol.init` stays at the first frame, and
 `ImageSymbol.initMoving` moves, also inside of a `StateImage` or `TiledImage` and in the rows of a `Browser`. All places that
 show the same symbol show the same frame. Symbols of your own that change with time call `Canvas.drawAgain` when they are drawn.
+
+For looking at large ones there is `PictureView`, which FLTK 2 does not have:
+
+```zig
+const view: *flitz.PictureView = try .create(&window.group, .{}, "");
+try view.setBytes(photo); // Or setImage, with pixels that the program has made.
+view.group.widget.setCallback(showSize, null); // Look at view.zoom and view.fits there.
+try view.setZoom(2); // view.fit() shows all of it again.
+```
+
+- At first all of the picture is seen, also when the window gets another size, but no larger than it is.
+- The mouse wheel with ctrl changes the size around the mouse pointer. Without ctrl it scrolls, and dragging moves the picture.
+  A double click goes from all of it to its own size and back.
+- The keys are `+`, `-`, `1` for its own size, `0` for all of it, and the arrow keys.
+- From `blocks_from` on, which is three times its size, its pixels are seen as blocks. `most_zoom` is 32.
+- It calls back when the user has changed the size, but not when `zoom` changes along with the window.
+- It cannot turn pictures or mark parts of them. See examples/viewer.zig.
 
 `SharedImage` has pictures by name, so that a file is read once however many widgets show it:
 
@@ -1002,7 +1019,7 @@ _ = try flitz.Suggestions.createFrom(mail, find, null); // find() calls add() fo
 
 See examples/suggest.zig.
 
-## Tags, switches and a button with a menu
+## Tags, switches, choices and a button with a menu
 
 ```zig
 const tags: *flitz.TagInput = try .create(&window.group, .{}, "&Tags:");
@@ -1015,6 +1032,11 @@ const light: *flitz.Button = try .createSwitch(&window.group, .{}, "&Light");
 const save: *flitz.SplitButton = try .create(&window.group, .{}, "&Save");
 save.group.widget.setCallback(doSave, null);
 _ = try save.menu.add("Save a &copy", null, .{ .function = saveCopy });
+
+const period: *flitz.ChoiceBar = try .create(&window.group, .{}, "Show:");
+for ([_][]const u8{ "&Day", "&Week", "&Month" }) |name| _ = try period.add(name);
+period.choose(0);
+period.group.widget.setCallback(showPeriod, null); // Look at period.value() there.
 ```
 
 FLTK 2 has none of these.
@@ -1031,8 +1053,11 @@ FLTK 2 has none of these.
 - A switch is a button that stays on or off, like a check. Use it for what happens at once.
 - A `SplitButton` does the usual thing when it is clicked. The arrow beside it, or the down key, opens its `menu`, in which each
   item has its own callback.
+- A `ChoiceBar` has a few buttons beside each other, all as wide as the widest one needs, and one of them is chosen. For more
+  than about five a `Menu` as a `.choice` takes less room. The tab key stops there once, and the left and right keys choose. `add`
+  returns the button, to give it a tooltip or a picture, or to deactivate it.
 
-See examples/tags.zig.
+See examples/tags.zig, and examples/viewer.zig for the `ChoiceBar`.
 
 ## Input methods
 
@@ -1218,8 +1243,8 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
   WizardGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
-  return button), SplitButton, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, GpuView, ProgressBar, ComboBox,
+  return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, GpuView, ProgressBar, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
@@ -1229,8 +1254,8 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   often 16 MB) to other programs. Pasting and dropping has no such limit.
 - Dragging pictures out that are not files, and dragging to windows
   that only have an XdndProxy, such as some desktops.
-- Letters that change with their neighbors in the scripts that are not in the list above, such as Khmer, Burmese,
-  Sinhala and Tibetan, whose characters are drawn one by one; forms that a font has for one language only;
+- Letters that change with their neighbors in the scripts that are not in the list above, such as Javanese and Balinese,
+  whose characters are drawn one by one; forms that a font has for one language only;
   and in AnsiWidget, which draws every character by itself.
 - AnsiWidget shows Hebrew and Arabic in the order in which they are stored.
 - Dividing lines in Thai and other languages that have no spaces and need a dictionary for that, and hyphens.

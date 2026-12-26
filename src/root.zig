@@ -41,10 +41,14 @@ pub const SplitButton = @import("SplitButton.zig");
 /// A field for several short texts.
 pub const TagInput = @import("TagInput.zig");
 pub const SectionGroup = @import("SectionGroup.zig");
+/// Buttons beside each other, one of which is chosen.
+pub const ChoiceBar = @import("ChoiceBar.zig");
 /// Names, and widgets that change what they stand for.
 pub const PropertyList = @import("PropertyList.zig");
 /// Bars and lines.
 pub const Chart = @import("Chart.zig");
+/// Can be made larger and smaller, and moved.
+pub const PictureView = @import("PictureView.zig");
 pub const StatusBar = @import("StatusBar.zig");
 pub const TextBuffer = @import("TextBuffer.zig");
 /// Also the text editor, see its createEditor().
