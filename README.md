@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -280,6 +280,27 @@ try filter.inside.setLayout(column(&.{fixed(name)}), .{ .border = 8 });
 - `Button.createOpener` is the button alone, for opening something else.
 
 FLTK 2 has none of this. See examples/filter.zig.
+
+### Finding a command
+
+A `CommandFinder` is for programs with so many menu items that nobody knows where all of them are. The user types a part of
+the name, and the enter key or a click does it:
+
+```zig
+const finder: *flitz.CommandFinder = try .create(&window.group, .{}, "Find a &command", menu);
+_ = try menu.add("&Help/&Find a command...", .parse("Ctrl+Shift+P"), .{ .function = find }); // Calls finder.open().
+```
+
+- It shows all that can be chosen in the `Menu` right now, with the menu each command is in, its shortcut, and whether it is
+  checked. It looks again each time it opens, so there is nothing to register.
+- Several words may be in any order, and each may be in the name or in the menus around it. Names that begin with the text
+  are first, then those in which a word begins with it. Large and small letters are the same if they are ASCII.
+- The up, down and page keys go through the list while the field keeps the keyboard. The escape key closes it.
+- A command is done as if it was chosen in the menu, after the focus is back where it was. So it may work on what is
+  selected there. `Menu.choose` does the same for a program.
+- It is a `Popover`, so what is said above is also true for this.
+
+FLTK 2 has none of this. See examples/commands.zig.
 
 ## Text display and editor
 
@@ -1336,7 +1357,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   WizardGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, GpuView, ProgressBar, ComboBox,
-  PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
+  PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
 - Images other than PNG, GIF and JPEG, such as BMP and XPM.

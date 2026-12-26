@@ -162,6 +162,23 @@ fn pick(m: *Menu, item: *Widget) void {
     if (@as(u8, @bitCast(w.when)) != 0) w.doCallback();
 }
 
+/// As if the user had chosen this item, which may be in a submenu. Does nothing if that is not possible now. It may call
+/// back, so do nothing after.
+pub fn choose(m: *Menu, item: *Widget) void {
+    if (goTo(&m.group, item)) m.pick(item);
+}
+
+fn goTo(g: *Group, item: *const Widget) bool {
+    for (g.children.items, 0..) |w, i| {
+        if (!w.takesEvents()) continue;
+        if (if (w.asGroup()) |sub| goTo(sub, item) else w == item) {
+            g.focus_index = i;
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Opens the menu and waits for a choice. The area is what it belongs to,
 /// relative to this widget. It may call back, so do nothing after.
 pub fn open(m: *Menu, area: Rectangle) void {

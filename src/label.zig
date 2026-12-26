@@ -195,6 +195,36 @@ pub fn measure(c: *Canvas, text: []const u8, width: i32, flags: Flags) Error!Sym
     return .{ .w = @intFromFloat(layout.max_x + 0.5), .h = @intFromFloat(layout.max_y + 0.5) };
 }
 
+/// What somebody would read in this label: without the codes and shapes, and on one line. The caller frees it.
+pub fn plain(gpa: std.mem.Allocator, text: []const u8, flags: Flags) Error![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    // Only finds the codes, for which it needs nothing but the flags.
+    var l: Layout = .{ .c = undefined, .flags = flags, .font = undefined, .size = 0 };
+    l.flags.align_wrap = false;
+    var at: usize = 0;
+    while (at < text.len) {
+        const stop = l.nextSpecial(text, at);
+        try out.appendSlice(gpa, text[at..stop.at]);
+        switch (stop.kind) {
+            .literal => try out.append(gpa, text[stop.at]),
+            .command => |word| if (Layout.findShape(word) == null and word[0] == '.') {
+                l.flags.raw_label = true;
+            },
+            else => {},
+        }
+        at = stop.next;
+        if (stop.kind == .end) break;
+    }
+    for (out.items) |*c| if (c.* == '\n' or c.* == '\t') {
+        c.* = ' ';
+    };
+    const trimmed = std.mem.trim(u8, out.items, " ");
+    std.mem.copyForwards(u8, out.items[0..trimmed.len], trimmed);
+    out.shrinkRetainingCapacity(trimmed.len);
+    return out.toOwnedSlice(gpa);
+}
+
 /// Like measure(), when not drawing.
 pub fn measureWith(font: Font, size: f32, text: []const u8, width: i32, flags: Flags) Error!Symbol.Size {
     const app = @import("app.zig");

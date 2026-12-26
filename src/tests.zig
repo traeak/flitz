@@ -1459,6 +1459,9 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     try expect(shut.setOpen(false));
     const popover: *flitz.Popover = try .create(g, .{}, "Popover");
     const opener: *flitz.Button = try .createOpener(g, .{}, "Opens");
+    const commands: *flitz.Menu = try .create(.button, g, .{}, "Commands");
+    _ = try commands.add("One", null, null);
+    const finder: *flitz.CommandFinder = try .create(g, .{}, "Find", commands);
     const status: *flitz.StatusBar = try .create(g, .{});
     const shown: *flitz.TextDisplay = try .create(g, .{}, "");
     shown.rows = 4;
@@ -1600,6 +1603,8 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(shut),
         fixed(popover),
         fixed(opener),
+        fixed(commands),
+        fixed(finder),
         fixed(status),
         fixed(down),
         fixed(across),
@@ -1649,7 +1654,16 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     const row: usize = @intCast(window.surface.width);
     const top: usize = @intCast(clock.widget.rect.y);
     @memset(window.surface.pixels[top * row ..][0 .. row * @as(usize, @intCast(clock.widget.rect.h))], 0);
-    return testing.allocator.dupe(u32, window.surface.pixels);
+    const pixels = try testing.allocator.dupe(u32, window.surface.pixels);
+    errdefer testing.allocator.free(pixels);
+    try expectNoneCancels(window.widget());
+    return pixels;
+}
+
+/// Without a drag no widget keeps the escape key from the others.
+fn expectNoneCancels(w: *flitz.Widget) !void {
+    try expect(!w.handle(.cancel));
+    if (w.asGroup()) |g| for (g.children.items) |child| try expectNoneCancels(child);
 }
 
 const Scene = struct {
@@ -20259,4 +20273,294 @@ test "a panel that is filled each time, and dropping into it" {
     x.p.group.widget.hide();
     try x.p.open();
     try expect(!x.p.isOpen());
+}
+
+test "the text of a label without its codes" {
+    const raw: flitz.Flags = .{ .raw_label = true };
+    for ([_]struct { []const u8, []const u8, flitz.Flags }{
+        .{ "&Save && close", "Save & close", .{} },
+        .{ "Q&&A &", "Q&A &", .{} },
+        .{ "@b;Bold@n; and @Cred;red", "Bold and red", .{} },
+        .{ "@-> Next", "Next", .{} },
+        .{ "me@@home", "me@home", .{} },
+        .{ "@.;a@b;c && d", "a@b;c && d", .{} },
+        .{ "&Save @b;", "&Save @b;", raw },
+        .{ "Two\nlines\tand", "Two lines and", .{} },
+        .{ "@->", "", .{} },
+        .{ "", "", .{} },
+    }) |c| {
+        const got = try flitz.label.plain(testing.allocator, c[0], c[2]);
+        defer testing.allocator.free(got);
+        try expectText(c[1], got);
+    }
+}
+
+const FinderTest = struct {
+    s: Setup,
+    window: *flitz.Window,
+    menu: *flitz.Menu,
+    f: *flitz.CommandFinder,
+    before: *flitz.Input,
+    wrap: *flitz.Widget,
+
+    var ran: [40]u8 = undefined;
+    var ran_len: usize = 0;
+    var runs: u32 = 0;
+    fn count(w: *flitz.Widget, _: ?*anyopaque) void {
+        ran_len = w.label.len;
+        @memcpy(ran[0..ran_len], w.label);
+        runs += 1;
+    }
+
+    fn start(x: *FinderTest, scale: f32, rtl: bool) !void {
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.s.headless.scale = scale;
+        app.right_to_left = rtl;
+        x.window = try .create(400, 200, "test");
+        errdefer x.window.destroy();
+        x.window.widget().rect = .init(100, 50, 400, 200);
+        x.window.placed = true;
+        const g = &x.window.group;
+        x.menu = try .create(.bar, g, .init(0, 0, 250, 24), "");
+        const call: flitz.Widget.Callback = .{ .function = count };
+        for ([_][]const u8{ "&File/&Open", "File/&Save", "File/Save &as", "&Edit/&Case/&Upper", "Edit/Case/&Lower", "Edit/Unsaved" }) |path| _ = try x.menu.add(path, null, call);
+        try (try x.menu.add("Edit/&Paste", null, call)).addShortcut(.{ .key = .char('v'), .ctrl = true });
+        x.wrap = try x.menu.add("&View/&Wrap", null, call);
+        x.wrap.type = .toggle;
+        _ = try flitz.Divider.create(x.menu.group.children.items[2].asGroup().?);
+        x.f = try .create(g, .init(260, 0, 100, 24), "Find", x.menu);
+        x.before = try .create(g, .init(10, 60, 80, 24), "");
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+        try expect(x.before.widget.takeFocus());
+        ran_len = 0;
+        runs = 0;
+    }
+    fn end(x: *FinderTest) void {
+        x.window.destroy();
+        flitz.deinit();
+    }
+    fn open(x: *FinderTest) !void {
+        try x.f.open();
+        try app.check();
+        try expect(x.f.popover.isOpen() and x.f.field.widget.isFocused());
+    }
+    fn find(x: *FinderTest, text: []const u8) !void {
+        try x.f.field.setText("");
+        try typeText(&x.s, x.window, text);
+        try app.check();
+    }
+    fn expectShown(x: *FinderTest, names: []const []const u8) !void {
+        try expectEqual(names.len, x.f.shown.items.len);
+        for (names, x.f.shown.items) |name, i| try expectText(name, x.f.commands[i].name);
+        if (0 < names.len) try expectEqual(0, x.f.list.current.?.path()[0]) else try expect(x.f.list.current == null);
+    }
+    /// In the middle of a row of the list.
+    fn atRow(x: *FinderTest, n: i32) [2]i32 {
+        const list = x.f.list;
+        const r = list.area.view.moved(list.group.widget.rect.x, list.group.widget.rect.y).moved(x.f.popover.inside.widget.rect.x, x.f.popover.inside.widget.rect.y);
+        return .{ r.centerX(), r.y + n * list.row_height.? + 3 };
+    }
+};
+
+test "finding a command" {
+    for ([_]f32{ 1, 1.5 }, [_]bool{ false, true }) |scale, rtl| {
+        var x: FinderTest = undefined;
+        try x.start(scale, rtl);
+        defer x.end();
+        try x.open();
+        const size = x.f.popover.panel.window.widget().rect;
+        // All of them first, in the order of the menu.
+        try x.expectShown(&.{ "Open", "Save", "Save as", "Upper", "Lower", "Unsaved", "Paste", "Wrap" });
+        try expectText("Edit / Case", x.f.commands[3].path);
+        try expectText("Ctrl+V", x.f.commands[6].keys);
+        // The start of the name, then the start of a word in it, then the rest.
+        try x.find("SA");
+        try x.expectShown(&.{ "Save", "Save as", "Unsaved" });
+        try x.find("as");
+        try x.expectShown(&.{ "Save as", "Paste", "Upper", "Lower" });
+        // The words may be in the path, in any order.
+        try x.find("low edit");
+        try x.expectShown(&.{"Lower"});
+        try x.find("case/upp");
+        try x.expectShown(&.{"Upper"});
+        try x.find("xyz");
+        try x.expectShown(&.{});
+        // The panel stays as large as it was.
+        try expect(size.eql(x.f.popover.panel.window.widget().rect));
+        // Then the enter key does nothing, nor does a click on the row that says so.
+        try press(&x.s, x.window, .enter, "\r");
+        const at = x.atRow(0);
+        try single(&x.s, &x.f.popover.panel.window, at[0], at[1], .{});
+        try expect(x.f.popover.isOpen());
+        try expectEqual(0, FinderTest.runs);
+
+        try x.find("low");
+        try press(&x.s, x.window, .enter, "\r");
+        try expect(!x.f.popover.isOpen() and x.before.widget.isFocused());
+        try expectEqual(1, FinderTest.runs);
+        try expectText("&Lower", FinderTest.ran[0..FinderTest.ran_len]);
+        try expectText("&Lower", x.menu.current().?.label);
+
+        // What was typed is gone when it opens again. The keys go to other rows.
+        try x.open();
+        try expectText("", x.f.field.text());
+        for ([_]flitz.event.Key{ .down, .down, .up, .down }) |key| try press(&x.s, x.window, key, "");
+        try expectEqual(2, x.f.list.current.?.path()[0]);
+        try expect(x.f.field.widget.isFocused());
+        try expectEqual(1, FinderTest.runs);
+        try press(&x.s, x.window, .keypad_enter, "\r");
+        try expectText("Save &as", FinderTest.ran[0..FinderTest.ran_len]);
+
+        // Escape closes it at once, without anything else.
+        try x.open();
+        try x.find("sa");
+        try press(&x.s, x.window, .escape, "");
+        // The cursor in the field elsewhere is where it was, as the command may be for what is selected there.
+        try x.before.setText("abcdef");
+        x.before.select(2, 4);
+        for ([_]flitz.event.Key{ .escape, .enter }) |key| {
+            try x.open();
+            try press(&x.s, x.window, key, "");
+            try expect(x.before.widget.isFocused());
+            try expectText("cd", x.before.selected());
+        }
+        FinderTest.runs -= 1;
+        try expect(!x.f.popover.isOpen() and x.window.isShown());
+        try expectEqual(2, FinderTest.runs);
+    }
+}
+
+test "choosing an item of a menu without opening it" {
+    var x: FinderTest = undefined;
+    try x.start(1, false);
+    defer x.end();
+    const edit = x.menu.group.children.items[1];
+    const case = edit.asGroup().?.children.items[0];
+    const upper = case.asGroup().?.children.items[0];
+    x.menu.choose(upper);
+    try expectEqual(1, FinderTest.runs);
+    try expect(x.menu.current() == upper);
+    x.menu.choose(x.wrap);
+    try expect(x.wrap.flags.state);
+    try expectEqual(2, FinderTest.runs);
+    // Not one that the user could not choose, a submenu, or something else.
+    for ([_]*flitz.Widget{ edit, case, upper }) |w| {
+        w.deactivate();
+        x.menu.choose(upper);
+        w.activate();
+    }
+    x.menu.choose(case);
+    x.menu.choose(&x.before.widget);
+    try expectEqual(2, FinderTest.runs);
+}
+
+test "clicking on a command, and what cannot be chosen" {
+    var x: FinderTest = undefined;
+    try x.start(1, false);
+    defer x.end();
+    const panel = &x.f.popover.panel.window;
+    try x.open();
+    const second = x.atRow(1);
+    try single(&x.s, panel, second[0], second[1], .{});
+    try expect(!x.f.popover.isOpen());
+    try expectText("&Save", FinderTest.ran[0..FinderTest.ran_len]);
+    // Not if the button goes up somewhere else.
+    try x.open();
+    const field = x.f.field.widget.rect;
+    try holdTo(&x.s, panel, second, .{ field.centerX(), field.centerY() });
+    try mouse(&x.s, panel, field.centerX(), field.centerY(), false);
+    try expect(x.f.popover.isOpen());
+    try expectEqual(1, FinderTest.runs);
+    x.f.popover.close();
+
+    // Checked items change as in the menu, and tell what they are.
+    for ([_]bool{ true, false }) |on| {
+        try x.open();
+        try x.find("wrap");
+        try expectEqual(!on, x.f.commands[x.f.shown.items[0]].is_on);
+        try press(&x.s, x.window, .enter, "\r");
+        try expectEqual(on, x.wrap.flags.state);
+    }
+
+    // Those that the user could not choose in the menu are missing.
+    x.menu.group.children.items[1].deactivate();
+    x.menu.group.children.items[0].asGroup().?.children.items[0].hide();
+    try x.open();
+    try x.expectShown(&.{ "Save", "Save as", "Wrap" });
+    x.f.popover.close();
+    x.menu.widget().deactivate();
+    try x.open();
+    try x.expectShown(&.{});
+    x.f.popover.close();
+}
+
+fn addLater(w: *flitz.Widget, data: ?*anyopaque) void {
+    const menu: *flitz.Menu = @alignCast(@fieldParentPtr("group", w.asGroup().?));
+    const n: *u32 = @ptrCast(@alignCast(data.?));
+    n.* += 1;
+    _ = menu.add("Late", null, .{ .function = FinderTest.count }) catch |err| app.fail(err);
+}
+
+test "a menu that changes while its commands are shown" {
+    var x: FinderTest = undefined;
+    try x.start(1, false);
+    defer x.end();
+    // What is selected is gone, or is another one now.
+    const file = x.menu.group.children.items[0].asGroup().?;
+    try x.open();
+    file.children.items[0].destroy();
+    try x.window.widget().layout();
+    try app.check();
+    try press(&x.s, x.window, .enter, "\r");
+    try expect(!x.f.popover.isOpen());
+    try x.open();
+    try x.expectShown(&.{ "Save", "Save as", "Upper", "Lower", "Unsaved", "Paste", "Wrap" });
+    try file.children.items[0].copyLabel("Delete everything");
+    try press(&x.s, x.window, .enter, "\r");
+    try x.open();
+    file.children.items[0].deactivate();
+    try press(&x.s, x.window, .enter, "\r");
+    try expectEqual(0, FinderTest.runs);
+    file.children.items[0].activate();
+
+    // Items that are made only when the menu opens.
+    var filled: u32 = 0;
+    x.menu.fills = .{ .function = addLater, .data = &filled };
+    try x.open();
+    try expectEqual(1, filled);
+    try x.find("late");
+    try press(&x.s, x.window, .enter, "\r");
+    try expectEqual(1, filled);
+    try expectText("Late", FinderTest.ran[0..FinderTest.ran_len]);
+}
+
+fn destroyParent(w: *flitz.Widget, data: ?*anyopaque) void {
+    FinderTest.count(w, null);
+    const f: *flitz.CommandFinder = @ptrCast(@alignCast(data.?));
+    f.group.widget.destroy();
+}
+
+test "commands that destroy what found them, and a key that is held" {
+    for ([_]bool{ false, true }) |clicks| {
+        var x: FinderTest = undefined;
+        try x.start(1, false);
+        defer x.end();
+        const first = x.menu.group.children.items[0].asGroup().?.children.items[0];
+        first.callback = .{ .function = destroyParent, .data = x.f };
+        // The key that opens it is still down.
+        try expect(x.f.popover.button.widget.takeFocus());
+        try press(&x.s, x.window, .enter, "\r");
+        try expect(x.f.popover.isOpen());
+        try x.s.headless.post(x.window, .{ .key = .{ .key = .enter, .down = true, .repeated = true } });
+        try app.check();
+        try expect(x.f.popover.isOpen());
+        try expectEqual(0, FinderTest.runs);
+        const at = x.atRow(0);
+        if (clicks) try single(&x.s, &x.f.popover.panel.window, at[0], at[1], .{}) else try press(&x.s, x.window, .enter, "\r");
+        try expectEqual(1, FinderTest.runs);
+        try app.check();
+    }
 }

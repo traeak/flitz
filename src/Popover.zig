@@ -148,6 +148,10 @@ fn closeWatched(p: *Popover) bool {
     if (own.containsOptional(app.modal())) {
         // While it is still there, so that its widgets notice.
         const old = p.back orelse &p.button.widget;
+        // No key moves it there, or else a field would select all of its text.
+        const key = app.current.key;
+        app.current.key = .none;
+        defer app.current.key = key;
         if (!old.takeFocus() and p.button.widget.takesEvents()) _ = p.button.widget.takeFocus();
         if (watched.widget == null) return false;
     }

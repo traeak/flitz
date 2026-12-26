@@ -42,6 +42,8 @@ pub const SplitButton = @import("SplitButton.zig");
 pub const TagInput = @import("TagInput.zig");
 pub const SectionGroup = @import("SectionGroup.zig");
 pub const Popover = @import("Popover.zig");
+/// Finds and runs the commands of a menu.
+pub const CommandFinder = @import("CommandFinder.zig");
 /// Buttons beside each other, one of which is chosen.
 pub const ChoiceBar = @import("ChoiceBar.zig");
 /// Names, and widgets that change what they stand for.
