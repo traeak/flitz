@@ -1187,8 +1187,11 @@ rectangle. See examples/shape.zig.
 
 Selected text can be dragged from an Input or a TextDisplay to others, and to and from
 other programs. Within one widget it moves, or is copied while ctrl is held; everywhere
-else it is copied. The escape key ends it. A FileInput and the file chooser take files
-from a file manager, and other fields their names.
+else it is copied. The escape key ends it, before it does anything else in a field or window. A FileInput and the file
+chooser take files from a file manager, and other fields their names.
+
+A widget of your own in which the mouse moves something gets `.cancel` for the escape key while the button is down. If it returns true
+nothing else gets the key.
 
 A widget takes things by returning true for `.dnd_drag`, which it gets each time the mouse
 moves. After that comes either `.dnd_leave` or `.dnd_drop`, with the text in

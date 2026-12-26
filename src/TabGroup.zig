@@ -603,6 +603,11 @@ fn handleEvent(t: *TabGroup, e: Event) app.Error!bool {
             try t.moveOn();
             return true;
         },
+        .cancel => {
+            if (t.push != .move) return false;
+            t.stopPush(true);
+            return true;
+        },
         .hide => t.stopPush(true),
         .leave => {
             if (t.hovered != null) w.redraw();
@@ -650,10 +655,6 @@ fn handleEvent(t: *TabGroup, e: Event) app.Error!bool {
         },
         .key => {
             const key = app.readingKey();
-            if (t.push == .move and key == .escape) {
-                t.stopPush(true);
-                return true;
-            }
             const m = app.current.modifiers;
             if (w.isFocused() and t.moving and m.alt and !m.ctrl and !m.meta and !m.shift and (key == .left or key == .right)) {
                 const i = t.value().?;
@@ -690,11 +691,6 @@ fn handleEvent(t: *TabGroup, e: Event) app.Error!bool {
             return true;
         },
         .shortcut => {
-            // Nothing may have the focus, and then it would close the window.
-            if (t.push == .move and app.current.key == .escape) {
-                t.stopPush(true);
-                return true;
-            }
             if (card.send(e) or t.otherCard()) return true;
             if (!w.reallyVisible()) return false;
             for (t.group.children.items) |other| if (other.reallyActive() and other.testLabelShortcut()) {

@@ -15,6 +15,9 @@ pub const Event = enum {
     enter,
     leave,
     drag,
+    /// The escape key, while a mouse button that went down here is still down. True if this ended something, such as moving a
+    /// row. Else the key goes to the focus, as always.
+    cancel,
     focus,
     unfocus,
     key,

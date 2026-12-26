@@ -2672,6 +2672,110 @@ test "several cards that go away at once" {
     };
 }
 
+test "the escape key ends what the mouse does before anything else" {
+    const Move = struct {
+        fn move(_: *anyopaque, _: *flitz.Table, _: usize) !void {
+            unreachable;
+        }
+    };
+    inline for (.{ .tabs, .tree, .table, .icons, .text }) |what| {
+        errdefer std.debug.print("{t}\n", .{what});
+        for (0..2) |no_focus| {
+            var s: Setup = undefined;
+            try s.start();
+            defer flitz.deinit();
+            const window: *flitz.Window = try .create(300, 200, "test");
+            defer window.destroy();
+            const field: *flitz.Input = try .create(&window.group, .init(0, 170, 100, 24), "");
+            var orders: Orders = .{};
+            defer orders.list.deinit(testing.allocator);
+            var things: Things = .{ .count = 9 };
+            var from = [2]i32{ 20, 12 };
+            var to = [2]i32{ 20, 90 };
+            const it = switch (what) {
+                .tabs => tabs: {
+                    const t = try manyTabs(window, 3);
+                    t.moving = true;
+                    to = .{ 290, 12 };
+                    break :tabs t;
+                },
+                .tree => tree: {
+                    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 200, 160), "");
+                    b.row_height = 20;
+                    for ([_][]const u8{ "a", "b", "c" }) |name| _ = try b.add(name);
+                    b.moving = .own_rows;
+                    break :tree b;
+                },
+                .table => table: {
+                    try orders.start(&window.group, .init(0, 0, 200, 160), 4);
+                    orders.table.moving = .{ .context = &orders, .move = Move.move };
+                    break :table orders.table;
+                },
+                .icons => icons: {
+                    const v: *flitz.IconView = try .create(&window.group, .init(0, 0, 200, 160), "");
+                    v.multiple = true;
+                    try v.setSource(things.source());
+                    break :icons v;
+                },
+                else => &window.group,
+            };
+            try window.show();
+            try s.headless.post(window, .focus_in);
+            try app.check();
+            if (what == .table) from[1] = it.area.view.y + 10;
+            if (what == .icons) {
+                const r = it.onScreen(it.plateOf(0));
+                from = .{ r.x, r.y - 1 };
+            }
+            // For text it is elsewhere, and dragging starts below.
+            if (what == .text) {
+                from = .{ 250, 100 };
+                try expect(field.widget.takeFocus());
+                try typeText(&s, window, "ab");
+            }
+            try holdTo(&s, window, from, to);
+            if (what == .text) {
+                try app.startDrag(&it.widget, "dragged");
+                try moveTo(&s, window, to[0] + 5, to[1]);
+            }
+            const Busy = struct {
+                fn is(setup: *const Setup, thing: @TypeOf(it)) bool {
+                    return switch (what) {
+                        .icons => thing.push == .band,
+                        // What the mouse looks like then.
+                        .text => setup.headless.cursor == .no or setup.headless.cursor == .hand,
+                        else => thing.push == .move,
+                    };
+                }
+            };
+            try expect(Busy.is(&s, it));
+            // A field got the focus meanwhile, and what was typed there could be taken back.
+            if (what != .text) {
+                try expect(field.widget.takeFocus());
+                try typeText(&s, window, "ab");
+            }
+            if (no_focus == 1) app.setFocus(null);
+            const typed = field.text();
+            try expect(Busy.is(&s, it));
+            try press(&s, window, .escape, "");
+            try expect(!Busy.is(&s, it));
+            try expectText(typed, field.text());
+            // Holding the key does nothing else.
+            try s.headless.post(window, .{ .key = .{ .key = .escape, .down = true, .repeated = true } });
+            try app.check();
+            try expectText(typed, field.text());
+            try mouse(&s, window, to[0], to[1], false);
+            try s.headless.post(window, .{ .key = .{ .key = .escape, .down = true, .repeated = true } });
+            try app.check();
+            try expectText(typed, field.text());
+            try expect(window.isShown());
+            // Now it is for the focus again.
+            try press(&s, window, .escape, "");
+            if (no_focus == 1) try expect(!window.isShown()) else try expectText("", field.text());
+        }
+    }
+}
+
 test "moving tabs" {
     for ([_]bool{ false, true }) |rtl| for ([_]bool{ false, true }) |keeps_width| {
         var s: Setup = undefined;

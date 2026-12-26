@@ -616,6 +616,14 @@ fn handleEvent(v: *IconView, e: Event) app.Error!bool {
             return true;
         },
         .key => return v.handleKey(),
+        .cancel => {
+            if (v.push != .band) return false;
+            const changed = !v.base.eql(v.selection);
+            std.mem.swap(Bits, &v.base, &v.selection);
+            v.stopBand();
+            if (changed) v.tellAndFinish();
+            return true;
+        },
         .show, .hide, .activate, .deactivate => {
             if (e == .hide or e == .deactivate) v.stopBand();
             return Group.handleWidget(w, e);
@@ -751,13 +759,6 @@ fn handleKey(v: *IconView) app.Error!bool {
     const w = &v.group.widget;
     const m = app.current.modifiers;
     const key = app.current.key;
-    if (key == .escape and v.push == .band) {
-        const changed = !v.base.eql(v.selection);
-        std.mem.swap(Bits, &v.base, &v.selection);
-        v.stopBand();
-        if (changed) v.tellAndFinish();
-        return true;
-    }
     try v.layoutNow();
     if (m.ctrl and !m.alt and !m.meta) {
         if (key.character() == 'c') {

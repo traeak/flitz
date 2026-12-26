@@ -1606,6 +1606,11 @@ fn handleEvent(t: *Table, e: Event) app.Error!bool {
             return true;
         },
         .key => return t.handleKey(),
+        .cancel => {
+            if (t.push != .move) return false;
+            t.stopMoving();
+            return true;
+        },
         .show, .hide, .activate, .deactivate => {
             if (e == .hide or e == .deactivate) {
                 try t.leaveEditor();
@@ -1825,10 +1830,6 @@ fn moveByKey(t: *Table, back: bool) app.Error!bool {
 
 fn handleKey(t: *Table) app.Error!bool {
     const w = &t.group.widget;
-    if (t.push == .move and app.current.key == .escape) {
-        t.stopMoving();
-        return true;
-    }
     // It did not want the key.
     if (t.editing != null) return false;
     const m = app.current.modifiers;

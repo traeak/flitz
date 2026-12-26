@@ -1188,6 +1188,11 @@ fn handleEvent(b: *Browser, e: Event) Error!bool {
             return true;
         },
         .key => return b.handleKey(),
+        .cancel => {
+            if (b.push != .move) return false;
+            b.stopMoving();
+            return true;
+        },
         .show, .hide, .activate, .deactivate => {
             if ((e == .hide or e == .deactivate) and b.push == .move) b.stopMoving();
             return Group.handleWidget(w, e);
@@ -1546,10 +1551,6 @@ fn handleKey(b: *Browser) Error!bool {
     const w = &b.group.widget;
     const m = app.current.modifiers;
     const key = app.current.key;
-    if (b.push == .move and key == .escape) {
-        b.stopMoving();
-        return true;
-    }
     if (key.character()) |c| {
         // It got the key already, or gets the focus now.
         if (b.focusIsInside()) return false;

@@ -156,6 +156,8 @@ pub fn init(allocator: std.mem.Allocator, io_: std.Io, options: Options) InitErr
     pending_callback = null;
     failure = null;
     drag = null;
+    escape_used = false;
+    left_modal = null;
     drop_target = null;
     drop_found = null;
     composed = .{};
@@ -1082,7 +1084,10 @@ fn dragging(e: Event) void {
             dragTo();
             endDrag(true);
         },
-        .key => if (current.key == .escape) cancelDrag(),
+        .key => if (current.key == .escape) {
+            escape_used = true;
+            cancelDrag();
+        },
         else => {},
     }
 }
@@ -1271,6 +1276,23 @@ fn pointer(window: *Window, p: platform.Incoming.Pointer) void {
     if (3 < @abs(current.x_root - last_push.x) + @abs(current.y_root - last_push.y)) current.is_click = false;
 }
 
+/// If the escape key that is down has ended a drag.
+var escape_used: bool = false;
+
+/// What the mouse does comes before the focus, which may be in a field that uses the escape key, too.
+fn cancelPush() bool {
+    // Holding the key does not go on with something else.
+    if (current.key_repeated) return escape_used;
+    escape_used = false;
+    if (grabbed or outsideModal(pushed_widget)) return false;
+    var w = pushed_widget;
+    while (w) |v| : (w = v.parentWidget()) if (v.send(.cancel)) {
+        escape_used = true;
+        return true;
+    };
+    return false;
+}
+
 /// Finds the widget that should get the event. True if one used it.
 pub fn send(e: Event, window: *Window) bool {
     event_window = window;
@@ -1306,6 +1328,7 @@ pub fn send(e: Event, window: *Window) bool {
             return true;
         },
         .key => {
+            if (current.key == .escape and cancelPush()) return true;
             to = focus_widget;
             if (outsideModal(to)) to = modal_widget;
             while (to) |w| : (to = w.parentWidget()) if (w.send(.key)) return true;
