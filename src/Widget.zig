@@ -37,6 +37,8 @@ pub const VTable = struct {
     measure: *const fn (*const Widget) Error!Size = measureDefault,
     /// Calls deinit() and frees the memory of the outermost struct.
     destroy: *const fn (*Widget) void,
+    /// For groups: the child at this index is about to be taken away. It is still there.
+    removing: ?*const fn (*Widget, usize) void = null,
     /// Gets the focus before others when a window opens.
     prefers_focus: bool = false,
 };

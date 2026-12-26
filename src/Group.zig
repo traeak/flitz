@@ -202,6 +202,7 @@ pub fn remove(g: *Group, w: *Widget) void {
     const i = std.mem.indexOfScalar(*Widget, g.children.items, w) orelse return;
     if (w.reallyVisible()) g.widget.redrawBehind();
     app.forget(w);
+    if (g.widget.vtable.removing) |removing| removing(&g.widget, i);
     _ = g.children.orderedRemove(i);
     w.parent = null;
     if (g.kept_layout) |*k| k.forget(w);

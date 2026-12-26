@@ -2573,6 +2573,105 @@ test "closing tabs" {
     };
 }
 
+test "several cards that go away at once" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 120, "test");
+    defer window.destroy();
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    const n = 5;
+    for (0..n) |front| for (0..n) |a| for (0..n) |b| {
+        if (a == b) continue;
+        const t = try manyTabs(window, n);
+        defer t.group.widget.destroy();
+        var cards: [n]*flitz.Widget = undefined;
+        @memcpy(&cards, t.group.children.items);
+        t.setCurrent(cards[front]);
+        try app.check();
+        // The next one that is left, or else the last one before it.
+        var wanted: ?usize = null;
+        for (0..n) |i| {
+            if (i == a or i == b) continue;
+            if (wanted == null or wanted.? < front) wanted = i;
+        }
+        cards[a].destroy();
+        cards[b].destroy();
+        try expect(t.current() == cards[wanted.?]);
+        try app.check();
+        try expect(t.current() == cards[wanted.?] and cards[wanted.?].visible());
+        try expectEqual(t.indexOf(cards[wanted.?]), t.front);
+    };
+
+    // One takes the place of the last one, and is scrolled to.
+    const t = try manyTabs(window, 12);
+    t.keeps_width = true;
+    const last = t.group.children.items[11];
+    t.setCurrent(last);
+    try app.check();
+    t.offset = 0;
+    t.group.widget.redraw();
+    try app.check();
+    const new: *flitz.Group = try .create(&t.group, .{}, "In its place");
+    last.destroy();
+    t.setCurrent(&new.widget);
+    try app.check();
+    const place = try tabPlace(t, &new.widget);
+    try expectEqual(place, place.intersect((try t.tabs()).view()));
+
+    // While a tab is dragged. Escape puts it where it was among those that are left.
+    t.group.widget.destroy();
+    // The user closes one, and the program all before it, too. The focus goes along.
+    {
+        const c = try manyTabs(window, 6);
+        defer c.group.widget.destroy();
+        var closer: TabCloser = .{ .does = .before };
+        c.closing = closer.closing();
+        c.keeps_width = true;
+        const third = c.group.children.items[2];
+        const fourth = c.group.children.items[3];
+        c.setCurrent(third);
+        try app.check();
+        try expect(third.takeFocus() and third.containsOptional(app.focus()));
+        try pushMiddle(&s, window, try tabPlace(c, third), .middle);
+        try expectEqual(3, c.group.children.items.len);
+        try expect(c.current() == fourth and fourth.visible() and fourth.containsOptional(app.focus()));
+    }
+    for (0..n) |gone| for (0..n) |from| for (0..n) |front| {
+        if (gone == from) continue;
+        const d = try manyTabs(window, n);
+        defer d.group.widget.destroy();
+        d.moving = true;
+        var cards: [n]*flitz.Widget = undefined;
+        @memcpy(&cards, d.group.children.items);
+        d.setCurrent(cards[front]);
+        try app.check();
+        const r = try tabPlace(d, cards[from]);
+        const y = r.y + 8;
+        app.current.is_click = false;
+        try mouse(&s, window, r.centerX(), y, true);
+        try moveTo(&s, window, r.centerX() + if (from == n - 1) @as(i32, -20) else 20, y);
+        try moveTo(&s, window, if (from == n - 1) 1 else 298, y);
+        try expect(d.push == .move and d.indexOf(cards[from]) == @as(usize, if (from == n - 1) 0 else n - 1));
+        cards[gone].destroy();
+        try app.check();
+        try expect(d.current() == cards[from]);
+        try press(&s, window, .escape, "");
+        try expect(window.isShown() and d.push == .nothing);
+        var i: usize = 0;
+        for (cards, 0..) |card, k| {
+            if (k == gone) continue;
+            try expect(d.group.children.items[i] == card);
+            i += 1;
+        }
+        const then = if (front != gone) front else if (gone == n - 1) gone - 1 else gone + 1;
+        try expect(d.current() == cards[then]);
+        try mouse(&s, window, 150, 90, false);
+    };
+}
+
 test "moving tabs" {
     for ([_]bool{ false, true }) |rtl| for ([_]bool{ false, true }) |keeps_width| {
         var s: Setup = undefined;

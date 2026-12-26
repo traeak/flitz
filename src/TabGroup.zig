@@ -74,7 +74,8 @@ pushed: ?*Widget = null,
 push: enum { nothing, tab, cross, middle, move } = .nothing,
 /// Whose cross is below the mouse.
 hovered: ?*Widget = null,
-/// Which card was in front the last time. If it is gone the one that has its place now comes to the front.
+/// Which card was in front the last time. If it is gone this is the next one, or the one before if there is none, which comes
+/// to the front with the next layout.
 front: ?usize = null,
 /// How much of the tabs is hidden before the first one that is seen.
 offset: i32 = 0,
@@ -90,7 +91,7 @@ menu: ?*Menu = null,
 /// How many cards there were when the one with the focus was about to be closed.
 refocus: ?usize = null,
 
-const vtable: Widget.VTable = .{ .draw = draw, .handle = handle, .measure = measure, .layout = layout, .destroy = destroy };
+const vtable: Widget.VTable = .{ .draw = draw, .handle = handle, .measure = measure, .layout = layout, .removing = removing, .destroy = destroy };
 
 /// Calls back when the user changes to another card, or moves one. See "reason".
 pub fn create(parent: *Group, rect: Rectangle) Error!*TabGroup {
@@ -128,6 +129,29 @@ pub fn value(t: *const TabGroup) ?usize {
 
 pub fn current(t: *const TabGroup) ?*Widget {
     return t.group.children.items[t.value() orelse return null];
+}
+
+/// Several may go away before the next layout.
+fn removing(w: *Widget, i: usize) void {
+    const t = from(w);
+    const all = t.group.children.items;
+    const front = t.value().?;
+    if (i == front) t.reveals = true;
+    t.front = if (all.len == 1) null else without(front, i, all.len);
+    if (t.push != .move) return;
+    const card = t.pushed orelse return;
+    const now = t.indexOf(card) orelse return;
+    if (i == now) return;
+    // Where it was before the drag began.
+    const m = &t.moved_from;
+    const others = if (now < i) i - 1 else i;
+    const old = if (m.place <= others) others + 1 else others;
+    m.* = .{ .place = without(m.place, old, all.len), .front = without(m.front, old, all.len) };
+}
+
+/// What an index is when there is one less.
+fn without(index: usize, removed: usize, len: usize) usize {
+    return if (removed < index) index - 1 else @min(index, len - 2);
 }
 
 /// Does not call back.
@@ -666,6 +690,11 @@ fn handleEvent(t: *TabGroup, e: Event) app.Error!bool {
             return true;
         },
         .shortcut => {
+            // Nothing may have the focus, and then it would close the window.
+            if (t.push == .move and app.current.key == .escape) {
+                t.stopPush(true);
+                return true;
+            }
             if (card.send(e) or t.otherCard()) return true;
             if (!w.reallyVisible()) return false;
             for (t.group.children.items) |other| if (other.reallyActive() and other.testLabelShortcut()) {
