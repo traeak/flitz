@@ -558,40 +558,7 @@ const Between = struct {
     }
 };
 
-/// How to turn the stored picture to see it upright, with the numbers of Exif.
-const Turn = enum(u8) {
-    none = 1,
-    mirror = 2,
-    half = 3,
-    flip = 4,
-    /// At the diagonal from the top left.
-    transpose = 5,
-    right = 6,
-    /// At the other diagonal.
-    transverse = 7,
-    left = 8,
-
-    fn apply(t: Turn, s: image.Size) image.Size {
-        return switch (t) {
-            .none, .mirror, .half, .flip => s,
-            .transpose, .right, .transverse, .left => .{ .width = s.height, .height = s.width },
-        };
-    }
-
-    /// Which pixel of the result this one is. The size is that of the stored one.
-    fn place(t: Turn, x: usize, y: usize, w: usize, h: usize) usize {
-        return switch (t) {
-            .none => y * w + x,
-            .mirror => y * w + (w - 1 - x),
-            .half => (h - 1 - y) * w + (w - 1 - x),
-            .flip => (h - 1 - y) * w + x,
-            .transpose => x * h + y,
-            .right => x * h + (h - 1 - y),
-            .transverse => (w - 1 - x) * h + (h - 1 - y),
-            .left => (w - 1 - x) * h + y,
-        };
-    }
-};
+const Turn = image.Turn;
 
 /// What an Exif segment says about it. Null if it says nothing.
 fn turnOf(segment: []const u8) ?Turn {

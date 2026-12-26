@@ -10,6 +10,7 @@ const std = @import("std");
 const gif = @import("gif.zig");
 const jpeg = @import("jpeg.zig");
 const png = @import("png.zig");
+const Rectangle = @import("geometry.zig").Rectangle;
 
 pub const Error = png.Error || gif.Error || jpeg.Error || error{UnknownFormat};
 
@@ -21,6 +22,28 @@ pub const Image = struct {
 
     pub fn deinit(i: Image, gpa: std.mem.Allocator) void {
         gpa.free(i.rgba);
+    }
+
+    /// A copy of a part of it. That must not be empty, and all of it has to be inside.
+    pub fn cropped(i: Image, gpa: std.mem.Allocator, r: Rectangle) error{OutOfMemory}!Image {
+        const x: usize = @intCast(r.x);
+        const w: usize = @intCast(r.w);
+        const h: usize = @intCast(r.h);
+        const out = try gpa.alloc(u8, 4 * w * h);
+        for (0..h) |y| @memcpy(out[4 * y * w ..][0 .. 4 * w], i.rgba[4 * ((@as(usize, @intCast(r.y)) + y) * i.width + x) ..][0 .. 4 * w]);
+        return .{ .width = @intCast(w), .height = @intCast(h), .rgba = out };
+    }
+
+    /// A turned copy.
+    pub fn turned(i: Image, gpa: std.mem.Allocator, turn: Turn) error{OutOfMemory}!Image {
+        const size = turn.apply(.{ .width = i.width, .height = i.height });
+        const out = try gpa.alloc(u8, i.rgba.len);
+        const from = std.mem.bytesAsSlice([4]u8, i.rgba);
+        const to = std.mem.bytesAsSlice([4]u8, out);
+        for (0..i.height) |y| for (0..i.width) |x| {
+            to[turn.place(x, y, i.width, i.height)] = from[y * i.width + x];
+        };
+        return .{ .width = size.width, .height = size.height, .rgba = out };
     }
 
     /// A copy whose sides are half as long for each level, and at least 1. Each pixel is the average of all that were
@@ -52,6 +75,73 @@ pub const Image = struct {
             }
         }
         return .{ .width = w, .height = h, .rgba = out };
+    }
+};
+
+/// By quarters, with or without a mirror. These are the numbers that Exif has for them.
+pub const Turn = enum(u8) {
+    none = 1,
+    /// Left and right change places.
+    mirror = 2,
+    half = 3,
+    /// Top and bottom do.
+    flip = 4,
+    /// At the diagonal from the top left.
+    transpose = 5,
+    /// Clockwise.
+    right = 6,
+    /// At the other diagonal.
+    transverse = 7,
+    left = 8,
+
+    pub fn apply(t: Turn, s: Size) Size {
+        return switch (t) {
+            .none, .mirror, .half, .flip => s,
+            .transpose, .right, .transverse, .left => .{ .width = s.height, .height = s.width },
+        };
+    }
+
+    /// Which pixel of the result this one is. The size is that before turning.
+    pub fn place(t: Turn, x: usize, y: usize, w: usize, h: usize) usize {
+        return switch (t) {
+            .none => y * w + x,
+            .mirror => y * w + (w - 1 - x),
+            .half => (h - 1 - y) * w + (w - 1 - x),
+            .flip => (h - 1 - y) * w + x,
+            .transpose => x * h + y,
+            .right => x * h + (h - 1 - y),
+            .transverse => (w - 1 - x) * h + (h - 1 - y),
+            .left => (w - 1 - x) * h + y,
+        };
+    }
+
+    /// The same for a point, where pixels have edges.
+    pub fn point(t: Turn, x: f64, y: f64, w: f64, h: f64) [2]f64 {
+        return switch (t) {
+            .none => .{ x, y },
+            .mirror => .{ w - x, y },
+            .half => .{ w - x, h - y },
+            .flip => .{ x, h - y },
+            .transpose => .{ y, x },
+            .right => .{ h - y, x },
+            .transverse => .{ h - y, w - x },
+            .left => .{ y, w - x },
+        };
+    }
+
+    /// Both, one after the other.
+    pub fn then(first: Turn, second: Turn) Turn {
+        const p = first.point(1, 0, 2, 3);
+        const s = first.apply(.{ .width = 2, .height = 3 });
+        const wanted = second.point(p[0], p[1], @floatFromInt(s.width), @floatFromInt(s.height));
+        const size = second.apply(s);
+        // Where the top edge goes tells which one it is.
+        const q = first.point(0, 0, 2, 3);
+        const corner = second.point(q[0], q[1], @floatFromInt(s.width), @floatFromInt(s.height));
+        for (std.enums.values(Turn)) |t| {
+            if (std.meta.eql(t.apply(.{ .width = 2, .height = 3 }), size) and std.meta.eql(t.point(1, 0, 2, 3), wanted) and std.meta.eql(t.point(0, 0, 2, 3), corner)) return t;
+        }
+        unreachable;
     }
 };
 

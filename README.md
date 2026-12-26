@@ -588,7 +588,26 @@ try view.setZoom(2); // view.fit() shows all of it again.
 - The keys are `+`, `-`, `1` for its own size, `0` for all of it, and the arrow keys.
 - From `blocks_from` on, which is three times its size, its pixels are seen as blocks. `most_zoom` is 32.
 - It calls back when the user has changed the size, but not when `zoom` changes along with the window.
-- It cannot turn pictures or mark parts of them. See examples/viewer.zig.
+- `R` turns it clockwise and shift+`R` back. `turn` does the same, and can also mirror it. The pixels are turned, so `image` has them as
+  they are seen.
+- `reason` tells what the user has changed. See examples/viewer.zig.
+
+With `marking` the user can mark a part of the picture with the left mouse button, such as for cropping a photo:
+
+```zig
+view.marking = true;
+view.proportion = 3.0 / 2.0; // Or null for any.
+...
+if (try view.cropped(gpa)) |part| view.setImage(part); // With flitz.app.gpa, as it belongs to the view then.
+```
+
+- What is marked can be moved, and changed at its edges and corners. A click beside it marks nothing. The escape key ends dragging and
+  puts back what was marked before. The view scrolls when the mouse is dragged past its edges.
+- The middle mouse button moves the picture then, and there are no double clicks.
+- With ctrl the arrow keys move it by one pixel, and with ctrl and shift they move its right and lower edges. Ctrl+A marks all, and the
+  delete key nothing.
+- `marked` is in pixels of the picture. `mark` sets it, also without `marking`; then the user only sees it.
+- It calls back when the mouse button goes up, or with `when.changed` for each change.
 
 `SharedImage` has pictures by name, so that a file is read once however many widgets show it:
 

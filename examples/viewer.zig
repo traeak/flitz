@@ -4,7 +4,8 @@
 // see COPYING at the top of the repository.
 
 //! Shows a picture, which can be a file: zig build run-viewer -- photo.jpg
-//! The mouse wheel with ctrl makes it larger, a double click shows all of it, and dragging moves it.
+//! The mouse wheel with ctrl makes it larger, a double click shows all of it, and dragging moves it. It can be turned, and
+//! cropped to what is marked. The file stays as it is.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -18,6 +19,8 @@ const space = flitz.layout.space;
 var view: *flitz.PictureView = undefined;
 var sizes: *flitz.ChoiceBar = undefined;
 var status: *flitz.Input = undefined;
+var marks: *flitz.Button = undefined;
+var crops: *flitz.Button = undefined;
 
 /// Hills in the evening, far more of it than a window has room for.
 fn landscape(gpa: std.mem.Allocator) !flitz.image.Image {
@@ -51,7 +54,10 @@ fn showSize(_: *flitz.Widget, _: ?*anyopaque) void {
     sizes.choose(if (view.fits) 0 else if (view.zoom == 1) 1 else if (view.zoom == 4) 2 else null);
     var buffer: [80]u8 = undefined;
     const i = view.image() orelse return;
-    const text = if (view.fits)
+    if (view.marked != null) crops.widget.activate() else crops.widget.deactivate();
+    const text = if (view.marked) |m|
+        std.fmt.bufPrint(&buffer, "{d} x {d} marked", .{ m.w, m.h })
+    else if (view.fits)
         std.fmt.bufPrint(&buffer, "{d} x {d}, all of it", .{ i.width, i.height })
     else
         std.fmt.bufPrint(&buffer, "{d} x {d}, {d:.0}%", .{ i.width, i.height, 100 * view.zoom });
@@ -66,6 +72,24 @@ fn setSize(w: *flitz.Widget, data: ?*anyopaque) void {
     showSize(w, data);
 }
 
+fn turn(w: *flitz.Widget, data: ?*anyopaque) void {
+    view.turn(.right) catch |err| return flitz.app.fail(err);
+    showSize(w, data);
+}
+
+fn setMarking(w: *flitz.Widget, data: ?*anyopaque) void {
+    view.marking = marks.value();
+    if (!view.marking) view.mark(null);
+    view.group.widget.redraw();
+    showSize(w, data);
+}
+
+fn crop(w: *flitz.Widget, data: ?*anyopaque) void {
+    const part = view.cropped(flitz.app.gpa) catch |err| return flitz.app.fail(err);
+    view.setImage(part orelse return);
+    showSize(w, data);
+}
+
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
     defer flitz.deinit();
@@ -76,7 +100,15 @@ pub fn main(process: std.process.Init) !void {
     sizes = try .create(g, .{}, "");
     for ([_][]const u8{ "&All of it", "&Its own size", "&Four times" }) |label| _ = try sizes.add(label);
     sizes.group.widget.setCallback(setSize, null);
+    const turns: *flitz.Button = try .create(g, .{}, "&Turn");
+    turns.widget.setCallback(turn, null);
+    marks = try .createCheck(g, .{}, "&Mark a part");
+    marks.widget.setCallback(setMarking, null);
+    crops = try .create(g, .{}, "&Crop");
+    crops.widget.setCallback(crop, null);
     view = try .create(g, .{}, "");
+    // For the size of what is marked.
+    view.group.widget.when.changed = true;
     view.group.widget.setCallback(showSize, null);
     status = try .createOutput(g, .{}, "");
     // As wide as the longest text that it is likely to show.
@@ -93,7 +125,7 @@ pub fn main(process: std.process.Init) !void {
     } else view.setImage(try landscape(gpa));
 
     try g.setLayout(column(&.{
-        fixed(row(&.{ fixed(sizes), grow(space), fixed(status) })),
+        fixed(row(&.{ fixed(sizes), fixed(turns), fixed(marks), fixed(crops), grow(space), fixed(status) })),
         grow(view),
     }), .{ .border = 8 });
     showSize(shown, null);
