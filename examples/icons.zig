@@ -5,7 +5,7 @@
 
 //! Pictures with their names. Those of a directory: zig build run-icons -- ~/Pictures
 //! They are read one after the other, so the window can be used meanwhile. A double click shows one of them.
-//! F2 renames one that is drawn here, but no files.
+//! Those that are drawn here can be renamed with F2 and put elsewhere with the mouse, but files cannot.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -24,35 +24,43 @@ var page: *flitz.Group = undefined;
 var large: *flitz.PictureView = undefined;
 var arena: std.mem.Allocator = undefined;
 
-/// Of files, or else of the pictures that are drawn here.
-var names: [][]const u8 = &.{};
+const Thing = struct {
+    name: []const u8,
+    /// Which one it was at first. This tells what is drawn.
+    number: usize = 0,
+};
+/// Files, or else the pictures that are drawn here.
+var things: []Thing = &.{};
 var directory: ?[]const u8 = null;
 
 /// Files that are still to be read, the most urgent one at the end.
 var waiting: std.ArrayList(usize) = .empty;
 
-const source: flitz.IconView.Source = .{ .context = @ptrCast(&names), .vtable = &.{ .count = count, .item = item, .picture = picture, .rename = rename } };
+const source: flitz.IconView.Source = .{ .context = @ptrCast(&things), .vtable = &.{ .count = count, .item = item, .picture = picture, .rename = rename } };
 
 fn count(_: *anyopaque) usize {
-    return names.len;
+    return things.len;
 }
 fn item(_: *anyopaque, i: usize) error{OutOfMemory}!flitz.IconView.Item {
-    return .{ .name = names[i], .read_only = directory != null };
+    return .{ .name = things[i].name, .read_only = directory != null };
 }
 fn rename(_: *anyopaque, i: usize, name: []const u8) error{OutOfMemory}!bool {
     const new = std.mem.trim(u8, name, " ");
     // All of them have different names, as files do.
-    for (names, 0..) |other, k| if (k != i and std.mem.eql(u8, other, new)) return false;
+    for (things, 0..) |other, k| if (k != i and std.mem.eql(u8, other.name, new)) return false;
     if (new.len == 0) return false;
-    names[i] = try arena.dupe(u8, new);
+    things[i].name = try arena.dupe(u8, new);
     return true;
+}
+fn move(_: *anyopaque, _: *flitz.IconView, to: usize) flitz.app.Error!void {
+    try view.moveSelected(Thing, things, to);
 }
 fn picture(_: *anyopaque, i: usize) error{OutOfMemory}!?flitz.image.Image {
     if (directory == null) {
         const Last = struct {
             var rgba: [4 * side * side]u8 = undefined;
         };
-        drawBall(&Last.rgba, i);
+        drawBall(&Last.rgba, things[i].number);
         return .{ .width = side, .height = side, .rgba = &Last.rgba };
     }
     if (waiting.items.len == 0) try flitz.app.addTimeout(0, .{ .function = readNext });
@@ -73,7 +81,7 @@ fn read(i: usize) !flitz.image.Image {
     const gpa = flitz.app.gpa;
     if (directory == null) {
         const rgba = try gpa.alloc(u8, 4 * side * side);
-        drawBall(rgba, i);
+        drawBall(rgba, things[i].number);
         return .{ .width = side, .height = side, .rgba = rgba };
     }
     const bytes = try readFile(i);
@@ -82,7 +90,7 @@ fn read(i: usize) !flitz.image.Image {
 }
 
 fn readFile(i: usize) ![]u8 {
-    const path = try std.fs.path.join(flitz.app.gpa, &.{ directory.?, names[i] });
+    const path = try std.fs.path.join(flitz.app.gpa, &.{ directory.?, things[i].name });
     defer flitz.app.gpa.free(path);
     return std.Io.Dir.cwd().readFileAlloc(flitz.app.io, path, flitz.app.gpa, .limited(256 << 20));
 }
@@ -118,7 +126,7 @@ fn showStatus() void {
     var it = view.nextSelected(0);
     while (it) |i| : (it = view.nextSelected(i + 1)) selected += 1;
     var buffer: [80]u8 = undefined;
-    const text = std.fmt.bufPrint(&buffer, "{d} of {d} selected", .{ selected, names.len }) catch unreachable;
+    const text = std.fmt.bufPrint(&buffer, "{d} of {d} selected", .{ selected, things.len }) catch unreachable;
     status.setText(text) catch |err| flitz.app.fail(err);
 }
 
@@ -159,13 +167,15 @@ pub fn main(process: std.process.Init) !void {
     if (1 < args.len and !std.mem.startsWith(u8, args[1], "--")) {
         directory = args[1];
         const entries = try flitz.files.list(arena, flitz.app.io, args[1], .{ .pattern = "*.{png,gif,jpg,jpeg,PNG,GIF,JPG,JPEG}" });
-        var found: std.ArrayList([]const u8) = .empty;
-        for (entries) |e| if (!e.is_directory) try found.append(arena, e.name);
-        names = found.items;
+        var found: std.ArrayList(Thing) = .empty;
+        for (entries) |e| if (!e.is_directory) try found.append(arena, .{ .name = e.name });
+        things = found.items;
     } else {
-        const all = try arena.alloc([]const u8, 200);
-        for (all, 0..) |*name, i| name.* = try std.fmt.allocPrint(arena, "{s} {s} {d}", .{ colors[i % colors.len][0], kinds[i / colors.len % kinds.len], i + 1 });
-        names = all;
+        things = try arena.alloc(Thing, 200);
+        for (things, 0..) |*thing, i| thing.* = .{
+            .name = try std.fmt.allocPrint(arena, "{s} {s} {d}", .{ colors[i % colors.len][0], kinds[i / colors.len % kinds.len], i + 1 }),
+            .number = i,
+        };
     }
 
     const window: *flitz.Window = try .create(0, 0, "icons");
@@ -183,6 +193,8 @@ pub fn main(process: std.process.Init) !void {
     pages = try .create(g, .{});
     view = try .create(&pages.group, .{}, "");
     view.multiple = true;
+    // Files are read later, by their numbers.
+    if (directory == null) view.moving = .{ .context = @ptrCast(&things), .move = move };
     view.group.widget.when.enter_key = true;
     view.group.widget.setCallback(chosen, null);
     try view.setSource(source);

@@ -20956,3 +20956,341 @@ test "renaming what has a long name, or none, or is hidden" {
     try expect(v.renaming == null and try v.stopRename(true));
     try expectEqual(times, things.asked);
 }
+
+/// An IconView whose items have a number each, as their name and as the color of the picture.
+const Album = struct {
+    view: *flitz.IconView = undefined,
+    list: [40]u8 = undefined,
+    count: usize = 0,
+    asked: usize = 0,
+    moves: usize = 0,
+    /// Nothing may go in front of the first ones.
+    fixed: usize = 0,
+    does: enum { list, itself } = .list,
+    things: Things = .{ .count = 0 },
+    name: [4]u8 = undefined,
+
+    fn start(a: *Album, window: *flitz.Window, columns: i32, rows: i32, n: usize) !void {
+        a.count = n;
+        for (&a.list, 0..) |*one, i| one.* = @intCast(i);
+        const v: *flitz.IconView = try .create(&window.group, .init(0, 0, 10, 10), "");
+        a.view = v;
+        v.picture_size = 30;
+        v.name_length = 4;
+        v.moving = .{ .context = a, .move = move, .accepts = accepts };
+        try v.setSource(.{ .context = a, .vtable = &.{ .count = number, .item = item, .picture = picture } });
+        v.wanted_columns = @intCast(columns);
+        v.wanted_rows = @intCast(rows);
+        const size = try v.group.widget.measure();
+        v.group.widget.resize(.init(0, 0, size.w, size.h));
+    }
+    fn number(context: *anyopaque) usize {
+        const a: *Album = @ptrCast(@alignCast(context));
+        return a.count;
+    }
+    fn item(context: *anyopaque, i: usize) error{OutOfMemory}!flitz.IconView.Item {
+        const a: *Album = @ptrCast(@alignCast(context));
+        return .{ .name = std.fmt.bufPrint(&a.name, "{d}", .{a.list[i]}) catch unreachable };
+    }
+    fn picture(context: *anyopaque, i: usize) error{OutOfMemory}!?flitz.image.Image {
+        const a: *Album = @ptrCast(@alignCast(context));
+        a.asked += 1;
+        a.things.side = 30;
+        return a.things.imageOf(a.list[i]);
+    }
+    fn accepts(context: *anyopaque, _: *flitz.IconView, to: usize) bool {
+        const a: *Album = @ptrCast(@alignCast(context));
+        return a.fixed <= to;
+    }
+    fn move(context: *anyopaque, v: *flitz.IconView, to: usize) app.Error!void {
+        const a: *Album = @ptrCast(@alignCast(context));
+        a.moves += 1;
+        if (a.does == .list) return v.moveSelected(u8, a.list[0..a.count], to);
+        // Only for one item.
+        const at = v.nextSelected(0).?;
+        const one = a.list[at];
+        std.mem.copyForwards(u8, a.list[at .. a.count - 1], a.list[at + 1 .. a.count]);
+        const then = if (at < to) to - 1 else to;
+        std.mem.copyBackwards(u8, a.list[then + 1 .. a.count], a.list[then .. a.count - 1]);
+        a.list[then] = one;
+        try v.itemsMoved(to);
+    }
+    fn expectOrder(a: *Album, wanted: []const u8) !void {
+        try testing.expectEqualSlices(u8, wanted, a.list[0..wanted.len]);
+        // The pictures have gone with them.
+        const v = a.view;
+        for (0..a.count) |i| {
+            const p = middleOf(v, i);
+            const r = v.onScreen(v.plateOf(i));
+            if (!v.area.view.eql(v.area.view.merge(r))) continue;
+            const y = r.y + v.sizes.pad + 15;
+            try expectEqual(Things.pixelOf(a.list[i]), v.group.widget.topWindow().?.surface.at(@intCast(p[0]), @intCast(y)));
+        }
+    }
+    /// Left or right of the middle of an item, in the order of reading.
+    fn beside(a: *const Album, i: usize, after: bool) [2]i32 {
+        const p = middleOf(a.view, i);
+        return .{ if (after != app.right_to_left) p[0] + 12 else p[0] - 12, p[1] };
+    }
+};
+
+test "putting pictures in another order" {
+    for ([_]bool{ false, true, false, true }, [_]bool{ false, false, true, true }) |rtl, multiple| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        app.setRightToLeft(rtl);
+        const window: *flitz.Window = try .create(400, 400, "test");
+        defer window.destroy();
+        var a: Album = .{};
+        try a.start(window, 3, 3, 8);
+        const v = a.view;
+        v.multiple = multiple;
+        try v.itemsChanged();
+        const w = &v.group.widget;
+        w.setCallback(countCall, null);
+        try window.show();
+        try s.headless.post(window, .focus_in);
+        try app.check();
+        try expectEqual(3, v.columns);
+        try a.expectOrder(&.{ 0, 1, 2, 3, 4, 5, 6, 7 });
+        const asked_before = a.asked;
+
+        // To the right, and the line is at the end of the first row.
+        try holdTo(&s, window, middleOf(v, 0), a.beside(2, true));
+        try expect(v.push == .move);
+        try expectEqual(3, v.landing.?.to);
+        try expect(v.landing.?.at_end);
+        const line = v.onScreen(v.landingLine(v.landing.?));
+        try expectEqual(v.onScreen(v.plateOf(2)).y, line.y + @divTrunc(v.sizes.gap, 2));
+        try expect(if (rtl) line.x < v.onScreen(v.plateOf(2)).x else v.onScreen(v.plateOf(2)).right() < line.right());
+        try expectEqual(w.style.get(.selection_color).pixel(), window.surface.at(@intCast(line.x), @intCast(line.centerY())));
+        // The same place in the list, but at the start of the next row.
+        const next = a.beside(3, false);
+        try moveTo(&s, window, next[0], next[1]);
+        try expectEqual(3, v.landing.?.to);
+        try expect(!v.landing.?.at_end);
+        try expect(line.y < v.onScreen(v.landingLine(v.landing.?)).y);
+        try mouse(&s, window, next[0], next[1], false);
+        try expect(v.push == .nothing and v.landing == null);
+        try a.expectOrder(&.{ 1, 2, 0, 3, 4, 5, 6, 7 });
+        try expectSelected(v, &.{2});
+        try expectEqual(2, v.current.?);
+
+        // Beside itself it stays, and there is no line.
+        for ([_][2]i32{ a.beside(2, false), a.beside(2, true), a.beside(1, true), a.beside(3, false) }) |to| {
+            const before = a.moves;
+            try holdTo(&s, window, middleOf(v, 2), to);
+            try expect(v.push == .move and v.landing == null);
+            try mouse(&s, window, to[0], to[1], false);
+            try expectEqual(before, a.moves);
+        }
+        // To the end, below the last one and also far below the view.
+        for ([_]i32{ v.onScreen(v.plateOf(7)).bottom() - 2, 390 }) |y| {
+            const at = middleOf(v, 0);
+            const x = a.beside(7, true)[0];
+            try holdTo(&s, window, at, .{ x, y });
+            try expectEqual(8, v.landing.?.to);
+            try mouse(&s, window, x, y, false);
+        }
+        try a.expectOrder(&.{ 0, 3, 4, 5, 6, 7, 1, 2 });
+
+        // The escape key ends it, and nothing more comes from the mouse.
+        const moves = a.moves;
+        try holdTo(&s, window, middleOf(v, 0), a.beside(4, true));
+        try expect(v.landing != null);
+        try press(&s, window, .escape, "");
+        try expect(window.isShown() and v.landing == null);
+        try moveTo(&s, window, 50, 60);
+        try expect(v.landing == null);
+        try mouse(&s, window, 50, 60, false);
+        // So does hiding.
+        try holdTo(&s, window, middleOf(v, 0), a.beside(4, true));
+        w.hide();
+        try app.check();
+        try expect(v.landing == null and v.push != .move);
+        w.show();
+        try mouse(&s, window, 50, 60, false);
+        try app.check();
+        // Beside the view there is no place.
+        try holdTo(&s, window, middleOf(v, 0), .{ w.rect.right() + 20, 60 });
+        try expect(v.push == .move and v.landing == null);
+        try mouse(&s, window, w.rect.right() + 20, 60, false);
+        try expectEqual(moves, a.moves);
+
+        // The program refuses some.
+        a.fixed = 2;
+        try holdTo(&s, window, middleOf(v, 5), a.beside(0, true));
+        try expect(v.landing == null);
+        const at = a.beside(1, true);
+        try moveTo(&s, window, at[0], at[1]);
+        try expectEqual(2, v.landing.?.to);
+        try mouse(&s, window, at[0], at[1], false);
+        try a.expectOrder(&.{ 0, 3, 7, 4, 5, 6, 1, 2 });
+        a.fixed = 0;
+
+        // Several, from places that are apart.
+        if (multiple) {
+            _ = v.selectOnly(1);
+            _ = v.setSelected(4, true);
+            _ = v.setSelected(6, true);
+            try app.check();
+            try holdTo(&s, window, middleOf(v, 4), a.beside(3, false));
+            try expectSelected(v, &.{ 1, 4, 6 });
+            const to = a.beside(3, false);
+            try mouse(&s, window, to[0], to[1], false);
+            try a.expectOrder(&.{ 0, 7, 3, 5, 1, 4, 6, 2 });
+            try expectSelected(v, &.{ 2, 3, 4 });
+            try expectEqual(3, v.current.?);
+        }
+        // The program does it without a list for the view.
+        a.does = .itself;
+        _ = v.selectOnly(1);
+        const was = a.list[1];
+        try holdTo(&s, window, middleOf(v, 1), a.beside(5, false));
+        const to = a.beside(5, false);
+        try mouse(&s, window, to[0], to[1], false);
+        try expectEqual(was, a.list[4]);
+        try expectSelected(v, &.{4});
+        try a.expectOrder(a.list[0..8]);
+        // Every picture was asked for only once.
+        try expectEqual(asked_before, a.asked);
+    }
+}
+
+test "putting pictures in another order with the keyboard" {
+    for ([_]bool{ false, true }) |rtl| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        app.setRightToLeft(rtl);
+        const window: *flitz.Window = try .create(400, 400, "test");
+        defer window.destroy();
+        var a: Album = .{};
+        try a.start(window, 3, 3, 8);
+        const v = a.view;
+        v.multiple = true;
+        try v.itemsChanged();
+        const other: *flitz.Button = try .create(&window.group, .init(300, 370, 90, 20), "Other");
+        _ = other;
+        try window.show();
+        try s.headless.post(window, .focus_in);
+        try app.check();
+        const w = &v.group.widget;
+        try expect(w.takeFocus());
+        const next: flitz.event.Key = if (rtl) .left else .right;
+        const back: flitz.event.Key = if (rtl) .right else .left;
+        // Nothing is selected.
+        try hold(&s, window, next, .{ .alt = true });
+        try expectEqual(0, a.moves);
+        _ = v.selectOnly(1);
+        const steps = [_]struct { flitz.event.Key, []const u8, usize }{
+            .{ next, &.{ 0, 2, 1, 3, 4, 5, 6, 7 }, 2 },
+            .{ next, &.{ 0, 2, 3, 1, 4, 5, 6, 7 }, 3 },
+            .{ .up, &.{ 1, 0, 2, 3, 4, 5, 6, 7 }, 0 },
+            .{ .up, &.{ 1, 0, 2, 3, 4, 5, 6, 7 }, 0 },
+            .{ back, &.{ 1, 0, 2, 3, 4, 5, 6, 7 }, 0 },
+            .{ .down, &.{ 0, 2, 3, 1, 4, 5, 6, 7 }, 3 },
+            .{ next, &.{ 0, 2, 3, 4, 1, 5, 6, 7 }, 4 },
+            .{ next, &.{ 0, 2, 3, 4, 5, 1, 6, 7 }, 5 },
+            // The last row is shorter.
+            .{ .down, &.{ 0, 2, 3, 4, 5, 6, 7, 1 }, 7 },
+            .{ .down, &.{ 0, 2, 3, 4, 5, 6, 7, 1 }, 7 },
+            .{ next, &.{ 0, 2, 3, 4, 5, 6, 7, 1 }, 7 },
+            .{ back, &.{ 0, 2, 3, 4, 5, 6, 1, 7 }, 6 },
+        };
+        for (steps) |step| {
+            try hold(&s, window, step[0], .{ .alt = true });
+            try a.expectOrder(step[1]);
+            try expectSelected(v, &.{step[2]});
+            try expectEqual(step[2], v.current.?);
+            try expect(w.isFocused());
+        }
+        // Several come together first.
+        _ = v.selectOnly(0);
+        _ = v.setSelected(3, true);
+        try hold(&s, window, .up, .{ .alt = true });
+        try a.expectOrder(&.{ 0, 4, 2, 3, 5, 6, 1, 7 });
+        // Without "moving" the keys are for others.
+        v.moving = null;
+        const n = a.moves;
+        try hold(&s, window, .down, .{ .alt = true });
+        try expectEqual(n, a.moves);
+    }
+}
+
+test "moving pictures past the edge, out of the view, and while others come and go" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(400, 400, "test");
+    defer window.destroy();
+    var a: Album = .{};
+    try a.start(window, 3, 2, 12);
+    const v = a.view;
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    // Near the lower edge it scrolls to the end.
+    const x = a.beside(2, true)[0];
+    const low = v.area.view.bottom() - 3;
+    try holdTo(&s, window, middleOf(v, 0), .{ x, low });
+    const until = app.now() + 20 * std.time.ns_per_s;
+    while (v.scrolls and app.now() < until) _ = try app.wait(0.02);
+    try expectEqual(0, v.area.edgeAtMouse());
+    try expect(!v.scrolls);
+    try expectEqual(12, v.landing.?.to);
+    try mouse(&s, window, x, low, false);
+    try expectEqual(0, a.list[11]);
+    try expectEqual(11, v.current.?);
+
+    // The program removes some meanwhile.
+    v.area.y = 0;
+    v.group.widget.relayout();
+    _ = v.selectOnly(1);
+    v.area.y = 0;
+    try app.check();
+    try holdTo(&s, window, middleOf(v, 1), a.beside(5, true));
+    try expectEqual(6, v.landing.?.to);
+    a.count = 4;
+    try v.itemsRemoved(4, 8);
+    try expect(v.landing == null);
+    try app.check();
+    const end = a.beside(3, true);
+    try moveTo(&s, window, end[0], end[1]);
+    try expectEqual(4, v.landing.?.to);
+    a.count = 0;
+    try v.itemsRemoved(0, 4);
+    try moveTo(&s, window, end[0], end[1] + 1);
+    try expect(v.landing == null);
+    const moves = a.moves;
+    try mouse(&s, window, end[0], end[1], false);
+    try expectEqual(moves, a.moves);
+
+    // A name that is being edited goes with its item.
+    a.count = 8;
+    try v.itemsInserted(0, 8);
+    var renamed: Renamed = .{ .things = .{ .count = 8 }, .kept = .init(testing.allocator), .view = v };
+    defer renamed.kept.deinit();
+    for (&renamed.names) |*name| name.* = "name";
+    try v.setSource(renamed.source());
+    try app.check();
+    try expect(try v.startRename(1));
+    try v.itemsMoved(5);
+    try app.check();
+    try expectEqual(4, v.renaming.?);
+    try expectEqual(v.onScreen(v.plateOf(4)).centerX(), v.editor.?.widget.rect.centerX());
+    try expect(v.onScreen(v.plateOf(4)).contains(v.editor.?.widget.rect.centerX(), v.editor.?.widget.rect.centerY()));
+    try expect(try v.stopRename(false));
+
+    // With both, it is dragged to others outside of the view.
+    var things: Things = .{ .count = 8 };
+    v.dragging = .{ .context = &things, .start = Things.startDrag };
+    try holdTo(&s, window, middleOf(v, 0), a.beside(1, true));
+    try expect(v.push == .move and v.landing != null and things.drags == 0);
+    try moveTo(&s, window, v.group.widget.rect.right() + 20, 60);
+    try expectEqual(1, things.drags);
+    try expect(v.push == .nothing and v.landing == null);
+    try mouse(&s, window, v.group.widget.rect.right() + 20, 60, false);
+    try app.check();
+}

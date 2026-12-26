@@ -828,7 +828,23 @@ try view.setSource(.{ .context = &data, .vtable = &.{ .count = count, .item = it
 - With `dragging` the selected items can be dragged to other widgets and programs, see [Drag and drop](#drag-and-drop).
 - Call `itemsInserted`, `itemsRemoved` or `itemsChanged` when there are other items. When the size of the view changes, what was
   seen stays in view.
-- Items cannot be put elsewhere with the mouse.
+- Items cannot be moved to another view as rows can, but they can be dragged and dropped there.
+
+With `moving` the user can put the selected items in another order, as the rows of a `Table`. A line between two items
+shows where they would go:
+
+```zig
+view.moving = .{ .context = &data, .move = move };
+fn move(_: *anyopaque, v: *flitz.IconView, to: usize) flitz.app.Error!void {
+    try v.moveSelected(Photo, &photos, to);
+}
+```
+
+- The view scrolls near its edges, and the escape key ends it. Alt with the arrow keys moves the items, too.
+- `moveSelected` changes the list. The same items stay selected, and no picture is asked for again. A program whose items are not
+  in a list puts them in front of the item `to` by itself, and then calls `itemsMoved(to)`.
+- `accepts` can refuse places. With both `moving` and `dragging`, the items are dragged when the mouse leaves the view.
+- Items have other numbers afterwards. A program that reads its pictures later must find the right one for `setPicture`.
 
 The user can rename the items if the source has a `rename`, which keeps the new name or returns false if it cannot be used:
 

@@ -10,7 +10,7 @@
 //! It remembers which items are selected by their numbers, so it has to know when items come and go: see itemsInserted(),
 //! itemsRemoved() and itemsChanged().
 //!
-//! If the source has a "rename" the user can edit the names in place.
+//! If the source has a "rename" the user can edit the names in place. With "moving" they can put the items in another order.
 
 const std = @import("std");
 const app = @import("app.zig");
@@ -87,6 +87,19 @@ pub const Dragging = struct {
     start: *const fn (*anyopaque, *IconView) app.Error!bool,
 };
 
+/// For items that the user can put elsewhere in the view.
+pub const Moving = struct {
+    context: *anyopaque,
+    /// Puts the selected items, together and in the same order, in front of the one that has this number now, or at the
+    /// end if it is the number of items. moveSelected() does that for a list. Must not destroy the view.
+    move: *const fn (*anyopaque, *IconView, usize) app.Error!void,
+    /// If the items may go there. Null is for everywhere.
+    accepts: ?*const fn (*anyopaque, *IconView, usize) bool = null,
+};
+
+/// In front of this item. Between two rows that is at two places: behind the last one of a row, or before the first of the next.
+const Landing = struct { to: usize, at_end: bool };
+
 const Bits = std.DynamicBitSetUnmanaged;
 
 const Kept = struct {
@@ -128,6 +141,9 @@ name_length: u16 = 12,
 multiple: bool = false,
 /// If set the user can drag the selected items.
 dragging: ?Dragging = null,
+/// If set the user can put the selected items elsewhere with the mouse, and a line shows where. The escape key ends it. If
+/// there is `dragging`, too, that begins when the mouse leaves the view. Alt with the arrow keys moves them, too.
+moving: ?Moving = null,
 /// How many it should have room for, see Widget.measure.
 wanted_columns: u16 = 4,
 wanted_rows: u16 = 3,
@@ -156,7 +172,10 @@ editor: ?*Input = null,
 editor_width: i32 = 0,
 /// What stays in view when the number of columns changes, if it was not scrolled since then.
 anchor: ?struct { item: usize, offset: i32, y: i32 } = null,
-push: enum { nothing, hold, select, band } = .nothing,
+/// It is "stopped" after the escape key.
+push: enum { nothing, hold, select, band, move, stopped } = .nothing,
+/// Where the line is while items are moved.
+landing: ?Landing = null,
 /// Where the mouse button went down, from the start of the first item.
 pushed_at: [2]i32 = .{ 0, 0 },
 /// What was selected before.
@@ -224,6 +243,8 @@ pub fn itemsChanged(v: *IconView) Error!void {
 
 fn setCount(v: *IconView, n: usize) Error!void {
     v.stopBand();
+    // Until the mouse moves again.
+    v.landing = null;
     try v.selection.resize(app.gpa, n, false);
     v.count = n;
     if (v.current) |item| if (n <= item) {
@@ -275,6 +296,61 @@ pub fn itemsRemoved(v: *IconView, at: usize, n: usize) Error!void {
         v.renaming = item - gone;
     } else if (start <= item) v.closeEditor();
     try v.setCount(old - gone);
+}
+
+/// For Moving.move: puts the selected items in front of this one, in the list that the source takes them from. It has
+/// one for each item.
+pub fn moveSelected(v: *IconView, comptime T: type, list: []T, to: usize) Error!void {
+    std.debug.assert(list.len == v.count);
+    const numbers = try v.numbersAfterMove(to);
+    defer app.gpa.free(numbers);
+    const old = try app.gpa.dupe(T, list);
+    defer app.gpa.free(old);
+    try v.renumber(numbers);
+    for (old, numbers) |one, n| list[n] = one;
+}
+
+/// Call this after the program has done the same by itself. The same items as before stay selected, and keep their pictures.
+pub fn itemsMoved(v: *IconView, to: usize) Error!void {
+    const numbers = try v.numbersAfterMove(to);
+    defer app.gpa.free(numbers);
+    try v.renumber(numbers);
+}
+
+/// The new number of each item.
+fn numbersAfterMove(v: *const IconView, to: usize) Error![]usize {
+    const numbers = try app.gpa.alloc(usize, v.count);
+    const at = @min(to, v.count);
+    var n: usize = 0;
+    for ([_]struct { usize, usize, bool }{ .{ 0, at, false }, .{ 0, v.count, true }, .{ at, v.count, false } }) |part| {
+        for (part[0]..part[1]) |item| if (v.isSelected(item) == part[2]) {
+            numbers[item] = n;
+            n += 1;
+        };
+    }
+    return numbers;
+}
+
+/// Changes nothing if it fails.
+fn renumber(v: *IconView, numbers: []const usize) Error!void {
+    var selected: Bits = try .initEmpty(app.gpa, v.count);
+    errdefer selected.deinit(app.gpa);
+    var moved: @FieldType(IconView, "pictures") = .empty;
+    try moved.ensureTotalCapacity(app.gpa, v.pictures.count());
+    if (v.multiple) for (numbers, 0..) |n, old| if (v.selection.isSet(old)) selected.set(n);
+    v.selection.deinit(app.gpa);
+    v.selection = selected;
+    var it = v.pictures.iterator();
+    while (it.next()) |e| moved.putAssumeCapacity(numbers[e.key_ptr.*], e.value_ptr.*);
+    v.pictures.deinit(app.gpa);
+    v.pictures = moved;
+    for ([_]*?usize{ &v.current, &v.wanted_in_view, &v.renaming }) |of| if (of.*) |*item| {
+        item.* = numbers[item.*];
+    };
+    v.landing = null;
+    v.anchor = null;
+    v.group.widget.relayout();
+    v.group.widget.redraw();
 }
 
 /// For a source whose picture() has returned null: here it is now. Copies what it needs, and nothing if the item is out
@@ -794,6 +870,15 @@ fn handleEvent(v: *IconView, e: Event) app.Error!bool {
             const was = v.push;
             v.stopBand();
             v.push = .nothing;
+            if (was == .move or was == .stopped) {
+                app.current.is_click = false;
+                app.current.clicks = 0;
+                const landing = v.landing;
+                v.setLanding(null);
+                if (landing) |l| if (v.moving) |moving| try moving.move(moving.context, v, @min(l.to, v.count));
+                v.finish();
+                return true;
+            }
             if (was == .hold and v.multiple and v.current != null and v.selectOnly(v.current)) {
                 v.tellAndFinish();
             } else if (was != .hold or v.current == null or app.current.clicks == 0) {
@@ -807,14 +892,18 @@ fn handleEvent(v: *IconView, e: Event) app.Error!bool {
         },
         .timeout => {
             v.scrolls = false;
-            if (v.push != .band) return true;
+            if (v.push != .band and v.push != .move) return true;
             a.scrollBy(0, @floatFromInt(a.edgeAtMouse() * @divTrunc(v.sizes.cell().h, 6)));
             try v.layoutNow();
-            try v.moveBand();
+            if (v.push == .band) try v.moveBand() else try v.moveOn();
             return true;
         },
         .key => return v.handleKey(),
         .cancel => {
+            if (v.push == .move) {
+                v.stopMoving();
+                return true;
+            }
             if (v.push != .band) return false;
             const changed = !v.base.eql(v.selection);
             std.mem.swap(Bits, &v.base, &v.selection);
@@ -825,6 +914,7 @@ fn handleEvent(v: *IconView, e: Event) app.Error!bool {
         .show, .hide, .activate, .deactivate => {
             if (e == .hide or e == .deactivate) {
                 v.stopBand();
+                if (v.push == .move) v.stopMoving();
                 try v.leaveEditor();
             }
             return Group.handleWidget(w, e);
@@ -882,6 +972,10 @@ fn pushed(v: *IconView) app.Error!void {
 fn dragged(v: *IconView) app.Error!void {
     if (v.push == .hold) {
         if (app.current.is_click) return;
+        if (v.moving != null and v.nextSelected(0) != null) {
+            v.push = .move;
+            return v.moveOn();
+        }
         v.push = .nothing;
         if (v.dragging) |d| {
             // There will be no release if it begins.
@@ -896,6 +990,7 @@ fn dragged(v: *IconView) app.Error!void {
     }
     switch (v.push) {
         .band => try v.moveBand(),
+        .move => try v.moveOn(),
         .select => if (v.itemAt(app.current.x, app.current.y)) |item| {
             if (!v.selectOnly(item)) return;
             v.show(item);
@@ -903,6 +998,104 @@ fn dragged(v: *IconView) app.Error!void {
         },
         else => {},
     }
+}
+
+fn stopMoving(v: *IconView) void {
+    v.push = .stopped;
+    v.setLanding(null);
+}
+
+fn setLanding(v: *IconView, landing: ?Landing) void {
+    if (std.meta.eql(v.landing, landing)) return;
+    v.landing = landing;
+    v.group.widget.redraw();
+}
+
+/// The mouse is elsewhere while items are moved, or the view has scrolled. This may call back, so do nothing after it.
+fn moveOn(v: *IconView) app.Error!void {
+    const w = &v.group.widget;
+    if (v.dragging) |d| if (!Widget.eventInside(.sized(w.rect.w, w.rect.h))) {
+        if (try d.start(d.context, v)) {
+            // There will be no release.
+            v.push = .nothing;
+            v.setLanding(null);
+            return v.finish();
+        }
+    };
+    // The program may have added or removed some.
+    try v.layoutNow();
+    const l = v.placeAtMouse();
+    v.setLanding(if (l != null and v.canMoveTo(l.?.to)) l else null);
+    if (v.scrolls or v.area.edgeAtMouse() == 0) return;
+    try w.addTimeout(0.05);
+    v.scrolls = true;
+}
+
+/// Null beside the view. Above and below it is as at its edges.
+fn placeAtMouse(v: *const IconView) ?Landing {
+    const w = &v.group.widget;
+    const view = v.area.view;
+    const all = v.shown();
+    if (app.current.x < 0 or w.rect.w <= app.current.x or view.isEmpty() or all == 0) return null;
+    const x = std.math.clamp(app.current.x - view.x, 0, view.w - 1);
+    const y = std.math.clamp(app.current.y - view.y, 0, view.h - 1) + v.area.y;
+    const across: i64 = if (app.right_to_left) view.w - 1 - x else x;
+    const n: i64 = @intCast(v.columns);
+    // The nearest of the places between the columns.
+    const side: usize = @intCast(@divTrunc(2 * across * n + view.w, 2 * @as(i64, view.w)));
+    const start = @as(usize, @intCast(@divTrunc(y, v.sizes.cell().h))) * v.columns;
+    // Below the last one.
+    if (all <= start) return .{ .to = v.count, .at_end = true };
+    const end = @min(start + v.columns, all);
+    const to = @min(start + side, end);
+    return .{ .to = to, .at_end = to == end };
+}
+
+fn canMoveTo(v: *IconView, to: usize) bool {
+    if (!v.changesOrder(to)) return false;
+    const accepts = v.moving.?.accepts orelse return true;
+    return accepts(v.moving.?.context, v, to);
+}
+
+/// False if this is between the selected items, or beside them, and these are all.
+fn changesOrder(v: *const IconView, to: usize) bool {
+    var first = to;
+    while (0 < first and v.isSelected(first - 1)) first -= 1;
+    var end = to;
+    while (end < v.count and v.isSelected(end)) end += 1;
+    return end - first != if (v.multiple) v.selection.count() else 1;
+}
+
+/// By one item or one row. This also brings together those that are not.
+fn moveByKey(v: *IconView, back: bool, step: usize) app.Error!bool {
+    const moving = v.moving orelse return false;
+    const first = v.nextSelected(0) orelse return false;
+    var to = first;
+    if (back) {
+        if (step <= first) to -= step;
+    } else {
+        while (v.nextSelected(to)) |item| to = item + 1;
+        // In the last row they stay, but the last row may be shorter.
+        if (step == 1 or (to - 1) / step < (v.count - 1) / step) to = @min(to + step, v.count);
+    }
+    // At the end they stay there, instead of moving the focus to other widgets.
+    if (!v.canMoveTo(to)) return true;
+    try moving.move(moving.context, v, to);
+    if (v.current) |item| v.show(item);
+    return true;
+}
+
+/// A line between two items, as high as their row. See onScreen().
+pub fn landingLine(v: *const IconView, l: Landing) Rectangle {
+    const n: i64 = @intCast(v.columns);
+    const h = v.sizes.cell().h;
+    // The one at whose side it is.
+    const item = if (l.at_end) l.to - 1 else l.to;
+    const side = item % v.columns + @intFromBool(l.at_end);
+    const thick = v.group.widget.scaled(2);
+    const across: i32 = @intCast(@divTrunc(@as(i64, @intCast(side)) * v.area.view.w, n));
+    const x = if (app.right_to_left) v.area.view.w - across else across;
+    return .init(std.math.clamp(x - @divTrunc(thick, 2), 0, @max(0, v.area.view.w - thick)), @as(i32, @intCast(item / v.columns)) * h, thick, h);
 }
 
 fn mousePlace(v: *const IconView) [2]i32 {
@@ -986,6 +1179,13 @@ fn handleKey(v: *IconView) app.Error!bool {
         v.tell(.activated);
         return true;
     }
+    if (m.alt and !m.ctrl and !m.meta and !m.shift) switch (app.readingKey()) {
+        .left => return v.moveByKey(true, 1),
+        .right => return v.moveByKey(false, 1),
+        .up => return v.moveByKey(true, v.columns),
+        .down => return v.moveByKey(false, v.columns),
+        else => {},
+    };
     if (m.alt or m.meta or v.shown() == 0) return false;
     if (key == .f2) return if (m.ctrl or m.shift) false else if (v.current) |item| v.startRename(item) else false;
     const last = v.shown() - 1;
@@ -1133,6 +1333,14 @@ fn drawItems(v: *IconView, c: *Canvas) Error!void {
             try symbol.draw(c, .aligned(box, @min(box.w, size.w), @min(box.h, size.h), .{}));
         }
         if (v.current == i and w.isFocused()) c.focusRect(plate);
+    }
+    if (v.landing) |l| {
+        const line = v.onScreen(v.landingLine(l));
+        // With light edges, as the items beside it may be selected and have the same color.
+        c.color = back;
+        c.fillRect(.init(line.x - 1, line.y, line.w + 2, line.h));
+        c.color = w.style.get(.selection_color);
+        c.fillRect(line);
     }
     if (v.push == .band) {
         c.color = w.style.get(.selection_color);
