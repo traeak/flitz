@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -363,6 +363,25 @@ price.widget().setCallback(changed, null); // Uses price.low() and price.high().
 
 `ProgressBar.setBusy` is for work of which nobody knows how long it takes: a part of the bar moves to and fro, without a
 number. The event loop has to run for that, and it only wakes the program while the bar can be seen.
+
+A `Meter` is for numbers that go up and down, such as how loud something is or how full a disk is:
+
+```zig
+const level: *flitz.Meter = try .create(.horizontal, &window.group, .{}, "Level:");
+level.setRange(-60, 6);
+try level.setZones(&.{ .{ .from = -12, .color = yellow }, .{ .from = 0, .color = red } }); // Copies them.
+level.hold = 1.5; // For so many seconds a mark stays at the highest place.
+level.shows_scale = true;
+level.setValue(-20);
+```
+
+- Each zone goes on to the next one. Below the first one the bar has the `selection_color`. The part that is not filled
+  shows the same colors, but lighter, so that everybody can see where they begin.
+- The scale has round numbers, as many as there is room for. `format` writes them in another way, such as "-20 dB".
+- `highest` is where the mark is. `blocks` divides the bar.
+- Like a ProgressBar it is not mirrored in programs that are read from right to left.
+
+FLTK 2 has none of this. See examples/meters.zig.
 
 `Label` is text that belongs to another widget, from fltkl: a click on it, or the letter
 after its `&`, works like one on the button, or moves the focus there. It has the
@@ -1356,7 +1375,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
   WizardGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, GpuView, ProgressBar, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, GpuView, ProgressBar, Meter, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.

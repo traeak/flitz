@@ -1440,6 +1440,11 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     const upright: *flitz.Slider = try .create(.vertical, g, .{}, "");
     const bar: *flitz.ProgressBar = try .create(.horizontal, g, .{}, "");
     const number: *flitz.ValueInput = try .create(g, .{}, "");
+    const meter: *flitz.Meter = try .create(.horizontal, g, .{}, "");
+    meter.shows_scale = true;
+    try meter.setZones(&.{.{ .from = 80, .color = .red }});
+    const upright_meter: *flitz.Meter = try .create(.vertical, g, .{}, "");
+    upright_meter.setValue(30);
     const scroll: *flitz.ScrollGroup = try .create(g, .{}, "");
     _ = try flitz.Button.create(scroll.content, .init(0, 0, 80, 500), "tall");
     const check: *flitz.Button = try .createCheck(g, .{}, "Check");
@@ -1604,6 +1609,8 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(popover),
         fixed(opener),
         fixed(commands),
+        fixed(meter),
+        fixed(upright_meter),
         fixed(finder),
         fixed(status),
         fixed(down),
@@ -20563,4 +20570,129 @@ test "commands that destroy what found them, and a key that is held" {
         try expectEqual(1, FinderTest.runs);
         try app.check();
     }
+}
+
+test "a meter with colored ranges" {
+    for ([_]bool{ false, true }) |upright| for ([_]bool{ false, true }) |rtl| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        app.right_to_left = rtl;
+        const window: *flitz.Window = try .create(130, 130, "test");
+        defer window.destroy();
+        const m: *flitz.Meter = try .create(if (upright) .vertical else .horizontal, &window.group, if (upright) .init(0, 0, 20, 104) else .init(0, 0, 104, 20), "");
+        try m.widget.setStyle(.box, &flitz.boxes.none.symbol);
+        try m.widget.setStyle(.color, .white);
+        m.widget.rect = if (upright) .init(0, 0, 20, 100) else .init(0, 0, 100, 20);
+        // In any order.
+        try m.setZones(&.{ .{ .from = 90, .color = .red }, .{ .from = 50, .color = .blue } });
+        try window.show();
+        const Look = struct {
+            fn at(w: *flitz.Window, up: bool, place: i32) u32 {
+                const n: u32 = @intCast(place);
+                return if (up) w.surface.at(10, 99 - n) else w.surface.at(n, 10);
+            }
+        };
+        const first = m.widget.style.get(.selection_color);
+        for ([_]f64{ 95, 60, 20, 0, -std.math.inf(f64), std.math.inf(f64), 100 }) |v| {
+            m.setValue(v);
+            try app.check();
+            for ([_]i32{ 1, 48, 51, 88, 91, 98 }, [_]flitz.Color{ first, first, .blue, .blue, .red, .red }) |place, color| {
+                const want = if (@as(f64, @floatFromInt(place)) < v) color else color.lerp(.white, 0.75);
+                try expectEqual(want.pixel(), Look.at(window, upright, place));
+            }
+        }
+        // What is no number changes nothing.
+        m.setValue(std.math.nan(f64));
+        try expectEqual(100, m.value);
+        // A range without a length is empty, and shows no scale.
+        m.shows_scale = true;
+        m.setRange(5, 5);
+        try app.check();
+        // All zones begin at its start, so the last one has all of it.
+        try expectEqual(flitz.Color.red.lerp(.white, 0.75).pixel(), Look.at(window, upright, 50));
+        m.setRange(-std.math.inf(f64), std.math.inf(f64));
+        try app.check();
+        // Whole blocks, with gaps between them. A zone begins with a block.
+        m.shows_scale = false;
+        m.setRange(0, 100);
+        m.blocks = true;
+        m.setValue(50);
+        try app.check();
+        for ([_]i32{ 0, 5, 49, 54 }) |place| try expectEqual(first.pixel(), Look.at(window, upright, place));
+        for ([_]i32{ 6, 13, 55 }) |place| try expectEqual(0xffffff, Look.at(window, upright, place));
+        try expectEqual(flitz.Color.blue.lerp(.white, 0.75).pixel(), Look.at(window, upright, 57));
+    };
+}
+
+test "the mark at the highest place of a meter" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(130, 40, "test");
+    defer window.destroy();
+    const m: *flitz.Meter = try .create(.horizontal, &window.group, .init(0, 0, 100, 20), "");
+    try m.widget.setStyle(.box, &flitz.boxes.none.symbol);
+    const mark = m.widget.style.get(.text_color).pixel();
+    // Without it nothing stays, and nothing wakes the program.
+    m.setValue(-50);
+    m.setValue(-60);
+    try expectEqual(-60, m.highest());
+    m.setRange(0, 100);
+    m.hold = 0.15;
+    m.setValue(80);
+    try window.show();
+    m.setValue(30);
+    m.setValue(40);
+    try app.check();
+    try expectEqual(80, m.highest());
+    try expect(m.is_waiting);
+    try expectEqual(mark, window.surface.at(79, 10));
+    try expect(window.surface.at(81, 10) != mark and window.surface.at(76, 10) != mark);
+    // A higher one stays longer than the first would have.
+    m.setValue(90);
+    const since = app.now();
+    m.setValue(10);
+    while (m.is_waiting and app.now() < since + 5 * std.time.ns_per_s) try app.wait(0.02);
+    try expect(140 * std.time.ns_per_ms < app.now() - since);
+    try expect(!m.is_waiting);
+    try expectEqual(10, m.highest());
+    try expect(window.surface.at(89, 10) != mark);
+    // It is as long at the highest place as the value is there, and then the time begins.
+    m.setValue(70);
+    const until = app.now() + 200 * std.time.ns_per_ms;
+    while (app.now() < until) try app.wait(0.05);
+    m.setValue(20);
+    try expectEqual(70, m.highest());
+}
+
+test "the scale of a meter" {
+    for ([_]f32{ 1, 1.5 }) |scale| for ([_]f32{ 12, 24 }) |size| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        s.headless.scale = scale;
+        const window: *flitz.Window = try .create(0, 0, "test");
+        defer window.destroy();
+        const g = &window.group;
+        const plain: *flitz.Meter = try .create(.horizontal, g, .{}, "");
+        const lower: *flitz.Meter = try .create(.horizontal, g, .{}, "");
+        const upright: *flitz.Meter = try .create(.vertical, g, .{}, "");
+        for ([_]*flitz.Meter{ plain, lower, upright }) |m| try m.widget.setStyle(.label_size, size);
+        lower.shows_scale = true;
+        upright.shows_scale = true;
+        const digits = try app.fonts.width(lower.widget.style.get(.label_font), size, "100");
+        // It takes the room of the numbers below or beside the bar.
+        const a = try plain.widget.measure();
+        const b = try lower.widget.measure();
+        try expect(@as(f32, @floatFromInt(a.h)) + size <= @as(f32, @floatFromInt(b.h)));
+        try expect(@as(f32, @floatFromInt(a.h)) + digits <= @as(f32, @floatFromInt((try upright.widget.measure()).w)));
+        // Longer numbers need more.
+        lower.setRange(0, 1e9);
+        try expect(b.w < (try lower.widget.measure()).w);
+        try g.setLayout(layout.column(&.{ fixed(plain), fixed(lower), fixed(upright) }), .{});
+        try window.show();
+        try app.check();
+        for ([_]*flitz.Meter{ lower, upright }) |m| try expectEqual(try m.widget.measure(), flitz.Widget.Size{ .w = @min(m.widget.rect.w, (try m.widget.measure()).w), .h = m.widget.rect.h });
+    };
 }

@@ -198,24 +198,25 @@ fn valueAt(s: Series, i: usize) ?f64 {
     return std.math.clamp(s.values[i], -largest, largest);
 }
 
-const Scale = struct {
+/// Also for Meter.zig.
+pub const Scale = struct {
     min: f64,
     max: f64,
     step: f64,
 
     /// From 0 to 1.
-    fn part(s: Scale, v: f64) f64 {
+    pub fn part(s: Scale, v: f64) f64 {
         return std.math.clamp((v - s.min) / (s.max - s.min), 0, 1);
     }
     /// Both ends, as multiples of the step. Rounding must not lose one that is at the end.
-    fn ticks(s: Scale) [2]f64 {
+    pub fn ticks(s: Scale) [2]f64 {
         // Adding 0 makes 0 of -0.
         return .{ @ceil(s.min / s.step - 1e-6) + 0.0, @floor(s.max / s.step + 1e-6) + 0.0 };
     }
 };
 
 /// The smallest of 1, 2 and 5 with zeros that is not below this.
-fn roundStep(least: f64) f64 {
+pub fn roundStep(least: f64) f64 {
     const size = std.math.pow(f64, 10, @floor(@log10(least)));
     for ([_]f64{ 1, 2, 5 }) |n| if (least <= n * size * (1 + 1e-9)) return n * size;
     return 10 * size;

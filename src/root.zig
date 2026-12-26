@@ -76,6 +76,8 @@ pub const Table = @import("Table.zig");
 pub const RowList = @import("row_lists.zig").RowList;
 pub const walk = @import("walk.zig");
 pub const ProgressBar = @import("ProgressBar.zig");
+/// For numbers that go up and down, with colored ranges.
+pub const Meter = @import("Meter.zig");
 pub const ValueInput = @import("ValueInput.zig");
 pub const ValueOutput = @import("ValueOutput.zig");
 pub const ValueSlider = @import("ValueSlider.zig");
