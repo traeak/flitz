@@ -511,11 +511,12 @@ nothing like it. The program keeps the entries, in any order, and the planner as
 ```zig
 fn count(context: *anyopaque) usize { ... }
 fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!flitz.Planner.Entry {
-    return .{ .start = list[i].start, .end = list[i].end, .name = list[i].name, .color = list[i].color };
+    return .{ .start = list[i].start, .end = list[i].end, .all_day = list[i].all_day, .name = list[i].name, .color = list[i].color };
 }
-fn change(context: *anyopaque, i: usize, start: flitz.Moment, end: flitz.Moment) error{OutOfMemory}!?usize {
-    list[i].start = start;
-    list[i].end = end;
+fn change(context: *anyopaque, i: usize, when: flitz.Planner.When) error{OutOfMemory}!?usize {
+    list[i].start = when.start;
+    list[i].end = when.end;
+    list[i].all_day = when.all_day;
     return i; // Its number now, or null if it has to stay where it was.
 }
 ...
@@ -532,6 +533,9 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   to multiples of `step`, which is 15 minutes. Near the upper and lower edge it scrolls.
 - The arrow keys go to other entries. With alt they move the current one by a step or a day, and with alt and shift they
   move its end. Insert adds one behind it, and page up and down show other days.
+- An entry with `all_day` is above the hours, over all of its days, such as a holiday. With `all_day_row` the user can add some
+  there, and drag others there and back to the hours, where they get a time again. `add` and `change` are told so. More than
+  `most_rows` of them above each other are only counted, until the user clicks there.
 - `days` is how many are shown. With 7 it is a week that begins with `Calendar.first_day`. `showDay`, `turn`, `showTime` and `show`
   go to a day, a time or an entry.
 - `work_start` and `work_end` are for the lighter part of the day, where it begins. `hour_height` follows the font, unless it is
@@ -1543,7 +1547,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, Planner, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
-- In a `Planner`: entries for whole days in a row of their own, those that repeat, and time zones.
+- In a `Planner`: entries that repeat, and time zones.
 - Images in other formats, such as WebP, TIFF and SVG.
 - The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

@@ -7,7 +7,8 @@
 //! the entries. The user drags over an empty place to add one, drags one to move it, and drags its upper or lower edge to
 //! make it longer or shorter, if the source can do that. FLTK 2 has no such widget.
 //!
-//! An entry may go over midnight, and is then seen in both days. Those at the same time are beside each other.
+//! An entry may go over midnight, and is then seen in both days. Those at the same time are beside each other. Entries for whole
+//! days are in rows of their own above the hours.
 
 const std = @import("std");
 const app = @import("app.zig");
@@ -38,10 +39,21 @@ pub var default_style: Style = .{ .parent = &Style.default };
 /// The field in which a name is edited.
 pub var editor_style: Style = .{ .parent = &Input.default_style, .box = &boxes.border.symbol };
 
+/// Where an entry is, or should be.
+pub const When = struct {
+    start: Moment,
+    /// At midnight it is the start of the next day.
+    end: Moment,
+    /// For whole days, such as a holiday. What the user makes then goes from midnight to midnight.
+    all_day: bool = false,
+};
+
 pub const Entry = struct {
     start: Moment,
     /// At midnight it is the start of the next day.
     end: Moment,
+    /// Above the hours. It is for all days that it touches, whatever the times are.
+    all_day: bool = false,
     /// Only has to be valid until the next entry is asked for. There are no @ codes in it.
     name: []const u8 = "",
     color: ?Color = null,
@@ -61,10 +73,10 @@ pub const Source = struct {
         count: *const fn (*anyopaque) usize,
         entry: *const fn (*anyopaque, usize) Error!Entry,
         /// Returns the number of the new one, or null if there is none. If there is a "rename" the user can type its name then.
-        add: ?*const fn (*anyopaque, start: Moment, end: Moment) Error!?usize = null,
+        add: ?*const fn (*anyopaque, When) Error!?usize = null,
         /// The entry should be at another time. Returns its number, which may be another one than before, or null if it stays
         /// where it was.
-        change: ?*const fn (*anyopaque, entry: usize, start: Moment, end: Moment) Error!?usize = null,
+        change: ?*const fn (*anyopaque, entry: usize, When) Error!?usize = null,
         /// False if it stays.
         remove: ?*const fn (*anyopaque, entry: usize) Error!bool = null,
         /// Keep the name, or return false if it cannot be used; then the field stays open. The text is gone afterwards.
@@ -91,25 +103,41 @@ const hour = 60 * 60;
 const Span = struct {
     start: i64,
     end: i64,
+    all_day: bool = false,
 
     fn of(e: Entry) Span {
         const start = e.start.number();
-        return .{ .start = start, .end = @max(start, e.end.number()) };
+        const end = @max(start, e.end.number());
+        if (!e.all_day) return .{ .start = start, .end = end };
+        const midnight = dayOf(start);
+        return .{ .start = midnight, .end = @max(midnight + Time.day, -dayOf(-end)), .all_day = true };
+    }
+
+    fn when(s: Span) ?When {
+        return .{ .start = Moment.fromNumber(s.start) orelse return null, .end = Moment.fromNumber(s.end) orelse return null, .all_day = s.all_day };
     }
 };
 
-/// What is seen of an entry in one day.
+/// When the day of this time began.
+fn dayOf(seconds: i64) i64 {
+    return @divFloor(seconds, Time.day) * Time.day;
+}
+
+/// What is seen of an entry in one day, or in all of its days if it is for whole days.
 const Piece = struct {
     entry: usize,
+    all_day: bool = false,
     /// Counted from where one begins to read.
     column: i32,
-    /// In seconds of the day. It has room for one line, even if it is shorter than that.
+    /// Only for whole days this may be another one.
+    last: i32,
+    /// In seconds of the day. It has room for one line, even if it is shorter than that. For whole days it is far above all others.
     top: i32,
     bottom: i32,
     /// If these are the ends of the entry.
     starts: bool,
     ends: bool,
-    /// Which one of those that are beside each other, and how many these are.
+    /// Which one of those that are beside each other, and how many these are. For whole days it is the row.
     lane: i32 = 0,
     lanes: i32 = 1,
 
@@ -117,6 +145,7 @@ const Piece = struct {
         if (a.column != b.column) return a.column < b.column;
         if (a.top != b.top) return a.top < b.top;
         // The longer ones are first.
+        if (a.last != b.last) return b.last < a.last;
         if (a.bottom != b.bottom) return b.bottom < a.bottom;
         return a.entry < b.entry;
     }
@@ -130,6 +159,8 @@ const Sizes = struct {
     /// The width of the hours at the side.
     side: i32 = 0,
     hour: i32 = 1,
+    /// One for whole days.
+    row: i32 = 1,
 };
 
 const Push = enum {
@@ -169,6 +200,10 @@ work_start: Time = .{ .hour = 8 },
 work_end: Time = .{ .hour = 18 },
 /// In minutes. What the user moves goes to multiples of this.
 step: u16 = 15,
+/// If the user can add entries for whole days, and drag others there. Else there are only rows for them if there are such entries.
+all_day_row: bool = false,
+/// If there are more rows of these the last one tells how many are not shown, and a click there shows them.
+most_rows: u8 = 3,
 /// How long one is that is added with the keyboard or a double click, in minutes.
 usual_length: u16 = 60,
 /// For the line that shows what time it is. Null for the time that it is.
@@ -186,13 +221,20 @@ sizes: Sizes = .{},
 pieces: std.ArrayList(Piece) = .empty,
 /// What these were made for. Null if there are other entries.
 placed: ?struct { first: Date, days: u8, shortest: i32 } = null,
+/// Those for whole days that there are, that have room, and if the user wants to see all of them.
+rows: i32 = 0,
+shown_rows: i32 = 0,
+all_rows: bool = false,
 /// Is scrolled into view with the next layout.
 wanted: union(enum) { nothing, time: i32, entry: usize } = .nothing,
 push: Push = .nothing,
 /// Where the mouse button went down, and for an entry how far that was from its start.
 pushed_at: i64 = 0,
-/// Where the entry that is moved or added would be.
+/// If that was in the rows for whole days.
+pushed_row: bool = false,
+/// Where the entry that is moved or added would be, and in which row if it is for whole days.
 offered: ?Span = null,
+offered_row: i32 = 0,
 /// If there is a timeout for scrolling.
 scrolls: bool = false,
 renaming: ?usize = null,
@@ -200,6 +242,8 @@ renaming: ?usize = null,
 editor: ?*Input = null,
 /// Long names get more room than their entries have.
 editor_width: i32 = 0,
+/// Where it is seen.
+editor_view: Rectangle = .{},
 
 const vtable: Widget.VTable = .{ .draw = draw, .handle = handle, .measure = measure, .layout = layout, .destroy = destroy };
 
@@ -286,9 +330,7 @@ fn tell(p: *Planner, reason: Reason) void {
 fn add(p: *Planner, span: Span) Error!void {
     const s = p.source orelse return;
     const call = s.vtable.add orelse return;
-    const start = Moment.fromNumber(span.start) orelse return;
-    const end = Moment.fromNumber(span.end) orelse return;
-    const i = try call(s.context, start, end);
+    const i = try call(s.context, span.when() orelse return);
     p.entriesChanged();
     p.current = i orelse return;
     p.show(i.?);
@@ -300,9 +342,7 @@ fn add(p: *Planner, span: Span) Error!void {
 fn changeTo(p: *Planner, entry: usize, span: Span) Error!void {
     const s = p.source orelse return;
     const call = s.vtable.change orelse return;
-    const start = Moment.fromNumber(span.start) orelse return;
-    const end = Moment.fromNumber(span.end) orelse return;
-    const i = try call(s.context, entry, start, end);
+    const i = try call(s.context, entry, span.when() orelse return);
     p.entriesChanged();
     p.current = i orelse return;
     p.show(i.?);
@@ -354,11 +394,14 @@ pub fn showTime(p: *Planner, time: Time) void {
     p.group.widget.relayout();
 }
 
-/// Turns to the day where an entry begins, and scrolls no more than needed to show it.
+/// Turns to the day where an entry begins, if nothing of it is in the days that are shown, and scrolls no more than needed to
+/// show it.
 pub fn show(p: *Planner, entry: usize) void {
     const found = p.entryAt(entry) catch |err| return app.fail(err);
     const e = found orelse return;
-    p.showDay(e.start.date);
+    const span: Span = .of(e);
+    const begin = @as(i64, p.first.number()) * Time.day;
+    if (begin + @as(i64, p.columnCount()) * Time.day <= span.start or @max(span.end, span.start + 1) <= begin) p.showDay(e.start.date);
     p.wanted = .{ .entry = entry };
     p.group.widget.relayout();
 }
@@ -379,13 +422,54 @@ fn place(p: *Planner) Error!void {
     if (p.current) |i| if (n <= i) {
         p.current = null;
     };
+    var whole: std.ArrayList(Piece) = .empty;
+    defer whole.deinit(app.gpa);
     for (0..n) |i| {
         const e = try p.entryAt(i) orelse break;
-        try p.addPieces(&p.pieces, i, .of(e), shortest);
+        if (e.all_day) {
+            if (p.wholeDays(i, .of(e))) |piece| try whole.append(app.gpa, piece);
+        } else try p.addPieces(&p.pieces, i, .of(e), shortest);
     }
     std.mem.sort(Piece, p.pieces.items, {}, Piece.before);
     try findLanes(p.pieces.items);
+    std.mem.sort(Piece, whole.items, {}, Piece.before);
+    p.rows = try findRows(whole.items);
+    try p.pieces.appendSlice(app.gpa, whole.items);
+    std.mem.sort(Piece, p.pieces.items, {}, Piece.before);
     p.placed = .{ .first = p.first, .days = p.days, .shortest = shortest };
+}
+
+/// Null if it is not in the days that are shown.
+fn wholeDays(p: *const Planner, i: usize, span: Span) ?Piece {
+    const begin = @as(i64, p.first.number()) * Time.day;
+    const end = begin + @as(i64, p.columnCount()) * Time.day;
+    if (span.end <= begin or end <= span.start) return null;
+    return .{
+        .entry = i,
+        .all_day = true,
+        .column = @intCast(@divFloor(@max(begin, span.start) - begin, Time.day)),
+        .last = @intCast(@divFloor(@min(end, span.end) - 1 - begin, Time.day)),
+        .top = -Time.day,
+        .bottom = -Time.day,
+        .starts = begin <= span.start,
+        .ends = span.end <= end,
+    };
+}
+
+/// Each one gets the first row that is free. Returns how many there are.
+fn findRows(all: []Piece) Error!i32 {
+    // The last day in each row.
+    var ends: std.ArrayList(i32) = .empty;
+    defer ends.deinit(app.gpa);
+    for (all) |*piece| {
+        const row = for (ends.items, 0..) |end, k| {
+            if (end < piece.column) break k;
+        } else ends.items.len;
+        if (row == ends.items.len) try ends.append(app.gpa, 0);
+        ends.items[row] = piece.last;
+        piece.lane = @intCast(row);
+    }
+    return @intCast(ends.items.len);
 }
 
 fn addPieces(p: *const Planner, list: *std.ArrayList(Piece), i: usize, span: Span, shortest: i32) Error!void {
@@ -403,6 +487,7 @@ fn addPieces(p: *const Planner, list: *std.ArrayList(Piece), i: usize, span: Spa
         try list.append(app.gpa, .{
             .entry = i,
             .column = column,
+            .last = column,
             .top = start,
             .bottom = @max(bottom, start + shortest),
             .starts = midnight <= span.start,
@@ -459,8 +544,25 @@ pub fn columnRect(p: *const Planner, column: i32) Rectangle {
     return Widget.placedIn(.init(view.x + side + left, view.y, @divTrunc((column + 1) * room, n) - left, view.h), view);
 }
 
+/// The rows for whole days, with what is beside them. Its height may be 0.
+fn rowsRect(p: *const Planner) Rectangle {
+    const view = p.area.view;
+    const h = p.shown_rows * p.sizes.row;
+    return .init(view.x, view.y - h, view.w, h);
+}
+
+/// If there are more than have room the last row only counts them.
+fn isHidden(p: *const Planner, piece: Piece) bool {
+    return piece.all_day and p.shown_rows < p.rows and p.shown_rows - 1 <= piece.lane;
+}
+
 /// Where a part of an entry is in the widget now.
 fn rectOf(p: *const Planner, piece: Piece) Rectangle {
+    if (piece.all_day) {
+        const all = p.columnRect(piece.column).merge(p.columnRect(piece.last));
+        const y = p.rowsRect().y + piece.lane * p.sizes.row;
+        return Widget.placedIn(.init(all.x + 1, y + 1, @max(1, all.w - 1 - p.sizes.pad), p.sizes.row - 1), all);
+    }
     const day = p.columnRect(piece.column);
     // Some room at the end stays free for adding others.
     const room = @max(1, day.w - 1 - p.sizes.pad);
@@ -476,13 +578,19 @@ fn rectOf(p: *const Planner, piece: Piece) Rectangle {
 
 /// The first part of an entry that is shown, in the widget now. Null if there is none.
 pub fn entryRect(p: *const Planner, entry: usize) ?Rectangle {
-    for (p.pieces.items) |piece| if (piece.entry == entry) return p.rectOf(piece);
+    const piece = p.pieceOf(entry) orelse return null;
+    return if (p.isHidden(piece)) null else p.rectOf(piece);
+}
+
+fn pieceOf(p: *const Planner, entry: usize) ?Piece {
+    for (p.pieces.items) |piece| if (piece.entry == entry) return piece;
     return null;
 }
 
 fn pieceAt(p: *const Planner, x: i32, y: i32) ?Piece {
-    if (!p.area.view.contains(x, y)) return null;
-    for (p.pieces.items) |piece| if (p.rectOf(piece).contains(x, y)) return piece;
+    const in_rows = p.rowsRect().contains(x, y);
+    if (!in_rows and !p.area.view.contains(x, y)) return null;
+    for (p.pieces.items) |piece| if (piece.all_day == in_rows and !p.isHidden(piece) and p.rectOf(piece).contains(x, y)) return piece;
     return null;
 }
 
@@ -530,6 +638,7 @@ fn sizesNow(p: *const Planner) Error!Sizes {
         .header = line + 2 * pad,
         .side = @as(i32, @intFromFloat(@ceil(widest))) + 2 * pad,
         .hour = @max(1, p.hour_height orelse 3 * line),
+        .row = line + 3,
     };
 }
 
@@ -557,7 +666,7 @@ fn measure(w: *const Widget) Error!Widget.Size {
     }
     return .{
         .w = s.side + p.columnCount() * column + Scrollbar.thickness + 1000 - inside.w,
-        .h = s.header + @as(i32, p.wanted_hours) * s.hour + 1000 - inside.h,
+        .h = s.header + (if (p.all_day_row) s.row else 0) + @as(i32, p.wanted_hours) * s.hour + 1000 - inside.h,
     };
 }
 
@@ -572,6 +681,13 @@ fn layout(w: *Widget) Error!void {
     try p.place();
     var inside = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
     inside.setTop(inside.y + @min(p.sizes.header, @max(0, inside.h)));
+    // One that is wanted has to be seen.
+    p.shown_rows = p.rowsFor(inside.h);
+    if (p.wanted == .entry) if (p.pieceOf(p.wanted.entry)) |piece| if (p.isHidden(piece)) {
+        p.all_rows = true;
+        p.shown_rows = p.rowsFor(inside.h);
+    };
+    inside.setTop(inside.y + p.shown_rows * p.sizes.row);
     const size: Widget.Size = .{ .w = 0, .h = p.pixelsOf(Time.day) + 1 };
     a.setLine(@max(8, @divTrunc(p.sizes.hour, 2)));
     a.arrange(inside, size);
@@ -580,10 +696,8 @@ fn layout(w: *Widget) Error!void {
         switch (p.wanted) {
             .nothing => {},
             .time => |t| a.y = p.pixelsOf(t),
-            .entry => |i| for (p.pieces.items) |piece| if (piece.entry == i) {
-                const top = p.pixelsOf(piece.top);
-                a.y = @min(@max(a.y, p.pixelsOf(piece.bottom) - a.view.h), top);
-                break;
+            .entry => |i| if (p.pieceOf(i)) |piece| if (!piece.all_day) {
+                a.y = @min(@max(a.y, p.pixelsOf(piece.bottom) - a.view.h), p.pixelsOf(piece.top));
             },
         }
         p.wanted = .nothing;
@@ -592,6 +706,21 @@ fn layout(w: *Widget) Error!void {
     w.redraw();
     p.placeEditor();
     try p.group.layoutChildren();
+}
+
+/// How many rows for whole days are shown if there is so much room for them and the hours.
+fn rowsFor(p: *const Planner, room: i32) i32 {
+    // One stays free for adding others.
+    const wanted = p.rows + @intFromBool(p.all_day_row);
+    // The hours have at least half of it.
+    const fit = @divTrunc(@max(0, @divTrunc(room, 2)), p.sizes.row);
+    return @min(wanted, if (p.all_rows) fit else @min(fit, @max(1, p.most_rows)));
+}
+
+/// If a click on them shows more or less.
+fn canFold(p: *const Planner) bool {
+    const wanted = p.rows + @intFromBool(p.all_day_row);
+    return p.shown_rows < wanted or (p.all_rows and @max(1, p.most_rows) < wanted);
 }
 
 /// So that the places are those of the entries that there are now.
@@ -724,6 +853,8 @@ fn placeEditor(p: *Planner) void {
     const plate = p.entryRect(entry) orelse return p.closeEditor();
     const w = &p.editor.?.widget;
     const view = p.area.view;
+    // It may be a little higher than a row.
+    p.editor_view = if (p.pieceOf(entry).?.all_day) p.rowsRect().merge(view) else view;
     const inside = w.style.get(.box).inset(w.flags, .sized(1000, 1000));
     const wide = @min(@max(plate.w, p.editor_width), @max(1, view.w - p.sizes.side));
     const x = if (app.right_to_left) @max(view.x, plate.right() - wide) else @min(plate.x, view.right() - wide);
@@ -734,7 +865,7 @@ fn placeEditor(p: *Planner) void {
 }
 
 fn editorAtMouse(p: *const Planner) ?*Widget {
-    if (p.renaming == null or !Widget.eventInside(p.area.view)) return null;
+    if (p.renaming == null or !Widget.eventInside(p.editor_view)) return null;
     const w = &p.editor.?.widget;
     return if (Widget.eventInside(w.rect)) w else null;
 }
@@ -765,7 +896,8 @@ fn handleEvent(p: *Planner, e: Event) Error!bool {
             if (a.send(e)) return true;
             _ = Widget.handleDefault(w, e);
             try p.layoutNow();
-            p.pointAt(if (try p.edgeAtMouse() != null) .ns else null);
+            const piece = p.pieceAt(app.current.x, app.current.y);
+            p.pointAt(if (try p.edgeAtMouse() != null) (if (piece.?.all_day) .we else .ns) else null);
             try p.showTooltip();
             return true;
         },
@@ -777,7 +909,7 @@ fn handleEvent(p: *Planner, e: Event) Error!bool {
         .push => {
             if (w.isPushed()) return true;
             if (p.editorAtMouse()) |i| return i.send(e);
-            if (!Widget.eventInside(a.view)) return a.send(e);
+            if (!Widget.eventInside(a.view) and !Widget.eventInside(p.rowsRect())) return a.send(e);
             // This may change the entries.
             try p.leaveEditor();
             try p.layoutNow();
@@ -801,7 +933,7 @@ fn handleEvent(p: *Planner, e: Event) Error!bool {
         .timeout => {
             p.scrolls = false;
             if (!p.push.isMoving()) return true;
-            a.scrollBy(0, @floatFromInt(a.edgeAtMouse() * @divTrunc(p.sizes.hour, 4)));
+            a.scrollBy(0, @floatFromInt(p.scrollAtMouse() * @divTrunc(p.sizes.hour, 4)));
             try p.layoutNow();
             try p.moveOn();
             return true;
@@ -834,10 +966,11 @@ fn edgeAtMouse(p: *const Planner) Error!?enum { start, end } {
     const piece = p.pieceAt(app.current.x, app.current.y) orelse return null;
     const r = p.rectOf(piece);
     // The larger part of it stays for moving it.
-    const near = @min(p.group.widget.scaled(5), @divTrunc(r.h, 4));
-    const y = app.current.y;
-    const at_start = piece.starts and y < r.y + near;
-    const at_end = piece.ends and r.bottom() - near <= y;
+    const long = if (piece.all_day) r.w else r.h;
+    const near = @min(p.group.widget.scaled(5), @divTrunc(long, 4));
+    const at = if (!piece.all_day) app.current.y - r.y else if (app.right_to_left) r.right() - 1 - app.current.x else app.current.x - r.x;
+    const at_start = piece.starts and at < near;
+    const at_end = piece.ends and long - near <= at;
     if (!(at_start or at_end) or !try p.canChange(piece.entry)) return null;
     return if (at_end) .end else .start;
 }
@@ -846,7 +979,15 @@ fn edgeAtMouse(p: *const Planner) Error!?enum { start, end } {
 fn pushed(p: *Planner) Error!void {
     p.push = .nothing;
     p.pushed_at = p.timeAtMouse();
+    p.pushed_row = Widget.eventInside(p.rowsRect());
+    if (p.pushed_row) p.pushed_at = dayOf(p.pushed_at);
     const piece = p.pieceAt(app.current.x, app.current.y) orelse {
+        const counts = p.pushed_row and p.shown_rows < p.rows and p.rowAtMouse() == p.shown_rows - 1;
+        if (counts or (p.pushed_row and p.isOverHours() and p.canFold())) {
+            p.all_rows = !p.all_rows;
+            app.current.clicks = 0;
+            return p.group.widget.relayout();
+        }
         if (p.isOverHours()) return;
         p.push = .empty;
         // Only the second click where there is nothing is a double click.
@@ -856,8 +997,7 @@ fn pushed(p: *Planner) Error!void {
     if (p.current != piece.entry) app.current.clicks = 0;
     p.push = .hold;
     if (try p.edgeAtMouse()) |edge| p.push = if (edge == .start) .hold_start else .hold_end;
-    const e = try p.entryAt(piece.entry) orelse return;
-    p.pushed_at -= e.start.number();
+    p.pushed_at -= Span.of(try p.entryAt(piece.entry) orelse return).start;
     p.select(piece.entry);
 }
 
@@ -873,11 +1013,11 @@ fn dragged(p: *Planner) Error!void {
             else => return,
         };
         if (to == .new) {
-            if (s.vtable.add == null) return;
+            if (s.vtable.add == null or (p.pushed_row and !p.all_day_row)) return;
         } else if (!try p.canChange(p.current orelse return)) return;
         p.push = to;
         Tooltip.exit();
-        p.pointAt(if (to == .move) .move else .ns);
+        p.pointAt(if (to == .move) .move else if (p.pushed_row) .we else .ns);
     }
     try p.moveOn();
 }
@@ -890,7 +1030,11 @@ fn moveOn(p: *Planner) Error!void {
     if (!p.push.isMoving()) return;
     const at = p.timeAtMouse();
     const step = p.stepSeconds();
-    const to: Span = if (p.push == .new) new: {
+    const to: Span = if (p.push == .new and p.pushed_row) .{
+        .start = @min(p.pushed_at, dayOf(at)),
+        .end = @max(p.pushed_at, dayOf(at)) + Time.day,
+        .all_day = true,
+    } else if (p.push == .new) new: {
         const start = @divFloor(p.pushed_at, step) * step;
         break :new if (at < start)
             .{ .start = @divFloor(at, step) * step, .end = start + step }
@@ -899,6 +1043,19 @@ fn moveOn(p: *Planner) Error!void {
     } else moved: {
         const old: Span = .of(try p.entryAt(p.current orelse return p.stopMoving()) orelse return p.stopMoving());
         const near = @divFloor(at + @divTrunc(step, 2), step) * step;
+        const today = dayOf(at);
+        const in_rows = app.current.y < p.area.view.y;
+        if (old.all_day) break :moved switch (p.push) {
+            .start => .{ .start = @min(today, old.end - Time.day), .end = old.end, .all_day = true },
+            .end => .{ .start = old.start, .end = @max(today, old.start) + Time.day, .all_day = true },
+            // Down at the hours it gets a time.
+            else => if (p.all_day_row and !in_rows)
+                .{ .start = near, .end = near + p.usualSeconds() }
+            else
+                .{ .start = today - p.pushed_at, .end = today - p.pushed_at + old.end - old.start, .all_day = true },
+        };
+        // And above them it loses that.
+        if (p.push == .move and p.all_day_row and in_rows) break :moved .{ .start = today, .end = today + Time.day, .all_day = true };
         break :moved switch (p.push) {
             .start => .{ .start = @min(near, old.end - step), .end = old.end },
             .end => .{ .start = old.start, .end = @max(near, old.start + step) },
@@ -908,13 +1065,27 @@ fn moveOn(p: *Planner) Error!void {
             },
         };
     };
-    if (!std.meta.eql(p.offered, @as(?Span, to))) {
+    const row = p.rowAtMouse();
+    if (!std.meta.eql(p.offered, @as(?Span, to)) or (to.all_day and p.offered_row != row)) {
         p.offered = to;
+        p.offered_row = row;
         w.redraw();
     }
-    if (p.scrolls or p.area.edgeAtMouse() == 0) return;
+    if (p.scrolls or p.scrollAtMouse() == 0) return;
     try w.addTimeout(0.05);
     p.scrolls = true;
+}
+
+/// The nearest one for whole days.
+fn rowAtMouse(p: *const Planner) i32 {
+    return std.math.clamp(@divFloor(app.current.y - p.rowsRect().y, p.sizes.row), 0, @max(0, p.shown_rows - 1));
+}
+
+/// See ScrollArea.edgeAtMouse(). Not for whole days, nor above the hours if one can be let go there.
+fn scrollAtMouse(p: *const Planner) i32 {
+    const span = p.offered orelse return 0;
+    if (span.all_day or (p.all_day_row and app.current.y < p.area.view.y)) return 0;
+    return p.area.edgeAtMouse();
 }
 
 fn stopMoving(p: *Planner) void {
@@ -946,6 +1117,7 @@ fn released(p: *Planner) Error!void {
     // Else a third click would be another double click.
     app.current.is_click = false;
     if (was != .empty) return if (p.current != null) p.tell(.activated);
+    if (p.pushed_row) return if (p.all_day_row) p.add(.{ .start = p.pushed_at, .end = p.pushed_at + Time.day, .all_day = true });
     const step = p.stepSeconds();
     const start = @divFloor(p.pushed_at, step) * step;
     return p.add(.{ .start = start, .end = start + p.usualSeconds() });
@@ -958,7 +1130,7 @@ fn usualSeconds(p: *const Planner) i64 {
 fn showTooltip(p: *Planner) Error!void {
     const w = &p.group.widget;
     if (p.pieceAt(app.current.x, app.current.y)) |piece| if (try p.entryAt(piece.entry)) |e| {
-        const area = p.rectOf(piece).intersect(p.area.view);
+        const area = p.rectOf(piece).intersect(if (piece.all_day) p.rowsRect() else p.area.view);
         if (0 < e.tooltip.len) return Tooltip.enter(w, area, e.tooltip);
         var buffer: [30]u8 = undefined;
         const text = try std.fmt.allocPrint(app.gpa, "{s}\n{s}", .{ e.name, timesText(&buffer, .of(e)) });
@@ -968,8 +1140,13 @@ fn showTooltip(p: *Planner) Error!void {
     Tooltip.enter(w, .{}, "");
 }
 
-/// As in "09:30 - 10:30".
+/// As in "09:30 - 10:30". For whole days these are dates.
 fn timesText(buffer: *[30]u8, span: Span) []const u8 {
+    if (span.all_day) {
+        const last = Moment.fromNumber(span.end - 1) orelse return "";
+        const days_: Date.Period = .init((Moment.fromNumber(span.start) orelse return "").date, last.date);
+        return days_.write(buffer[0..23]);
+    }
     var one: [11]u8 = undefined;
     var other: [11]u8 = undefined;
     const start = Moment.fromNumber(span.start) orelse return "";
@@ -988,7 +1165,11 @@ fn handleKey(p: *Planner) Error!bool {
     try p.layoutNow();
     const reading = app.readingKey();
     if (m.alt) {
-        const step = p.stepSeconds();
+        const old = if (p.current) |i| try p.entryAt(i) else null;
+        const is_whole = if (old) |e| e.all_day else false;
+        const step: i64 = if (is_whole) Time.day else p.stepSeconds();
+        // There is no time that these could change.
+        if (is_whole and (reading == .up or reading == .down)) return true;
         const by: i64 = switch (reading) {
             .up => -step,
             .down => step,
@@ -1023,6 +1204,10 @@ fn handleKey(p: *Planner) Error!bool {
             const current = if (p.current) |i| try p.entryAt(i) else null;
             // Behind the current one, or where the work begins.
             const start = if (current) |e| Span.of(e).end else (Moment{ .date = p.first, .time = p.work_start }).number();
+            if (current) |e| if (e.all_day and p.all_day_row) {
+                try p.add(.{ .start = start, .end = start + Time.day, .all_day = true });
+                return true;
+            };
             try p.add(.{ .start = start, .end = start + p.usualSeconds() });
             return true;
         },
@@ -1102,12 +1287,15 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
         try w.drawBox(c);
         const moment = p.now orelse Moment.now();
         try p.drawHeader(c, moment);
-        try c.pushClip(p.area.view);
-        defer c.popClip();
-        try p.drawDays(c, moment);
+        {
+            try c.pushClip(p.area.view);
+            defer c.popClip();
+            try p.drawDays(c, moment);
+        }
+        if (0 < p.shown_rows) try p.drawRows(c);
     }
     if (p.editor) |i| {
-        try c.pushClip(p.area.view);
+        try c.pushClip(p.editor_view);
         defer c.popClip();
         if (own) i.widget.damage = .{ .all = true, .expose = true };
         if (i.widget.damage.any()) try Group.drawChild(&i.widget, c);
@@ -1196,8 +1384,9 @@ fn drawDays(p: *Planner, c: *Canvas, moment: Moment) Error!void {
         c.fillRect(.init(if (app.right_to_left) r.right() - 1 else r.x, view.y, 1, view.h));
     }
 
-    const moving: ?usize = if (p.offered != null and p.push != .new) p.current else null;
+    const moving = p.movingOne();
     for (p.pieces.items) |piece| {
+        if (piece.all_day) continue;
         const r = p.rectOf(piece);
         if (r.intersect(view).isEmpty() or !c.isVisible(r)) continue;
         const e = try p.entryAt(piece.entry) orelse continue;
@@ -1205,11 +1394,76 @@ fn drawDays(p: *Planner, c: *Canvas, moment: Moment) Error!void {
     }
     try p.drawNow(c, moment);
     const span = p.offered orelse return;
+    if (span.all_day) return;
     var some: std.ArrayList(Piece) = .empty;
     defer some.deinit(app.gpa);
     try p.addPieces(&some, 0, span, (p.placed orelse return).shortest);
     const e: Entry = (if (moving) |i| try p.entryAt(i) else null) orelse .{ .start = moment, .end = moment };
     for (some.items) |piece| try p.drawPiece(c, piece, e, span, false);
+}
+
+fn movingOne(p: *const Planner) ?usize {
+    return if (p.offered != null and p.push != .new) p.current else null;
+}
+
+/// Those for whole days.
+fn drawRows(p: *Planner, c: *Canvas) Error!void {
+    const w = &p.group.widget;
+    const all = p.rowsRect();
+    const inside = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
+    c.setStyle(w.style, .{ .inactive_r = !w.reallyActive() });
+    c.font = w.style.get(.text_font);
+    c.size = w.style.get(.text_size);
+    const back = w.style.get(.color);
+    const ink = c.color;
+    const button = w.style.get(.button_color);
+    // Also above the scrollbar.
+    c.color = button;
+    c.fillRect(.init(inside.x, all.y, inside.w, all.h));
+    const side = Widget.placedIn(.init(all.x, all.y, @min(p.sizes.side, all.w), all.h), all);
+    const days_ = Widget.placedIn(.init(all.x + side.w, all.y, all.w - side.w, all.h), all);
+    try c.pushClip(all);
+    defer c.popClip();
+    c.color = back;
+    c.fillRect(days_);
+    c.color = ink.lerp(back, 0.7);
+    var column: i32 = 0;
+    while (column < p.columnCount()) : (column += 1) {
+        const r = p.columnRect(column);
+        c.fillRect(.init(if (app.right_to_left) r.right() - 1 else r.x, all.y, 1, all.h));
+    }
+    const moving = p.movingOne();
+    for (p.pieces.items) |piece| {
+        if (!piece.all_day or p.isHidden(piece)) continue;
+        const e = try p.entryAt(piece.entry) orelse continue;
+        try p.drawPiece(c, piece, e, null, moving == piece.entry);
+    }
+    if (p.canFold()) {
+        c.color = w.style.get(.label_color).contrast(button);
+        const h = p.sizes.row;
+        try @import("items.zig").drawArrow(c, .init(side.x, side.bottom() - h, side.w, h), if (p.all_rows) .up else .down);
+    }
+    if (p.shown_rows < p.rows) {
+        column = 0;
+        while (column < p.columnCount()) : (column += 1) {
+            var hidden: usize = 0;
+            for (p.pieces.items) |piece| hidden += @intFromBool(p.isHidden(piece) and piece.column <= column and column <= piece.last);
+            if (hidden == 0) continue;
+            const r = p.columnRect(column);
+            var buffer: [30]u8 = undefined;
+            c.color = ink.lerp(back, 0.3);
+            const place_: Rectangle = .init(r.x + p.sizes.pad, all.bottom() - p.sizes.row, r.w - 2 * p.sizes.pad, p.sizes.row);
+            try label_text.drawText(c, std.fmt.bufPrint(&buffer, "+{d}", .{hidden}) catch unreachable, place_, .{ .raw_label = true, .align_left = !app.right_to_left, .align_right = app.right_to_left });
+        }
+    }
+    if (p.offered) |span| if (span.all_day) if (p.wholeDays(0, span)) |found| {
+        var piece = found;
+        piece.lane = p.offered_row;
+        const e = (if (moving) |i| try p.entryAt(i) else null) orelse Entry{ .start = .{ .date = p.first }, .end = .{ .date = p.first } };
+        try p.drawPiece(c, piece, e, span, false);
+    };
+    c.color = ink.lerp(back, 0.5);
+    c.fillRect(.init(inside.x, all.bottom() - 1, inside.w, 1));
 }
 
 /// With other times while it is moved. It is faint where it was before that.
@@ -1228,13 +1482,14 @@ fn drawPiece(p: *Planner, c: *Canvas, piece: Piece, e: Entry, span: ?Span, is_fa
     // Its own color is still seen while it is chosen.
     c.color = if (is_faint) own.lerp(back, 0.6) else own;
     const stripe = Widget.placedIn(.init(r.x, r.y, @min(r.w, pad), r.h), r);
-    c.fillRect(stripe);
+    // It marks where one for whole days begins.
+    if (piece.starts or !piece.all_day) c.fillRect(stripe);
     c.background = face;
     const ink = if (chosen) w.style.get(.selection_text_color).contrast(face) else w.style.get(.text_color).contrast(face);
     c.color = if (is_faint or !w.reallyActive()) ink.lerp(face, 0.5) else ink;
     // As much as there is room for, without halves of lines.
     // If it begins above what is seen the text is where the rest of it begins.
-    const top = @max(r.y, @min(p.area.view.y, r.bottom() - 2 - p.sizes.line));
+    const top = if (piece.all_day) r.y else @max(r.y, @min(p.area.view.y, r.bottom() - 2 - p.sizes.line));
     const lines = @max(1, @divTrunc(r.bottom() - top - 2, p.sizes.line));
     var text = Widget.placedIn(.init(r.x + 2 * pad, top + 1, r.w - 2 * pad - 1, lines * p.sizes.line), r);
     if (0 < text.w) {

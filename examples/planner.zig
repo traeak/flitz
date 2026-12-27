@@ -4,7 +4,7 @@
 // see COPYING at the top of the repository.
 
 //! A week with appointments. Drag over an empty place to add one, drag one to move it, and drag its edges to make it longer
-//! or shorter. F2 or a double click changes the name, and Delete removes it.
+//! or shorter. The row above the hours is for whole days, and things can be dragged there and back. F2 or a double click changes the name, and Delete removes it.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -18,7 +18,7 @@ const column = flitz.layout.column;
 const fixed = flitz.layout.fixed;
 const grow = flitz.layout.grow;
 
-const Appointment = struct { start: Moment, end: Moment, name: []const u8, color: flitz.Color };
+const Appointment = struct { start: Moment, end: Moment, name: []const u8, color: flitz.Color, all_day: bool = false };
 const colors = [_]flitz.Color{ .rgb(0x3b, 0x74, 0xc4), .rgb(0x4a, 0x9a, 0x55), .rgb(0xc4, 0x8a, 0x2a), .rgb(0xa8, 0x4a, 0x8c) };
 
 /// All that is planned, and the widgets that show it.
@@ -38,17 +38,24 @@ const Plan = struct {
     }
     fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!Planner.Entry {
         const a = from(context).list.items[i];
-        return .{ .start = a.start, .end = a.end, .name = a.name, .color = a.color };
+        return .{ .start = a.start, .end = a.end, .name = a.name, .color = a.color, .all_day = a.all_day };
     }
-    fn add(context: *anyopaque, start: Moment, end: Moment) error{OutOfMemory}!?usize {
+    fn add(context: *anyopaque, when: Planner.When) error{OutOfMemory}!?usize {
         const p = from(context);
-        try p.list.append(p.arena, .{ .start = start, .end = end, .name = "New", .color = colors[p.list.items.len % colors.len] });
+        try p.list.append(p.arena, .{
+            .start = when.start,
+            .end = when.end,
+            .all_day = when.all_day,
+            .name = "New",
+            .color = colors[p.list.items.len % colors.len],
+        });
         return p.list.items.len - 1;
     }
-    fn change(context: *anyopaque, i: usize, start: Moment, end: Moment) error{OutOfMemory}!?usize {
+    fn change(context: *anyopaque, i: usize, when: Planner.When) error{OutOfMemory}!?usize {
         const a = &from(context).list.items[i];
-        a.start = start;
-        a.end = end;
+        a.start = when.start;
+        a.end = when.end;
+        a.all_day = when.all_day;
         return i;
     }
     fn remove(context: *anyopaque, i: usize) error{OutOfMemory}!bool {
@@ -68,6 +75,13 @@ const Plan = struct {
     fn put(p: *Plan, day: i32, from_hour: u32, from_minute: u32, minutes: i64, name: []const u8, color: usize) !void {
         const start: Moment = .{ .date = p.planner.first.addDays(day) orelse return, .time = .{ .hour = from_hour, .minute = from_minute } };
         try p.list.append(p.arena, .{ .start = start, .end = start.addMinutes(minutes) orelse return, .name = name, .color = colors[color] });
+    }
+
+    /// For whole days.
+    fn putDays(p: *Plan, day: i32, days: i32, name: []const u8, color: usize) !void {
+        const start = p.planner.first.addDays(day) orelse return;
+        const end = start.addDays(days) orelse return;
+        try p.list.append(p.arena, .{ .start = .{ .date = start }, .end = .{ .date = end }, .name = name, .color = colors[color], .all_day = true });
     }
 
     fn planned(_: *flitz.Widget, data: ?*anyopaque) void {
@@ -103,6 +117,10 @@ const Plan = struct {
         const i = p.planner.current orelse return p.about.setText("");
         const a = p.list.items[i];
         var one: [23]u8 = undefined;
+        if (a.all_day) {
+            const last = a.end.date.addDays(-1) orelse return;
+            return p.about.setText(Date.Period.init(a.start.date, last).write(&one));
+        }
         var other: [11]u8 = undefined;
         const minutes = @divTrunc(a.end.number() - a.start.number(), 60);
         try p.about.setText(std.fmt.bufPrint(&buffer, "{s} {s}, {d}:{d:0>2} h", .{
@@ -147,6 +165,10 @@ pub fn main(process: std.process.Init) !void {
     try plan.put(3, 14, 45, 60, "Questions", 0);
     // It goes on in the next day.
     try plan.put(4, 15, 0, 11 * 60, "Night shift", 3);
+    try plan.putDays(-2, 4, "Kim is away", 2);
+    try plan.putDays(3, 3, "Holidays", 1);
+    try plan.putDays(1, 1, "Birthday", 3);
+    plan.planner.all_day_row = true;
     plan.planner.setSource(.{ .context = &plan, .vtable = &Plan.vtable });
     plan.planner.group.widget.setCallback(Plan.planned, &plan);
     plan.calendar.widget.setCallback(Plan.dayChosen, &plan);
