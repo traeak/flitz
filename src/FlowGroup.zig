@@ -10,8 +10,8 @@
 //! that has `area.horizontal` set to .never.
 
 const app = @import("app.zig");
-const Event = @import("event.zig").Event;
 const Group = @import("Group.zig");
+const LateHeight = @import("Layout.zig").LateHeight;
 const Share = @import("Layout.zig").Share;
 const Widget = @import("Widget.zig");
 const wholeSize = @import("PackedGroup.zig").wholeSize;
@@ -38,12 +38,7 @@ equal: bool = false,
 /// the window. A window with a layout does not get narrower than that.
 least_per_line: usize = 1,
 
-/// What it was last found to need.
-needed: i32 = 0,
-/// This layout is the one that it has asked for.
-is_answer: bool = false,
-/// How wide it was the last two times that it has asked, one directly after the other.
-asked_at: [2]?i32 = .{ null, null },
+height: LateHeight = .{},
 
 /// From right to left the start is at the right.
 pub const Alignment = enum {
@@ -56,7 +51,7 @@ pub const Alignment = enum {
 
 const vtable: Widget.VTable = .{
     .draw = Group.drawWidget,
-    .handle = handle,
+    .handle = Group.handleWidget,
     .layout = layout,
     .measure = measure,
     .destroy = destroy,
@@ -208,23 +203,5 @@ fn layout(w: *Widget) Error!void {
     const area = f.insideOf(.sized(w.rect.w, w.rect.h));
     const needed = try f.flow(area.w, area);
     try f.group.layoutChildren();
-
-    if (!f.is_answer) f.asked_at = .{ null, null };
-    f.is_answer = false;
-    if (needed == f.needed) return;
-    // With a scrollbar beside it, it may need less room than without, and then the bar goes away again. That has to end.
-    if (f.asked_at[0] == w.rect.w) return;
-    f.needed = needed;
-    f.asked_at = .{ f.asked_at[1], w.rect.w };
-    // It wants another height now, which cannot be told in the middle of a layout.
-    try w.addTimeout(0);
-}
-
-fn handle(w: *Widget, e: Event) bool {
-    if (e == .timeout) {
-        from(w).is_answer = true;
-        w.relayout();
-        return true;
-    }
-    return Group.handleWidget(w, e);
+    try f.height.note(w, needed);
 }

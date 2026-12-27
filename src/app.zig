@@ -124,6 +124,8 @@ var drop_found: ?*Widget = null;
 /// What the user is composing, and for which widget.
 var composed: platform.Composed = .{};
 var composed_bytes: std.ArrayList(u8) = .empty;
+/// See Widget.relayoutAfter.
+var late: std.ArrayList(*Widget) = .empty;
 var composed_in: ?*Widget = null;
 /// Another one for each change.
 pub var composed_id: u32 = 0;
@@ -184,6 +186,7 @@ pub fn init(allocator: std.mem.Allocator, io_: std.Io, options: Options) InitErr
     drop_found = null;
     composed = .{};
     composed_bytes = .empty;
+    late = .empty;
     composed_in = null;
     kept_for = null;
     next_focus = null;
@@ -287,6 +290,7 @@ pub fn deinit() void {
     idle.deinit(gpa);
     watched.deinit(gpa);
     composed_bytes.deinit(gpa);
+    late.deinit(gpa);
     backend.vtable.deinit(backend.context);
     fonts.deinit();
 }
@@ -357,6 +361,26 @@ pub fn fail(err: Error) void {
 /// Makes wait() return soon. The only function that other threads may call.
 pub fn awake() void {
     backend.vtable.wake(backend.context);
+}
+
+/// For Widget.relayoutAfter.
+pub fn addLate(w: *Widget) error{OutOfMemory}!void {
+    if (std.mem.indexOfScalar(*Widget, late.items, w) == null) try late.append(gpa, w);
+    damaged = true;
+}
+
+/// Tells those in this window that have asked for another layout.
+pub fn relayoutLate(window: *Window) void {
+    var i: usize = 0;
+    while (i < late.items.len) {
+        const w = late.items[i];
+        if (w.topWindow() != window) {
+            i += 1;
+            continue;
+        }
+        _ = late.orderedRemove(i);
+        w.relayout();
+    }
 }
 
 /// Lays out, draws and shows everything that has changed.
@@ -861,6 +885,7 @@ pub fn exitingModal() bool {
 
 /// Forgets a widget that is going away or was hidden.
 pub fn forget(w: *Widget) void {
+    if (std.mem.indexOfScalar(*Widget, late.items, w)) |i| _ = late.orderedRemove(i);
     var pushing = pushes;
     while (pushing) |p| : (pushing = p.next) if (w.containsOptional(p.widget)) {
         p.widget = null;

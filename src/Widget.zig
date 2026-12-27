@@ -428,6 +428,12 @@ pub fn relayout(w: *Widget) void {
     w.relayoutFor(.{ .contents = true });
 }
 
+/// For layout(), if the widget has found out there that it wants another size. It is asked again after this layout, before
+/// anything is drawn. See Layout.LateHeight.
+pub fn relayoutAfter(w: *Widget) Error!void {
+    try app.addLate(w);
+}
+
 pub fn relayoutFor(w: *Widget, why: LayoutDamage) void {
     w.layout_damage = w.layout_damage.with(why);
     var parent = w.parentWidget();

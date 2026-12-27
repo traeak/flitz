@@ -4,7 +4,7 @@
 // see COPYING at the top of the repository.
 
 //! Reads all kinds of PNG images, with 16 bits per sample reduced to 8. Writes
-//! uncompressed RGB.
+//! RGB, and RGBA if something is transparent.
 
 const std = @import("std");
 const Surface = @import("Surface.zig");
@@ -214,44 +214,79 @@ fn paeth(a: u8, b: u8, c: u8) u8 {
     return if (pb <= pc) b else c;
 }
 
-/// For screenshots and tests. The caller frees the result.
+/// What is seen in a window. The caller frees the result.
 pub fn encode(gpa: std.mem.Allocator, s: *const Surface) error{OutOfMemory}![]u8 {
-    var raw: std.ArrayList(u8) = .empty;
-    defer raw.deinit(gpa);
-    for (0..s.height) |y| {
-        try raw.append(gpa, 0);
-        for (s.pixels[y * s.width ..][0..s.width]) |p|
-            try raw.appendSlice(gpa, &.{ @truncate(p >> 16), @truncate(p >> 8), @truncate(p) });
-    }
+    const rgb = try gpa.alloc(u8, 3 * s.pixels.len);
+    defer gpa.free(rgb);
+    for (s.pixels, 0..) |p, i| rgb[3 * i ..][0..3].* = .{ @truncate(p >> 16), @truncate(p >> 8), @truncate(p) };
+    return write(gpa, s.width, s.height, 3, rgb);
+}
 
-    // Stored blocks only.
-    var z: std.ArrayList(u8) = .empty;
-    defer z.deinit(gpa);
-    try z.appendSlice(gpa, &.{ 0x78, 0x01 });
-    var rest: []const u8 = raw.items;
-    while (true) {
-        const n: u16 = @intCast(@min(rest.len, 0xffff));
-        const last = n == rest.len;
-        try z.append(gpa, @intFromBool(last));
-        try z.appendSlice(gpa, &std.mem.toBytes(std.mem.nativeToLittle(u16, n)));
-        try z.appendSlice(gpa, &std.mem.toBytes(std.mem.nativeToLittle(u16, ~n)));
-        try z.appendSlice(gpa, rest[0..n]);
-        rest = rest[n..];
-        if (last) break;
+/// Neither side may be 0. If nothing is transparent it is left out that it could be. The caller frees the result.
+pub fn encodeImage(gpa: std.mem.Allocator, image: Image) error{OutOfMemory}![]u8 {
+    const pixels = std.mem.bytesAsSlice([4]u8, image.rgba);
+    for (pixels) |p| {
+        if (p[3] != 255) return write(gpa, image.width, image.height, 4, image.rgba);
     }
-    var a: u32 = 1;
-    var b: u32 = 0;
-    for (raw.items) |v| {
-        a = (a + v) % 65521;
-        b = (b + a) % 65521;
+    const rgb = try gpa.alloc(u8, 3 * pixels.len);
+    defer gpa.free(rgb);
+    for (pixels, 0..) |p, i| rgb[3 * i ..][0..3].* = p[0..3].*;
+    return write(gpa, image.width, image.height, 3, rgb);
+}
+
+/// With 8 bits per sample. Each row is stored as differences, in the way that gives the smallest ones, as they can be
+/// compressed better.
+fn write(gpa: std.mem.Allocator, width: u32, height: u32, comptime samples: usize, data: []const u8) error{OutOfMemory}![]u8 {
+    const flate = std.compress.flate;
+    var z: std.Io.Writer.Allocating = try .initCapacity(gpa, 1 << 12);
+    defer z.deinit();
+    const window = try gpa.alloc(u8, flate.max_window_len);
+    defer gpa.free(window);
+    const compress = try gpa.create(flate.Compress);
+    defer gpa.destroy(compress);
+    compress.* = flate.Compress.init(&z.writer, window, .zlib, .level_4) catch return error.OutOfMemory;
+
+    const len = samples * width;
+    const rows = try gpa.alloc(u8, 5 * (len + 1));
+    defer gpa.free(rows);
+    const blank = try gpa.alloc(u8, len);
+    defer gpa.free(blank);
+    @memset(blank, 0);
+    for (0..height) |y| {
+        const row = data[y * len ..][0..len];
+        const above = if (y == 0) blank else data[(y - 1) * len ..][0..len];
+        var best: usize = 0;
+        var least: u64 = std.math.maxInt(u64);
+        for (0..5) |filter| {
+            const out = rows[filter * (len + 1) ..][0 .. len + 1];
+            out[0] = @intCast(filter);
+            var sum: u64 = 0;
+            for (row, above, out[1..], 0..) |v, b, *to, i| {
+                const a = if (i < samples) 0 else row[i - samples];
+                const c = if (i < samples) 0 else above[i - samples];
+                to.* = v -% switch (filter) {
+                    0 => 0,
+                    1 => a,
+                    2 => b,
+                    3 => @as(u8, @intCast((@as(u16, a) + b) / 2)),
+                    else => paeth(a, b, c),
+                };
+                sum += @min(to.*, 0 -% to.*);
+            }
+            if (sum < least) {
+                least = sum;
+                best = filter;
+            }
+        }
+        compress.writer.writeAll(rows[best * (len + 1) ..][0 .. len + 1]) catch return error.OutOfMemory;
     }
-    try z.appendSlice(gpa, &big(b << 16 | a));
+    compress.finish() catch return error.OutOfMemory;
 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
     try out.appendSlice(gpa, signature);
-    try chunk(gpa, &out, "IHDR", &(big(s.width) ++ big(s.height) ++ [_]u8{ 8, 2, 0, 0, 0 }));
-    try chunk(gpa, &out, "IDAT", z.items);
+    try chunk(gpa, &out, "IHDR", &(big(width) ++ big(height) ++ [_]u8{ 8, if (samples == 4) 6 else 2, 0, 0, 0 }));
+    try chunk(gpa, &out, "IDAT", z.written());
     try chunk(gpa, &out, "IEND", "");
     return out.toOwnedSlice(gpa);
 }
@@ -284,4 +319,29 @@ test "round trip" {
         try std.testing.expectEqual(p, @as(u32, v[0]) << 16 | @as(u32, v[1]) << 8 | v[2]);
     }
     try std.testing.expectError(error.InvalidPng, decode(gpa, bytes[0..60]));
+}
+
+test "pictures with and without transparent parts" {
+    const gpa = std.testing.allocator;
+    for ([_]bool{ false, true }) |is_clear| for ([_][2]u32{ .{ 1, 1 }, .{ 7, 3 }, .{ 300, 200 } }) |size| {
+        const w, const h = size;
+        const rgba = try gpa.alloc(u8, 4 * w * h);
+        defer gpa.free(rgba);
+        for (std.mem.bytesAsSlice([4]u8, rgba), 0..) |*p, i| p.* = .{
+            @truncate(i % w),
+            @truncate(i / w * 3),
+            @truncate(i *% 2654435761 >> 13 & 7),
+            if (is_clear) @truncate(i) else 255,
+        };
+        const image: Image = .{ .width = w, .height = h, .rgba = rgba };
+        const bytes = try encodeImage(gpa, image);
+        defer gpa.free(bytes);
+        try std.testing.expectEqual(@as(u8, if (is_clear) 6 else 2), bytes[25]);
+        const back = try decode(gpa, bytes);
+        defer back.deinit(gpa);
+        try std.testing.expectEqual(w, back.width);
+        try std.testing.expectEqual(h, back.height);
+        try std.testing.expectEqualSlices(u8, rgba, back.rgba);
+        if (w == 300) try std.testing.expect(3 * bytes.len < rgba.len);
+    };
 }

@@ -12,6 +12,7 @@ const Canvas = @import("Canvas.zig");
 const Event = @import("event.zig").Event;
 const Group = @import("Group.zig");
 const Input = @import("Input.zig");
+const LateHeight = @import("Layout.zig").LateHeight;
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
 const boxes = @import("boxes.zig");
@@ -42,8 +43,8 @@ hovered: ?usize = null,
 pushed: ?usize = null,
 /// Where they are on the screen.
 places: std.ArrayList(Rectangle) = .empty,
-/// How many there were at the last layout.
-lines: i32 = 1,
+/// In lines.
+height: LateHeight = .{ .needed = 1 },
 /// The field was to call back when the user leaves it.
 is_waiting: bool = false,
 
@@ -286,11 +287,7 @@ fn layout(w: *Widget) Error!void {
     const up = @max(0, f.field.bottom() - r.h);
     for (t.places.items) |*p| p.* = Widget.placedIn(p.moved(r.x, r.y - up), r);
     t.input.widget.resize(Widget.placedIn(f.field.moved(r.x, r.y - up), r));
-    if (f.lines != t.lines) {
-        t.lines = f.lines;
-        // It wants another height now, which cannot be told in the middle of a layout.
-        try w.addTimeout(0);
-    }
+    try t.height.note(w, f.lines);
     w.redraw();
     try t.group.layoutChildren();
 }
@@ -410,10 +407,6 @@ fn handle(w: *Widget, e: Event) bool {
             return true;
         },
         .shortcut => if (w.reallyVisible() and w.testShortcut() and t.input.widget.takeFocus()) return true,
-        .timeout => {
-            w.relayout();
-            return true;
-        },
         else => {},
     }
     return Group.handleWidget(w, e);

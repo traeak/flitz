@@ -501,11 +501,16 @@ pub fn exposed(w: *Window, r: Rectangle) void {
     app.damaged = true;
 }
 
+/// Some only know what they need when they are laid out, and that may change it for others. More is left for the next time.
+const most_layouts = 8;
+
 /// Lays out, draws and shows what has changed.
 pub fn flush(w: *Window) Error!void {
     const h = w.handle orelse return;
     const base = w.widget();
-    if (base.layout_damage.any()) {
+    for (0..most_layouts) |_| {
+        app.relayoutLate(w);
+        if (!base.layout_damage.any()) break;
         if (w.limits == null and w.group.kept_layout != null) try w.updateLimits(h);
         try base.layout();
         base.layout_damage = .{};

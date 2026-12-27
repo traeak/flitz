@@ -106,6 +106,27 @@ pub fn sameWidth(widgets: []const *Widget) Error!void {
     }
 }
 
+/// For widgets whose height follows from their width, which they only know when they are laid out.
+pub const LateHeight = struct {
+    /// What it was last found to need, in any unit.
+    needed: i32 = 0,
+    /// This layout is the one that it has asked for.
+    is_answer: bool = false,
+    /// How wide it was the last two times that it has asked, one directly after the other.
+    asked_at: [2]?i32 = .{ null, null },
+
+    /// Call this from layout(). If it needs another height than before it is asked for that before anything is drawn.
+    pub fn note(l: *LateHeight, w: *Widget, needed: i32) Error!void {
+        if (!l.is_answer) l.asked_at = .{ null, null };
+        l.is_answer = false;
+        if (needed == l.needed) return;
+        // With a scrollbar beside it, it may need less room than without, and then the bar goes away again. That has to end.
+        if (l.asked_at[0] == w.rect.w) return;
+        l.* = .{ .needed = needed, .is_answer = true, .asked_at = .{ l.asked_at[1], w.rect.w } };
+        try w.relayoutAfter();
+    }
+};
+
 /// What a group keeps.
 pub const Kept = struct {
     arena: std.heap.ArenaAllocator,

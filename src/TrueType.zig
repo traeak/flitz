@@ -11,9 +11,11 @@ const Cff = @import("Cff.zig");
 const ColorFont = @import("ColorFont.zig");
 const OpenType = @import("OpenType.zig");
 const Raster = @import("Raster.zig");
+const Variation = @import("Variation.zig");
 const TrueType = @This();
 
 pub const Error = error{InvalidFont};
+pub const Look = Variation.Look;
 
 data: []const u8,
 /// Some fonts have only pictures.
@@ -31,7 +33,7 @@ units_per_em: f32,
 ascent: f32,
 descent: f32,
 
-const Glyf = struct { data: []const u8, loca: []const u8, long_loca: bool, count: u32 };
+const Glyf = struct { data: []const u8, loca: []const u8, long_loca: bool, count: u32, variation: ?Variation };
 
 pub fn int(comptime T: type, data: []const u8, offset: usize) Error!T {
     const size = @divExact(@bitSizeOf(T), 8);
@@ -62,8 +64,13 @@ pub fn startOf(data: []const u8, index: u32) Error!u32 {
     return int(u32, data, 12 + 4 * n);
 }
 
-/// `data` must outlive the font. See startOf() for the index.
+/// The regular one, if the font can vary.
 pub fn init(data: []const u8, index: u32) Error!TrueType {
+    return initLook(data, index, .{});
+}
+
+/// `data` must outlive the font. See startOf() for the index.
+pub fn initLook(data: []const u8, index: u32, look: Look) Error!TrueType {
     const start = try startOf(data, index);
     const head = try table(data, start, "head");
     const hhea = try table(data, start, "hhea");
@@ -85,6 +92,12 @@ pub fn init(data: []const u8, index: u32) Error!TrueType {
             .loca = try table(data, start, "loca"),
             .long_loca = try int(i16, head, 50) != 0,
             .count = try int(u16, try table(data, start, "maxp"), 4),
+            .variation = .init(.{
+                .fvar = table(data, start, "fvar") catch &.{},
+                .avar = table(data, start, "avar") catch &.{},
+                .gvar = table(data, start, "gvar") catch &.{},
+                .hvar = table(data, start, "HVAR") catch &.{},
+            }, look),
         } } else |err| if (colors != null) .none else return err,
         .hmtx = try table(data, start, "hmtx"),
         .cmap = try pickCmap(try table(data, start, "cmap")),
@@ -247,7 +260,21 @@ fn findKerning(f: *const TrueType, left: u16, right: u16) Error!i32 {
 pub fn advance(f: *const TrueType, glyph: u32) f32 {
     if (f.metric_count == 0) return 0;
     const v = int(u16, f.hmtx, 4 * @as(usize, @min(glyph, f.metric_count - 1))) catch 0;
-    return @floatFromInt(v);
+    const width: f32 = @floatFromInt(v);
+    if (f.outlines != .glyf) return width;
+    const outlines = &f.outlines.glyf;
+    const variation = &(outlines.variation orelse return width);
+    // As whole units, which is what all others do.
+    return @round(width + (variation.widthMove(glyph) orelse drawnWidthMove(outlines, glyph) catch 0));
+}
+
+/// Two of the points after those of the outline are its left and right side.
+fn drawnWidthMove(f: *const Glyf, glyph: u32) Error!f32 {
+    const g = try glyphData(f, glyph);
+    var points: Points = undefined;
+    const n = if (g.len == 0) 0 else try points.read(f, glyph, g);
+    if (g.len == 0) try f.variation.?.findMoves(glyph, &.{}, &.{}, &points.work);
+    return points.work.moves[n + 1].x - points.work.moves[n].x;
 }
 
 fn glyphData(f: *const Glyf, glyph: u32) Error![]const u8 {
@@ -272,6 +299,11 @@ pub fn bounds(f: *const TrueType, glyph: u32) Error!?Box {
     };
     const g = try glyphData(outlines, glyph);
     if (g.len == 0) return null;
+    if (outlines.variation != null) {
+        var all: Extent = .{};
+        try drawNested(outlines, glyph, .{ .xx = 1, .yy = 1 }, &all, 0);
+        return all.box;
+    }
     return .{
         .x0 = @floatFromInt(try int(i16, g, 2)),
         .y0 = @floatFromInt(try int(i16, g, 4)),
@@ -315,44 +347,127 @@ pub fn draw(f: *const TrueType, glyph: u32, t: Transform, out: *Raster) Error!vo
     }
 }
 
-fn drawNested(f: *const Glyf, glyph: u32, t: Transform, out: *Raster, depth: u32) Error!void {
+/// Takes the points instead of drawing.
+const Extent = struct {
+    box: ?Box = null,
+
+    fn add(e: *Extent, p: Raster.Point) void {
+        const b = e.box orelse Box{ .x0 = p.x, .y0 = p.y, .x1 = p.x, .y1 = p.y };
+        e.box = .{ .x0 = @min(b.x0, p.x), .y0 = @min(b.y0, p.y), .x1 = @max(b.x1, p.x), .y1 = @max(b.y1, p.y) };
+    }
+};
+
+/// Those of a glyph after they have moved.
+const Points = struct {
+    all: [Variation.most_points]Raster.Point,
+    on: [Variation.most_points]bool,
+    work: Variation.Work,
+    at: usize = 0,
+
+    /// Returns how many there are. Those of a compound glyph are its parts.
+    fn read(p: *Points, f: *const Glyf, glyph: u32, g: []const u8) Error!usize {
+        p.at = 0;
+        const contours = try int(i16, g, 0);
+        if (contours < 0) {
+            var parts: Parts = .{ .g = g };
+            var n: usize = 0;
+            while (try parts.next()) |part| : (n += 1) {
+                if (p.all.len <= n) return error.InvalidFont;
+                p.all[n] = .{ .x = part.t.dx, .y = part.t.dy };
+            }
+            try f.variation.?.findMoves(glyph, p.all[0..n], &.{}, &p.work);
+            return n;
+        }
+        const s: Simple = try .init(g, @intCast(contours));
+        if (p.all.len < s.points) return error.InvalidFont;
+        var reader = s.reader;
+        for (p.all[0..s.points], p.on[0..s.points]) |*to, *on| {
+            const o = try reader.next();
+            to.* = o.p;
+            on.* = o.on;
+        }
+        try f.variation.?.findMoves(glyph, p.all[0..s.points], g[10..][0 .. 2 * s.contours], &p.work);
+        for (p.all[0..s.points], p.work.moves[0..s.points]) |*to, move| {
+            to.x += move.x;
+            to.y += move.y;
+        }
+        return s.points;
+    }
+
+    fn next(p: *Points) Error!PointReader.OutlinePoint {
+        defer p.at += 1;
+        return .{ .p = p.all[p.at], .on = p.on[p.at] };
+    }
+};
+
+/// Also takes an Extent.
+fn drawNested(f: *const Glyf, glyph: u32, t: Transform, out: anytype, depth: u32) Error!void {
     if (5 < depth) return error.InvalidFont;
     const g = try glyphData(f, glyph);
     if (g.len == 0) return;
     const contours = try int(i16, g, 0);
-    if (contours < 0) return drawCompound(f, g, t, out, depth);
+    if (contours < 0) return drawCompound(f, glyph, g, t, out, depth);
     if (contours == 0) return;
+    if (f.variation != null) return drawVaried(f, glyph, g, t, out, depth);
+    const s: Simple = try .init(g, @intCast(contours));
+    var reader = s.reader;
+    try drawContours(s, &reader, t, out);
+}
 
-    const count: usize = @intCast(contours);
-    const points = @as(usize, try int(u16, g, 10 + 2 * (count - 1))) + 1;
-    const flags_at = 10 + 2 * count + 2 + @as(usize, try int(u16, g, 10 + 2 * count));
+/// Not in drawNested(), as it takes much room on the stack.
+noinline fn drawVaried(f: *const Glyf, glyph: u32, g: []const u8, t: Transform, out: anytype, depth: u32) Error!void {
+    var points: Points = undefined;
+    const n = try points.read(f, glyph, g);
+    var moved = t;
+    // The left side is where the glyph begins.
+    if (depth == 0) moved = t.compose(.{ .xx = 1, .yy = 1, .dx = -points.work.moves[n].x });
+    if (@TypeOf(out) == *Extent) {
+        for (points.all[0..n]) |p| out.add(moved.apply(p));
+    } else try drawContours(try .init(g, @intCast(try int(i16, g, 0))), &points, moved, out);
+}
 
-    // The coordinates follow the flags, so find out how long those are.
-    var pos = flags_at;
-    var x_len: usize = 0;
-    var i: usize = 0;
-    while (i < points) {
-        const flag = try int(u8, g, pos);
-        pos += 1;
-        var repeat: usize = 1;
-        if (flag & 8 != 0) {
-            repeat += try int(u8, g, pos);
-            pos += 1;
-        }
-        repeat = @min(repeat, points - i);
-        x_len += repeat * coordSize(flag, 2, 16);
-        i += repeat;
-    }
-
-    var reader: PointReader = .{ .g = g, .flag_at = flags_at, .x_at = pos, .y_at = pos + x_len };
+fn drawContours(s: Simple, reader: anytype, t: Transform, out: anytype) Error!void {
+    // An extent is only taken of what varies.
+    if (@TypeOf(out) == *Extent) return;
     var done: usize = 0;
-    for (0..count) |c| {
-        const end = @as(usize, try int(u16, g, 10 + 2 * c)) + 1;
-        if (end < done or points < end) return error.InvalidFont;
-        try drawContour(&reader, end - done, t, out);
+    for (0..s.contours) |c| {
+        const end = @as(usize, try int(u16, s.reader.g, 10 + 2 * c)) + 1;
+        if (end < done or s.points < end) return error.InvalidFont;
+        try drawContour(reader, end - done, t, out);
         done = end;
     }
 }
+
+/// A glyph that is not made of others.
+const Simple = struct {
+    contours: usize,
+    points: usize,
+    reader: PointReader,
+
+    fn init(g: []const u8, count: usize) Error!Simple {
+        if (count == 0) return .{ .contours = 0, .points = 0, .reader = .{ .g = g, .flag_at = 0, .x_at = 0, .y_at = 0 } };
+        const points = @as(usize, try int(u16, g, 10 + 2 * (count - 1))) + 1;
+        const flags_at = 10 + 2 * count + 2 + @as(usize, try int(u16, g, 10 + 2 * count));
+
+        // The coordinates follow the flags, so find out how long those are.
+        var pos = flags_at;
+        var x_len: usize = 0;
+        var i: usize = 0;
+        while (i < points) {
+            const flag = try int(u8, g, pos);
+            pos += 1;
+            var repeat: usize = 1;
+            if (flag & 8 != 0) {
+                repeat += try int(u8, g, pos);
+                pos += 1;
+            }
+            repeat = @min(repeat, points - i);
+            x_len += repeat * coordSize(flag, 2, 16);
+            i += repeat;
+        }
+        return .{ .contours = count, .points = points, .reader = .{ .g = g, .flag_at = flags_at, .x_at = pos, .y_at = pos + x_len } };
+    }
+};
 
 fn coordSize(flag: u8, short: u8, same: u8) usize {
     if (flag & short != 0) return 1;
@@ -402,7 +517,7 @@ fn middle(a: Raster.Point, b: Raster.Point) Raster.Point {
     return .{ .x = (a.x + b.x) / 2, .y = (a.y + b.y) / 2 };
 }
 
-fn drawContour(reader: *PointReader, count: usize, t: Transform, out: *Raster) Error!void {
+fn drawContour(reader: anytype, count: usize, t: Transform, out: *Raster) Error!void {
     if (count == 0) return;
     const first = try reader.next();
     const first_p = t.apply(first.p);
@@ -459,9 +574,44 @@ fn curve(a: Raster.Point, c: Raster.Point, b: Raster.Point, out: *Raster) void {
     }
 }
 
-fn drawCompound(f: *const Glyf, g: []const u8, t: Transform, out: *Raster, depth: u32) Error!void {
-    var pos: usize = 10;
-    while (true) {
+fn drawCompound(f: *const Glyf, glyph: u32, g: []const u8, t: Transform, out: anytype, depth: u32) Error!void {
+    var parts: Parts = .{ .g = g };
+    var moves: [most_moved_parts + 1]Raster.Point = @splat(.{ .x = 0, .y = 0 });
+    if (f.variation != null) try partMoves(f, glyph, g, &moves);
+    // The left side is where the glyph begins.
+    const start = if (depth == 0) t.compose(.{ .xx = 1, .yy = 1, .dx = -moves[most_moved_parts].x }) else t;
+    var n: usize = 0;
+    while (try parts.next()) |part| : (n += 1) {
+        var place = part.t;
+        if (n < most_moved_parts) {
+            place.dx += moves[n].x;
+            place.dy += moves[n].y;
+        }
+        try drawNested(f, part.glyph, start.compose(place), out, depth + 1);
+    }
+}
+
+const most_moved_parts = 64;
+
+/// The last one is that of the left side.
+noinline fn partMoves(f: *const Glyf, glyph: u32, g: []const u8, out: *[most_moved_parts + 1]Raster.Point) Error!void {
+    var points: Points = undefined;
+    const n = try points.read(f, glyph, g);
+    const some = @min(n, most_moved_parts);
+    @memcpy(out[0..some], points.work.moves[0..some]);
+    out[most_moved_parts] = points.work.moves[n];
+}
+
+/// Of a compound glyph.
+const Parts = struct {
+    g: []const u8,
+    pos: usize = 10,
+    is_done: bool = false,
+
+    fn next(p: *Parts) Error!?struct { glyph: u16, t: Transform } {
+        if (p.is_done) return null;
+        const g = p.g;
+        var pos = p.pos;
         const flags = try int(u16, g, pos);
         const glyph = try int(u16, g, pos + 2);
         pos += 4;
@@ -496,10 +646,11 @@ fn drawCompound(f: *const Glyf, g: []const u8, t: Transform, out: *Raster, depth
             part.yy = try fixed(g, pos + 6);
             pos += 8;
         }
-        try drawNested(f, glyph, t.compose(part), out, depth + 1);
-        if (flags & 0x20 == 0) return;
+        p.pos = pos;
+        p.is_done = flags & 0x20 == 0;
+        return .{ .glyph = glyph, .t = part };
     }
-}
+};
 
 fn fixed(g: []const u8, pos: usize) Error!f32 {
     return @as(f32, @floatFromInt(try int(i16, g, pos))) / 16384;

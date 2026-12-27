@@ -4535,6 +4535,90 @@ test "a group with lines that scrolls, and one in a section" {
     try expectEqual(3 * 20 + 2 * 5, inner.group.widget.rect.h);
 }
 
+/// The next picture has all in its place, and nothing changes after it.
+fn expectSettled(window: *flitz.Window) !void {
+    try app.flush();
+    const r = window.widget().rect;
+    const pixels = try testing.allocator.dupe(u32, window.surface.pixels);
+    defer testing.allocator.free(pixels);
+    try settle();
+    try expectEqual(r, window.widget().rect);
+    try testing.expectEqualSlices(u32, pixels, window.surface.pixels);
+    try expect(!app.damaged);
+}
+
+test "a height that follows from the width is right before anything is drawn" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const f: *flitz.FlowGroup = try .create(&window.group, .{});
+    for (0..6) |_| _ = try sizedWidget(&f.group, 60, 20);
+    const tags: *flitz.TagInput = try .create(&window.group, .{}, "");
+    tags.input.columns = 5;
+    const scroll: *flitz.ScrollGroup = try .create(&window.group, .{}, "");
+    scroll.area.horizontal = .never;
+    const inner: *flitz.FlowGroup = try .create(scroll.content, .{});
+    for (0..9) |_| _ = try sizedWidget(&inner.group, 60, 20);
+    const inner_tags: *flitz.TagInput = try .create(scroll.content, .{}, "");
+    inner_tags.input.columns = 5;
+    const last = try sizedWidget(scroll.content, 10, 10);
+    try scroll.content.setLayout(layout.column(&.{ fixed(inner), fixed(inner_tags), fixed(last) }), .{});
+    try window.group.setLayout(layout.column(&.{ fixed(f), fixed(tags), grow(scroll) }), .{});
+    try window.show();
+    try expectSettled(window);
+    const h = window.widget().rect.h;
+    for ([_]i32{ 500, 200, 290, 150, 1000, 180 }) |w| {
+        window.widget().resize(.sized(w, h));
+        try expectSettled(window);
+        for ([_]*flitz.Widget{ &f.group.widget, &tags.group.widget, &inner.group.widget, &inner_tags.group.widget }) |v|
+            try expectEqual((try v.measure()).h, v.rect.h);
+    }
+    var buffer: [10]u8 = undefined;
+    for (0..12) |i| {
+        const tag = try std.fmt.bufPrint(&buffer, "number {d}", .{i});
+        try expect(try tags.add(tag));
+        try expect(try inner_tags.add(tag));
+        try expectSettled(window);
+        try expectEqual((try tags.group.widget.measure()).h, tags.group.widget.rect.h);
+        try expectEqual((try inner_tags.group.widget.measure()).h, inner_tags.group.widget.rect.h);
+    }
+    // One in a window that is not open yet waits for that.
+    const other: *flitz.Window = try .create(130, 200, "test");
+    defer other.destroy();
+    const early: *flitz.FlowGroup = try .create(&other.group, .{});
+    for (0..4) |_| _ = try sizedWidget(&early.group, 60, 20);
+    try other.group.setLayout(layout.column(&.{ fixed(early), grow(layout.space) }), .{ .border = 0 });
+    try other.widget().layout();
+    try settle();
+    try other.show();
+    try expectSettled(other);
+    try expectEqual(2 * 20 + 5, early.group.widget.rect.h);
+}
+
+test "tags beside a scrollbar that comes and goes" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
+    defer window.destroy();
+    const scroll: *flitz.ScrollGroup = try .create(&window.group, .sized(200, 90), "");
+    try scroll.group.widget.setStyle(.box, &flitz.boxes.none.symbol);
+    scroll.area.horizontal = .never;
+    const tags: *flitz.TagInput = try .create(scroll.content, .{}, "");
+    tags.input.columns = 5;
+    for ([_][]const u8{ "one", "two", "three", "four", "five", "six", "seven" }) |tag| try expect(try tags.add(tag));
+    try scroll.content.setLayout(layout.column(&.{fixed(tags)}), .{ .border = 0 });
+    try window.show();
+    // It ends with each size, also where the bar takes the room that makes it unnecessary.
+    for (60..200) |w| for ([_]i32{ 30, 55, 80 }) |h| {
+        scroll.group.widget.resize(.sized(@intCast(w), h));
+        try settle();
+        try expect(!app.damaged);
+    };
+}
+
 test "a window is as high as its lines need from the start" {
     var s: Setup = undefined;
     try s.start();
@@ -4549,7 +4633,7 @@ test "a window is as high as its lines need from the start" {
     try window.show();
     const h = window.widget().rect.h;
     try settle();
-    try expectEqual(1, tags.lines);
+    try expectEqual(1, tags.height.needed);
     try expectEqual(h, window.widget().rect.h);
     try expectEqual((try window.widget().measure()).h, h);
 }
@@ -9818,6 +9902,175 @@ test "PostScript outlines" {
         try expectEqual(null, try f.bounds(f.glyphIndex('P')));
         try expectEqual(0, f.glyphIndex('Q'));
     }
+}
+
+const vary_font = @embedFile("testdata/variable.ttf");
+
+test "fonts that vary" {
+    const gpa = testing.allocator;
+    // Measured with fontTools, see testdata/variable.py. The space has no outline.
+    const all = [_]struct { weight: f32, is_italic: bool, c: u21, width: f32, box: [4]f32, area: f32 }{
+        .{ .weight = 400, .is_italic = false, .c = 'A', .width = 500, .box = .{ 50, 0, 450, 700 }, .area = 150400 },
+        .{ .weight = 400, .is_italic = false, .c = 'B', .width = 480, .box = .{ 100, 0, 380, 500 }, .area = 111250 },
+        .{ .weight = 400, .is_italic = false, .c = 'C', .width = 900, .box = .{ 50, 0, 690, 700 }, .area = 178212 },
+        .{ .weight = 400, .is_italic = false, .c = ' ', .width = 280, .box = .{ 0, 0, 0, 0 }, .area = 0 },
+        .{ .weight = 200, .is_italic = false, .c = 'A', .width = 460, .box = .{ 50, 0, 410, 700 }, .area = 60000 },
+        .{ .weight = 200, .is_italic = false, .c = 'B', .width = 430, .box = .{ 100, 0, 330, 500 }, .area = 86250 },
+        .{ .weight = 200, .is_italic = false, .c = 'C', .width = 860, .box = .{ 50, 0, 625, 700 }, .area = 81562 },
+        .{ .weight = 200, .is_italic = false, .c = ' ', .width = 230, .box = .{ 0, 0, 0, 0 }, .area = 0 },
+        .{ .weight = 300, .is_italic = false, .c = 'A', .width = 480, .box = .{ 50, 0, 430, 700 }, .area = 106700 },
+        .{ .weight = 300, .is_italic = false, .c = 'B', .width = 455, .box = .{ 100, 0, 355, 500 }, .area = 98750 },
+        .{ .weight = 300, .is_italic = false, .c = 'C', .width = 880, .box = .{ 50, 0, 657.5, 700 }, .area = 131387 },
+        .{ .weight = 300, .is_italic = false, .c = ' ', .width = 255, .box = .{ 0, 0, 0, 0 }, .area = 0 },
+        .{ .weight = 500, .is_italic = false, .c = 'A', .width = 510, .box = .{ 50, 0, 460, 700 }, .area = 182001 },
+        .{ .weight = 500, .is_italic = false, .c = 'B', .width = 500, .box = .{ 100, 0, 400, 500 }, .area = 121250 },
+        .{ .weight = 500, .is_italic = false, .c = 'C', .width = 910, .box = .{ 50, 0, 710, 700 }, .area = 212314 },
+        .{ .weight = 500, .is_italic = false, .c = ' ', .width = 300, .box = .{ 0, 0, 0, 0 }, .area = 0 },
+        .{ .weight = 700, .is_italic = false, .c = 'A', .width = 530.01, .box = .{ 50, 0, 480.01, 700 }, .area = 238004 },
+        .{ .weight = 700, .is_italic = false, .c = 'B', .width = 540, .box = .{ 100, 0, 440, 500 }, .area = 141251 },
+        .{ .weight = 700, .is_italic = false, .c = 'C', .width = 930.01, .box = .{ 50, 0, 750.01, 700 }, .area = 273316 },
+        .{ .weight = 700, .is_italic = false, .c = ' ', .width = 340, .box = .{ 0, 0, 0, 0 }, .area = 0 },
+        .{ .weight = 800, .is_italic = false, .c = 'A', .width = 575, .box = .{ 50, 0, 525, 700 }, .area = 268152 },
+        .{ .weight = 800, .is_italic = false, .c = 'B', .width = 555, .box = .{ 100, 0, 455, 500 }, .area = 148750 },
+        .{ .weight = 800, .is_italic = false, .c = 'C', .width = 975, .box = .{ 50, 0, 802.5, 700 }, .area = 305339 },
+        .{ .weight = 800, .is_italic = false, .c = ' ', .width = 355, .box = .{ 0, 0, 0, 0 }, .area = 0 },
+        .{ .weight = 900, .is_italic = false, .c = 'A', .width = 620, .box = .{ 50, 0, 570, 700 }, .area = 299200 },
+        .{ .weight = 900, .is_italic = false, .c = 'B', .width = 570, .box = .{ 100, 0, 470, 500 }, .area = 156250 },
+        .{ .weight = 900, .is_italic = false, .c = 'C', .width = 1020, .box = .{ 50, 0, 855, 700 }, .area = 338262 },
+        .{ .weight = 900, .is_italic = false, .c = ' ', .width = 370, .box = .{ 0, 0, 0, 0 }, .area = 0 },
+        .{ .weight = 400, .is_italic = true, .c = 'A', .width = 490, .box = .{ 50, 0, 580, 700 }, .area = 133000 },
+        .{ .weight = 400, .is_italic = true, .c = 'B', .width = 470, .box = .{ 100, 0, 470, 500 }, .area = 106250 },
+        .{ .weight = 400, .is_italic = true, .c = 'C', .width = 890, .box = .{ 50, 0, 725, 700 }, .area = 159562 },
+        .{ .weight = 400, .is_italic = true, .c = ' ', .width = 270, .box = .{ 0, 0, 0, 0 }, .area = 0 },
+        .{ .weight = 700, .is_italic = true, .c = 'A', .width = 511.2, .box = .{ 50, 0, 614.41, 700 }, .area = 216035 },
+        .{ .weight = 700, .is_italic = true, .c = 'B', .width = 525.6, .box = .{ 100, 0, 534.84, 500 }, .area = 134001 },
+        .{ .weight = 700, .is_italic = true, .c = 'C', .width = 911.2, .box = .{ 50, 0, 778.63, 700 }, .area = 249535 },
+        .{ .weight = 700, .is_italic = true, .c = ' ', .width = 325.6, .box = .{ 0, 0, 0, 0 }, .area = 0 },
+        .{ .weight = 900, .is_italic = true, .c = 'A', .width = 590, .box = .{ 50, 0, 710, 700 }, .area = 267000 },
+        .{ .weight = 900, .is_italic = true, .c = 'B', .width = 550, .box = .{ 100, 0, 571, 500 }, .area = 146137 },
+        .{ .weight = 900, .is_italic = true, .c = 'C', .width = 990, .box = .{ 50, 0, 875.5, 700 }, .area = 303534 },
+        .{ .weight = 900, .is_italic = true, .c = ' ', .width = 350, .box = .{ 0, 0, 0, 0 }, .area = 0 },
+    };
+    // Without this table the widths come from the outlines.
+    const without = try gpa.dupe(u8, vary_font);
+    defer gpa.free(without);
+    const record = std.mem.indexOf(u8, without, "HVAR").?;
+    without[record] = 'X';
+    var raster: Raster = .{};
+    defer raster.deinit(gpa);
+    for ([_][]const u8{ vary_font, without }) |data| for (all) |e| {
+        const f: TrueType = try .initLook(data, 0, .{ .weight = e.weight, .is_italic = e.is_italic });
+        const glyph = f.glyphIndex(e.c);
+        try testing.expectApproxEqAbs(e.width, f.advance(glyph), 0.51);
+        if (e.c == ' ') {
+            try expectEqual(null, try f.bounds(glyph));
+            continue;
+        }
+        const box = (try f.bounds(glyph)).?;
+        for (e.box, [_]f32{ box.x0, box.y0, box.x1, box.y1 }) |wanted, found| try testing.expectApproxEqAbs(wanted, found, 0.02);
+        try raster.reset(gpa, 125, 100);
+        try f.draw(glyph, .{ .xx = 0.125, .yy = -0.125, .dy = 90 }, &raster);
+        var ink: f32 = 0;
+        for (0..100) |y| {
+            var line: [125]u8 = undefined;
+            raster.coverage(y, &line);
+            for (line) |v| ink += @as(f32, @floatFromInt(v)) / 255 * 64;
+        }
+        try testing.expectApproxEqRel(e.area, ink, 0.01);
+    };
+    // There is nothing beyond the last ones, and the regular one is what is drawn if nothing is said.
+    const Case = struct { TrueType.Look, TrueType.Look };
+    for ([_]Case{
+        .{ .{ .weight = 1000 }, .{ .weight = 900 } },
+        .{ .{ .weight = 1 }, .{ .weight = 200 } },
+        .{ .{}, .{ .weight = 400 } },
+    }) |case| {
+        const a: TrueType = try .initLook(vary_font, 0, case[0]);
+        const b: TrueType = try .initLook(vary_font, 0, case[1]);
+        try testing.expectEqualDeep(try b.bounds(b.glyphIndex('C')), try a.bounds(a.glyphIndex('C')));
+    }
+}
+
+test "broken fonts that vary" {
+    const gpa = testing.allocator;
+    var random: std.Random.DefaultPrng = .init(1);
+    const r = random.random();
+    var raster: Raster = .{};
+    defer raster.deinit(gpa);
+    const data = try gpa.dupe(u8, vary_font);
+    defer gpa.free(data);
+    var ranges: [3][2]usize = undefined;
+    for (&ranges, [_][]const u8{ "gvar", "HVAR", "fvar" }) |*range, tag| {
+        const at = std.mem.indexOf(u8, vary_font, tag).?;
+        range.* = .{ std.mem.readInt(u32, vary_font[at + 8 ..][0..4], .big), std.mem.readInt(u32, vary_font[at + 12 ..][0..4], .big) };
+    }
+    for (0..3000) |i| {
+        @memcpy(data, vary_font);
+        const range = ranges[i % 3];
+        for (0..1 + i % 4) |_| data[range[0] + r.uintLessThan(usize, range[1])] = r.int(u8);
+        const f = TrueType.initLook(data, 0, .{ .weight = 650, .is_italic = true }) catch continue;
+        for (0..5) |glyph| {
+            _ = f.advance(@intCast(glyph));
+            _ = f.bounds(@intCast(glyph)) catch null;
+            try raster.reset(gpa, 100, 100);
+            f.draw(@intCast(glyph), .{ .xx = 0.1, .yy = -0.1, .dy = 80 }, &raster) catch {};
+        }
+    }
+    // Cut off anywhere.
+    for (0..200) |i| {
+        const f = TrueType.initLook(vary_font[0 .. vary_font.len * i / 200], 0, .{ .weight = 650 }) catch continue;
+        for (0..5) |glyph| _ = f.advance(@intCast(glyph));
+    }
+}
+
+test "the weights of a font that varies by name" {
+    var d: FontDir = try .init();
+    defer d.deinit();
+    try d.tmp.dir.writeFile(testing.io, .{ .sub_path = "v.ttf", .data = vary_font });
+    var headless: flitz.Headless = undefined;
+    try d.start(&headless);
+    defer flitz.deinit();
+    const f = &app.fonts;
+    var found: usize = 0;
+    for (try f.families()) |family| if (std.mem.startsWith(u8, family.name, "Outline Vary")) {
+        const names = [_][]const u8{ "Outline Vary", "Outline Vary Black", "Outline Vary Light" };
+        try expectText(names[found], family.name);
+        // The light and the black one have no bold one, as if they had their own files.
+        try expectEqual(found == 0, family.hasBold());
+        try expect(family.hasItalic());
+        found += 1;
+    };
+    try expectEqual(3, found);
+    const vary = (try f.get("Outline Vary")).?;
+    const light = (try f.get("outline vary light")).?;
+    const black = (try f.get("Outline Vary Black Italic")).?;
+    try expectEqual(vary.bold().italic(), (try f.get("Outline Vary Bold Italic")).?);
+    const Case = struct { flitz.Font, f32 };
+    // The widths of the letter B, which are also remembered for each.
+    for (0..2) |_| for ([_]Case{
+        .{ vary, 480 },
+        .{ vary.bold(), 540 },
+        .{ vary.italic(), 470 },
+        .{ vary.bold().italic(), 526 },
+        .{ light, 430 },
+        .{ light.bold(), 430 },
+        .{ black, 550 },
+    }) |case| try testing.expectApproxEqAbs(case[1], try f.width(case[0], 1000, "B"), 0.01);
+    const thin = try f.glyphBitmap(vary, 100, 'B', 0, 0);
+    const thick = try f.glyphBitmap(vary.bold(), 100, 'B', 0, 0);
+    try expectEqual(28, thin.width);
+    try expect(thin.width + 6 <= thick.width);
+    const name = try f.nameOf(testing.allocator, light.italic());
+    defer testing.allocator.free(name);
+    try expectText("Outline Vary Light Italic", name);
+    try expectText("Outline Vary Light", (try f.familyOf(light)).?.name);
+
+    // One that others fall back to.
+    try useFallback(&d, &.{"v.ttf"});
+    if (f.paths[1] == null or f.paths[2] == null or f.paths[3] == null) return error.SkipZigTest;
+    const regular: flitz.Font = .helvetica;
+    for ([_]flitz.Font{ regular, regular.bold(), regular.italic(), regular.bold().italic() }, [_]f32{ 500, 530, 490, 511 }) |font, width|
+        try testing.expectApproxEqAbs(width, try f.width(font, 1000, "\u{10fff3}"), 0.01);
 }
 
 test "broken PostScript outlines" {

@@ -249,8 +249,8 @@ topics.least_per_line = 3;
 
 - Each child is as wide as it measures, with its label, and all in a line are as high as the highest. Their order is the one of the
   tab key. Hidden ones take no room.
-- Its height follows from its width. In a layout it gets that height by itself, what is below moves, and a window becomes higher if there
-  is no room. Making it wider does not make the window lower again, but then the user can do that.
+- Its height follows from its width. In a layout it gets that height by itself before anything is drawn, what is below moves, and a
+  window becomes higher if there is no room. Other widgets can do that with `flitz.layout.LateHeight`. Making it wider does not make the window lower again, but then the user can do that.
 - It asks for the width of the widest child, or of `least_per_line` of them, and a window with a layout cannot get narrower than that.
   So something else in the window, or `wanted.w`, which is then the least width, has to make it wide enough at the start.
 - If there may be more than fit in the window put it into a `ScrollGroup` that has `area.horizontal = .never`.
@@ -630,6 +630,10 @@ view.marking = true;
 view.proportion = 3.0 / 2.0; // Or null for any.
 ...
 if (try view.cropped(gpa)) |part| view.setImage(part); // With flitz.app.gpa, as it belongs to the view then.
+...
+const part = try view.cropped(gpa) orelse return; // As it is turned now, and all of it if nothing is marked.
+defer part.deinit(gpa);
+const bytes = try flitz.png.encodeImage(gpa, part); // The contents of a PNG file.
 ```
 
 - What is marked can be moved, and changed at its edges and corners. A click beside it marks nothing. The escape key ends dragging and
@@ -1044,7 +1048,9 @@ See examples/loop.zig.
 ## Fonts
 
 Fonts are read without other libraries: TrueType and PostScript outlines (.ttf, .otf) and collections of
-them (.ttc), as they are, without hinting. A variable font has its default look; those with
+them (.ttc), as they are, without hinting. A font that has all its weights in one file is listed as if each had
+its own: "Roboto" with a bold style, and "Roboto Light" and the others that it has a name for. The italic one is taken from
+the same file if it is there. Other widths are not listed, kerning is that of the usual weight, and those with
 PostScript outlines (CFF2) are not read.
 
 Styles use the twelve fonts in `flitz.Font`, or any other that is installed:
@@ -1066,8 +1072,7 @@ that is installed for the system or the user. Well known ones such as Noto and t
 and macOS go first (src/Fallback.zig has the list). Chinese, Japanese and Korean share characters that look
 a bit different in each; the language in LC_ALL, LC_CTYPE or LANG decides, except on Windows.
 Bold and italic text takes the bold or italic font of the same family, if that is installed and has the character. If not,
-the regular one is drawn, as for all styles that are missing; many Chinese and Japanese fonts have no italic one. Fonts that can vary are only
-drawn as they are by default.
+the regular one is drawn, as for all styles that are missing; many Chinese and Japanese fonts have no italic one.
 The files are only looked at when such a character is first needed. Those that are used are then
 kept in memory, and the large ones have 10 to 20 MB.
 
@@ -1495,7 +1500,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - AnsiWidget shows Hebrew and Arabic in the order in which they are stored.
 - Dividing lines in Thai and other languages that have no spaces and need a dictionary for that, and hyphens.
   A double click on Chinese or Japanese text selects all of it up to the next space.
-- The weights of fonts that can vary, which have all of them in one file.
+- Fonts that can vary and have PostScript outlines (CFF2), and the other widths of those that are read.
 - Emoji that consist of several characters in AnsiWidget, and fonts that have emoji as SVG pictures.
 
 Left out on purpose: SystemMenuBar, which only does something on macOS and is

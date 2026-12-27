@@ -427,7 +427,7 @@ pub const Fonts = struct {
             error.OutOfMemory => return error.OutOfMemory,
             else => return false,
         };
-        const font = TrueType.init(bytes, place.index) catch {
+        const font = TrueType.initLook(bytes, place.index, place.look) catch {
             f.gpa.free(bytes);
             return false;
         };
@@ -502,7 +502,7 @@ pub const Fonts = struct {
         if (own.style == style) return regular;
         for (try f.families()) |family| if (std.mem.eql(u8, family.name, own.name)) {
             const other = family.styles[style] orelse return null;
-            const i = try f.fallback.addStyled(other.path, other.index) orelse return null;
+            const i = try f.fallback.addStyled(other) orelse return null;
             return std.math.cast(u15, f.faces.len + f.fallback.sources.items.len + i) orelse null;
         };
         return null;

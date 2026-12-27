@@ -5,7 +5,7 @@
 
 //! Shows a picture, which can be a file: zig build run-viewer -- photo.jpg
 //! The mouse wheel with ctrl makes it larger, a double click shows all of it, and dragging moves it. It can be turned, and
-//! cropped to what is marked. The file stays as it is.
+//! cropped to what is marked. Saving writes what is marked, or else all of it, to a new PNG file.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -90,6 +90,25 @@ fn crop(w: *flitz.Widget, data: ?*anyopaque) void {
     showSize(w, data);
 }
 
+fn save(_: *flitz.Widget, _: ?*anyopaque) void {
+    ask() catch |err| flitz.app.fail(err);
+}
+fn ask() flitz.app.Error!void {
+    const gpa = flitz.app.gpa;
+    const picture = try view.cropped(gpa) orelse return;
+    defer picture.deinit(gpa);
+    const result = try flitz.FileChooser.ask(if (view.marked == null) "Save the picture" else "Save what is marked", .{
+        .kind = .save,
+        .name = "picture.png",
+        .filters = &.{.{ .label = "PNG pictures", .pattern = "*.png" }},
+    }) orelse return;
+    defer result.deinit();
+    const bytes = try flitz.png.encodeImage(gpa, picture);
+    defer gpa.free(bytes);
+    std.Io.Dir.cwd().writeFile(flitz.app.io, .{ .sub_path = result.path(), .data = bytes }) catch |err|
+        return flitz.dialog.alert("{s} cannot be written: {s}", .{ result.path(), @errorName(err) });
+}
+
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
     defer flitz.deinit();
@@ -106,6 +125,8 @@ pub fn main(process: std.process.Init) !void {
     marks.widget.setCallback(setMarking, null);
     crops = try .create(g, .{}, "&Crop");
     crops.widget.setCallback(crop, null);
+    const saves: *flitz.Button = try .create(g, .{}, "&Save…");
+    saves.widget.setCallback(save, null);
     view = try .create(g, .{}, "");
     // For the size of what is marked.
     view.group.widget.when.changed = true;
@@ -125,7 +146,7 @@ pub fn main(process: std.process.Init) !void {
     } else view.setImage(try landscape(gpa));
 
     try g.setLayout(column(&.{
-        fixed(row(&.{ fixed(sizes), fixed(turns), fixed(marks), fixed(crops), grow(space), fixed(status) })),
+        fixed(row(&.{ fixed(sizes), fixed(turns), fixed(marks), fixed(crops), fixed(saves), grow(space), fixed(status) })),
         grow(view),
     }), .{ .border = 8 });
     showSize(shown, null);

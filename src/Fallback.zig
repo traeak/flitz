@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const FontList = @import("FontList.zig");
 const TrueType = @import("TrueType.zig");
 const Fallback = @This();
 
@@ -23,6 +24,7 @@ const Source = struct {
     path: []u8,
     /// Of the font, in files with several.
     index: u32 = 0,
+    look: TrueType.Look = .{},
     rank: u32 = 0,
     /// Null until the file was looked at. Empty if it cannot be used.
     coverage: ?[]TrueType.Range = null,
@@ -198,12 +200,14 @@ pub const Found = struct {
 };
 
 /// Loads a font that find() does not look at, and returns its number in `styled`. Null if it is broken.
-pub fn addStyled(f: *Fallback, path: []const u8, index: u32) error{OutOfMemory}!?usize {
-    for (f.styled.items, 0..) |s, i| if (s.index == index and std.mem.eql(u8, s.path, path)) return i;
+pub fn addStyled(f: *Fallback, place: FontList.Place) error{OutOfMemory}!?usize {
+    for (f.styled.items, 0..) |s, i| {
+        if (s.index == place.index and std.meta.eql(s.look, place.look) and std.mem.eql(u8, s.path, place.path)) return i;
+    }
     try f.styled.ensureUnusedCapacity(f.gpa, 1);
     const s = try f.gpa.create(Source);
     errdefer f.gpa.destroy(s);
-    s.* = .{ .path = try f.gpa.dupe(u8, path), .index = index };
+    s.* = .{ .path = try f.gpa.dupe(u8, place.path), .index = place.index, .look = place.look };
     errdefer f.gpa.free(s.path);
     f.load(s) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -346,6 +350,6 @@ fn examine(f: *Fallback, s: *Source) ![]TrueType.Range {
 fn load(f: *Fallback, s: *Source) !void {
     const bytes = try std.Io.Dir.cwd().readFileAlloc(f.io, s.path, f.gpa, .limited(256 << 20));
     errdefer f.gpa.free(bytes);
-    s.font = try .init(bytes, s.index);
+    s.font = try .initLook(bytes, s.index, s.look);
     s.bytes = bytes;
 }
