@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -502,6 +502,45 @@ if (t.value()) |time| ...; // Null while the text is no time, or not within the 
 - `Time.now` is in UTC in the same places as `Date.today`.
 
 See examples/dates.zig.
+
+## Appointments
+
+A `Planner` shows one or more days beside each other with the hours down the side, and what is to happen in them. FLTK 2 has
+nothing like it. The program keeps the entries, in any order, and the planner asks for them:
+
+```zig
+fn count(context: *anyopaque) usize { ... }
+fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!flitz.Planner.Entry {
+    return .{ .start = list[i].start, .end = list[i].end, .name = list[i].name, .color = list[i].color };
+}
+fn change(context: *anyopaque, i: usize, start: flitz.Moment, end: flitz.Moment) error{OutOfMemory}!?usize {
+    list[i].start = start;
+    list[i].end = end;
+    return i; // Its number now, or null if it has to stay where it was.
+}
+...
+const p: *flitz.Planner = try .create(&window.group, .{}, "");
+p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .change = change } });
+```
+
+- A `Moment` is a `Date` with a `Time`. An entry can go over midnight, and is then seen in both days. Those at the same time are
+  beside each other.
+- With `change` the user can drag an entry elsewhere, also to another day, and drag its upper or lower edge. With `add` they can
+  drag over an empty place or double click there, with `remove` the Delete key works, and with `rename` F2, or typing the name
+  of a new one. What the source does not have the user cannot do, and an entry can be `read_only`.
+- The program hears of a change once, when the mouse button goes up. The escape key ends the dragging before that. Times go
+  to multiples of `step`, which is 15 minutes. Near the upper and lower edge it scrolls.
+- The arrow keys go to other entries. With alt they move the current one by a step or a day, and with alt and shift they
+  move its end. Insert adds one behind it, and page up and down show other days.
+- `days` is how many are shown. With 7 it is a week that begins with `Calendar.first_day`. `showDay`, `turn`, `showTime` and `show`
+  go to a day, a time or an entry.
+- `work_start` and `work_end` are for the lighter part of the day, where it begins. `hour_height` follows the font, unless it is
+  set.
+- Call `entriesChanged` when the program has changed them. It then asks for all entries once. After that it only asks for those
+  that it draws, so scrolling costs the same however many there are.
+- The callback comes for each of these, see `reason`. The names of the days are those of the `Calendar`.
+
+See examples/planner.zig.
 
 ## Nine patch images
 
@@ -1503,7 +1542,8 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, GpuView, ProgressBar, Meter, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
+  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, Planner, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
+- In a `Planner`: entries for whole days in a row of their own, those that repeat, and time zones.
 - Images in other formats, such as WebP, TIFF and SVG.
 - The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

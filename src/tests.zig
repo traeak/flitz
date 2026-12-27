@@ -1506,6 +1506,9 @@ fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool },
     const font_list: *flitz.FontChooser = try .create(g, .{}, "");
     const date: *flitz.DateInput = try .create(g, .{}, "Date:");
     const dates: *flitz.DateInput = try .createPeriod(g, .{}, "Dates:");
+    const planner: *flitz.Planner = try .create(g, .{}, "");
+    // Else the line for it may move meanwhile.
+    planner.now = .{ .date = planner.first, .time = .{ .hour = 10 } };
     const time: *flitz.TimeInput = try .create(g, .{}, "Time:");
     const keys: *flitz.ShortcutInput = try .create(g, .{}, "Keys:");
     keys.setValue(.{ .key = .f5 });
@@ -1562,6 +1565,7 @@ fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool },
         fixed(colors),
         fixed(calendar),
         fixed(dates),
+        fixed(planner),
         fixed(font_list),
         fixed(date),
         fixed(time),
@@ -7546,6 +7550,508 @@ fn answerDate(_: ?*anyopaque) void {
         .close => a.window.hide(),
         .gone => a.input.group.widget.destroy(),
     }
+}
+
+fn momentOf(d: i32, text: []const u8) flitz.Moment {
+    return .{ .date = day(2026, 12, d), .time = timeOf(text) };
+}
+
+const PlannerTest = struct {
+    const Planner = flitz.Planner;
+    const Kept = struct { start: flitz.Moment, end: flitz.Moment, name: []const u8 = "", read_only: bool = false };
+
+    s: Setup,
+    window: *flitz.Window,
+    p: *Planner,
+    list: std.ArrayList(Kept) = .empty,
+    names: std.heap.ArenaAllocator,
+    asked: usize = 0,
+    refuses: bool = false,
+    reasons: std.ArrayList(Planner.Reason) = .empty,
+
+    fn from(context: *anyopaque) *PlannerTest {
+        return @ptrCast(@alignCast(context));
+    }
+    fn count(context: *anyopaque) usize {
+        return from(context).list.items.len;
+    }
+    fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!Planner.Entry {
+        const x = from(context);
+        x.asked += 1;
+        const k = x.list.items[i];
+        return .{ .start = k.start, .end = k.end, .name = k.name, .read_only = k.read_only };
+    }
+    fn add(context: *anyopaque, start: flitz.Moment, end: flitz.Moment) error{OutOfMemory}!?usize {
+        const x = from(context);
+        if (x.refuses) return null;
+        // At the front, so that all others get another number.
+        try x.list.insert(testing.allocator, 0, .{ .start = start, .end = end });
+        return 0;
+    }
+    fn change(context: *anyopaque, i: usize, start: flitz.Moment, end: flitz.Moment) error{OutOfMemory}!?usize {
+        const x = from(context);
+        if (x.refuses) return null;
+        var k = x.list.orderedRemove(i);
+        k.start = start;
+        k.end = end;
+        try x.list.append(testing.allocator, k);
+        return x.list.items.len - 1;
+    }
+    fn remove(context: *anyopaque, i: usize) error{OutOfMemory}!bool {
+        const x = from(context);
+        if (x.refuses) return false;
+        _ = x.list.orderedRemove(i);
+        return true;
+    }
+    fn rename(context: *anyopaque, i: usize, name: []const u8) error{OutOfMemory}!bool {
+        const x = from(context);
+        if (name.len == 0) return false;
+        x.list.items[i].name = try x.names.allocator().dupe(u8, name);
+        return true;
+    }
+    fn told(_: *flitz.Widget, data: ?*anyopaque) void {
+        const x = from(data.?);
+        x.reasons.append(testing.allocator, x.p.reason) catch unreachable;
+    }
+    const all: Planner.Source.VTable = .{ .count = count, .entry = entry, .add = add, .change = change, .remove = remove, .rename = rename };
+    const fixed_ones: Planner.Source.VTable = .{ .count = count, .entry = entry };
+
+    /// The week from the 21st to the 27th of December 2026, with 40 pixels for an hour, from 8 o'clock on.
+    fn begin(x: *PlannerTest, can_change: bool) !void {
+        x.* = .{ .s = undefined, .window = undefined, .p = undefined, .names = .init(testing.allocator) };
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.window = try .create(800, 400, "test");
+        errdefer x.window.destroy();
+        x.p = try .create(&x.window.group, .init(0, 0, 800, 400), "");
+        x.p.hour_height = 40;
+        x.p.now = momentOf(23, "11:20");
+        x.p.showDay(day(2026, 12, 23));
+        x.p.group.widget.setCallback(told, x);
+        x.p.setSource(.{ .context = x, .vtable = if (can_change) &all else &fixed_ones });
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+    }
+    fn finish(x: *PlannerTest) void {
+        x.window.destroy();
+        flitz.deinit();
+        x.list.deinit(testing.allocator);
+        x.reasons.deinit(testing.allocator);
+        x.names.deinit();
+    }
+    fn put(x: *PlannerTest, d: i32, start: []const u8, d2: i32, stop: []const u8, name: []const u8) !void {
+        try x.list.append(testing.allocator, .{ .start = momentOf(d, start), .end = momentOf(d2, stop), .name = name });
+        x.p.entriesChanged();
+        try app.check();
+    }
+    /// The middle of a day, or near one of its sides, at a time.
+    fn at(x: *PlannerTest, d: i32, text: []const u8) [2]i32 {
+        const r = x.p.columnRect(d - x.p.first.day);
+        return .{ r.centerX(), x.p.yOf(timeOf(text).number()) };
+    }
+    fn expectTimes(x: *PlannerTest, i: usize, a: flitz.Moment, b: flitz.Moment) !void {
+        try expectEqual(a, x.list.items[i].start);
+        try expectEqual(b, x.list.items[i].end);
+    }
+    fn expectReasons(x: *PlannerTest, wanted: []const Planner.Reason) !void {
+        try testing.expectEqualSlices(Planner.Reason, wanted, x.reasons.items);
+        x.reasons.clearRetainingCapacity();
+    }
+    fn drag(x: *PlannerTest, a: [2]i32, b: [2]i32) !void {
+        try holdTo(&x.s, x.window, a, b);
+        try mouse(&x.s, x.window, b[0], b[1], false);
+    }
+    fn key(x: *PlannerTest, k: flitz.event.Key, modifiers: flitz.event.Modifiers) !void {
+        try hold(&x.s, x.window, k, modifiers);
+    }
+};
+
+test "where the entries of a planner are" {
+    var x: PlannerTest = undefined;
+    try x.begin(false);
+    defer x.finish();
+    const p = x.p;
+    try expectEqual(day(2026, 12, 21), p.first);
+    try expectEqual(day(2026, 12, 27), p.shownDays().last);
+    // It begins with the work.
+    try expectEqual(8 * 40, p.area.y);
+    try x.put(21, "09:00", 21, "10:00", "a");
+    try x.put(21, "09:30", 21, "11:00", "b");
+    try x.put(21, "10:00", 21, "10:30", "c");
+    try x.put(21, "11:00", 21, "12:00", "d");
+    try x.put(22, "15:00", 23, "02:00", "e");
+    try x.put(24, "23:00", 25, "00:00", "f");
+    try x.put(20, "22:00", 21, "01:00", "g");
+    try x.put(28, "09:00", 28, "10:00", "h");
+    try x.put(26, "09:00", 26, "09:00", "i");
+    const day_rect = p.columnRect(0);
+    const a = p.entryRect(0).?;
+    const b = p.entryRect(1).?;
+    const c = p.entryRect(2).?;
+    const d = p.entryRect(3).?;
+    try expectEqual(p.area.view.y + 40, a.y);
+    try expectEqual(39, a.h);
+    // The first and the third one share a place beside the second one, and what comes after all of them has all the room.
+    try expect(a.right() < b.x and a.x == c.x and a.w == c.w and c.right() < b.x);
+    try expect(a.w + b.w < d.w and d.x == a.x and d.right() < day_rect.right());
+    try expect(day_rect.x < a.x and b.right() < day_rect.right());
+    // Over midnight there are two, but not if it ends there. Those of other weeks are not there.
+    var n: [9]usize = @splat(0);
+    for (p.pieces.items) |piece| n[piece.entry] += 1;
+    try testing.expectEqualSlices(usize, &.{ 1, 1, 1, 1, 2, 1, 1, 0, 1 }, &n);
+    try expectEqual(null, p.entryRect(7));
+    // Nor is one that ends when the first day begins.
+    try x.put(20, "22:00", 21, "00:00", "j");
+    try expectEqual(null, p.entryRect(9));
+    // Something without a length has room for its name.
+    try expect(p.sizes.line <= p.entryRect(8).?.h);
+    try expectEqual(8, p.entryAtPlace(p.entryRect(8).?.centerX(), p.entryRect(8).?.centerY()).?);
+    // What is drawn is what is clicked.
+    for ([_]usize{ 0, 1, 2, 3, 4 }) |i| {
+        // The last one goes on below what is seen.
+        const r = p.entryRect(i).?.intersect(p.area.view);
+        try expectEqual(i, p.entryAtPlace(r.x, r.y).?);
+        try expectEqual(i, p.entryAtPlace(r.right() - 1, r.bottom() - 1).?);
+        try expect(p.entryAtPlace(r.x - 1, r.y) != i and p.entryAtPlace(r.right(), r.y) != i);
+        try expect(!std.meta.eql(x.window.surface.at(@intCast(r.x), @intCast(r.y + 5)), x.window.surface.at(@intCast(p.columnRect(6).centerX()), @intCast(r.y + 5))));
+    }
+    // The name of one that begins further up is still seen.
+    p.hour_height = 80;
+    p.showTime(timeOf("16:30"));
+    try app.check();
+    const ink = struct {
+        fn ink(window: *flitz.Window, area: flitz.Rectangle) usize {
+            var dark: usize = 0;
+            for (0..@intCast(area.h)) |dy| for (0..@intCast(area.w)) |dx| {
+                const v: u32 = @bitCast(window.surface.at(@as(u32, @intCast(area.x)) + @as(u32, @intCast(dx)), @as(u32, @intCast(area.y)) + @as(u32, @intCast(dy))));
+                dark += @intFromBool(v & 0xff < 0x60);
+            };
+            return dark;
+        }
+    }.ink;
+    const night = p.columnRect(1);
+    try expect(p.entryRect(4).?.y < night.y);
+    try expect(0 < ink(x.window, .init(night.x + 8, night.y, night.w - 20, p.sizes.line + 2)));
+    try expectEqual(0, ink(x.window, .init(night.x + 8, night.y + 60, night.w - 20, 30)));
+    p.hour_height = 40;
+    p.showTime(timeOf("08:00"));
+    try app.check();
+    // Scrolling asks only for those that are seen, and it does not go through all of them.
+    // Many are further up, in the same week.
+    for (0..500) |_| try x.list.append(testing.allocator, .{ .start = momentOf(22, "04:00"), .end = momentOf(22, "05:00") });
+    p.entriesChanged();
+    try app.check();
+    x.asked = 0;
+    try wheel(&x.s, x.window, 400, 200, 1);
+    try expect(8 * 40 < p.area.y);
+    try expect(x.asked < 12);
+
+    // The same from right to left. The hours are at the right.
+    p.showTime(timeOf("08:00"));
+    app.setRightToLeft(true);
+    defer app.setRightToLeft(false);
+    try app.check();
+    const monday = p.columnRect(0);
+    try expect(p.columnRect(1).right() <= monday.x and monday.right() + p.sizes.side == p.area.view.right());
+    try expect(p.entryRect(1).?.right() < p.entryRect(0).?.x);
+    const r = p.entryRect(3).?;
+    try expectEqual(3, p.entryAtPlace(r.centerX(), r.centerY()).?);
+    try expect(p.area.vertical_bar.slider.widget.rect.x < p.area.view.x);
+
+    // Any size works, and any number of days.
+    for ([_]u8{ 0, 1, 3, 31 }) |days| {
+        p.days = days;
+        p.group.widget.relayout();
+        for ([_][2]i32{ .{ 0, 0 }, .{ 3, 3 }, .{ 40, 30 }, .{ 100, 60 }, .{ 800, 400 } }) |size| {
+            p.group.widget.resize(.init(0, 0, size[0], size[1]));
+            p.group.widget.redraw();
+            try app.check();
+        }
+    }
+    p.days = 7;
+    p.showDay(day(9999, 12, 31));
+    try app.check();
+    p.turn(1);
+    try expectEqual(day(9999, 12, 25), p.first);
+    p.showDay(day(1, 1, 1));
+    p.turn(-1);
+    try expectEqual(day(1, 1, 1), p.first);
+    // One day follows any other, and is only changed if it is not shown.
+    p.days = 3;
+    p.showDay(day(2026, 12, 23));
+    p.showDay(day(2026, 12, 25));
+    try expectEqual(day(2026, 12, 23), p.first);
+}
+
+test "moving and adding with the mouse in a planner" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    try x.put(22, "10:10", 22, "11:10", "a");
+    // To the next day, where it begins at a multiple of 15 minutes. The program hears of it once.
+    try holdTo(&x.s, x.window, x.at(22, "10:40"), x.at(23, "12:42"));
+    try expectEqual(.move, x.s.headless.cursor);
+    try x.expectTimes(0, momentOf(22, "10:10"), momentOf(22, "11:10"));
+    try x.expectReasons(&.{.selected});
+    const to = x.at(23, "12:42");
+    // It is seen there already.
+    const plain = x.window.surface.at(@intCast(x.at(24, "12:42")[0]), @intCast(to[1]));
+    try expect(!std.meta.eql(plain, x.window.surface.at(@intCast(p.columnRect(2).x + 3), @intCast(to[1]))));
+    try mouse(&x.s, x.window, to[0], to[1], false);
+    try x.expectTimes(0, momentOf(23, "12:15"), momentOf(23, "13:15"));
+    try x.expectReasons(&.{.changed});
+    try expectEqual(0, p.current.?);
+    try expect(x.s.headless.cursor != .move);
+
+    // The edges.
+    const top = x.at(23, "12:15");
+    try moveTo(&x.s, x.window, top[0], top[1] + 1);
+    try expectEqual(.ns, x.s.headless.cursor);
+    try moveTo(&x.s, x.window, top[0], x.at(23, "12:45")[1]);
+    try expect(x.s.headless.cursor != .ns);
+    try x.drag(.{ top[0], top[1] + 1 }, x.at(23, "11:31"));
+    try x.expectTimes(0, momentOf(23, "11:30"), momentOf(23, "13:15"));
+    const bottom = x.at(23, "13:15");
+    try x.drag(.{ bottom[0], bottom[1] - 3 }, x.at(23, "14:29"));
+    try x.expectTimes(0, momentOf(23, "11:30"), momentOf(23, "14:30"));
+    // It does not get shorter than a step, from either end.
+    const upper = x.at(23, "11:30");
+    try x.drag(.{ upper[0], upper[1] + 1 }, x.at(23, "16:00"));
+    try x.expectTimes(0, momentOf(23, "14:15"), momentOf(23, "14:30"));
+    try x.drag(.{ upper[0], x.at(23, "14:15")[1] + 1 }, x.at(23, "11:31"));
+    try x.expectTimes(0, momentOf(23, "11:30"), momentOf(23, "14:30"));
+    try x.drag(.{ bottom[0], x.at(23, "14:30")[1] - 3 }, x.at(23, "09:00"));
+    try x.expectTimes(0, momentOf(23, "11:30"), momentOf(23, "11:45"));
+    try x.expectReasons(&.{ .changed, .changed, .changed, .changed, .changed });
+    // A click changes nothing, nor does going back to where it was.
+    try single(&x.s, x.window, x.at(23, "11:37")[0], x.at(23, "11:37")[1], .{});
+    try app.check();
+    const middle = x.at(23, "11:37");
+    try holdTo(&x.s, x.window, middle, x.at(24, "13:00"));
+    try moveTo(&x.s, x.window, middle[0], middle[1]);
+    try mouse(&x.s, x.window, middle[0], middle[1], false);
+    try x.expectReasons(&.{});
+    // The escape key, after which the mouse does nothing more.
+    try holdTo(&x.s, x.window, middle, x.at(24, "13:00"));
+    try x.key(.escape, .{});
+    try expectEqual(null, p.offered);
+    try moveTo(&x.s, x.window, middle[0], middle[1] + 50);
+    try mouse(&x.s, x.window, middle[0], middle[1] + 50, false);
+    try x.expectTimes(0, momentOf(23, "11:30"), momentOf(23, "11:45"));
+    try x.expectReasons(&.{});
+    // The program may refuse it.
+    x.refuses = true;
+    try x.drag(middle, x.at(24, "13:00"));
+    try x.expectTimes(0, momentOf(23, "11:30"), momentOf(23, "11:45"));
+    x.refuses = false;
+    x.list.items[0].read_only = true;
+    try x.drag(middle, x.at(24, "13:00"));
+    try x.expectTimes(0, momentOf(23, "11:30"), momentOf(23, "11:45"));
+    x.list.items[0].read_only = false;
+    try x.expectReasons(&.{});
+
+    // Dragging where there is nothing adds one, whose name can be typed at once.
+    try x.drag(x.at(25, "09:05"), x.at(25, "10:20"));
+    try x.expectTimes(0, momentOf(25, "09:00"), momentOf(25, "10:30"));
+    try x.expectReasons(&.{ .selected, .added });
+    try expectEqual(0, p.current.?);
+    try typeText(&x.s, x.window, "New one");
+    try press(&x.s, x.window, .enter, "");
+    try expectText("New one", x.list.items[0].name);
+    try expect(p.group.widget.isFocused());
+    // Upwards, with a name that is not kept.
+    try x.drag(x.at(26, "12:05"), x.at(26, "10:20"));
+    try x.expectTimes(0, momentOf(26, "10:15"), momentOf(26, "12:15"));
+    try typeText(&x.s, x.window, "x");
+    try press(&x.s, x.window, .escape, "");
+    try expectText("", x.list.items[0].name);
+    // A click elsewhere keeps it.
+    try expect(try p.startRename(0));
+    try typeText(&x.s, x.window, "Kept");
+    const free = x.at(27, "09:05");
+    try single(&x.s, x.window, free[0], free[1], .{});
+    try app.check();
+    try expectText("Kept", x.list.items[0].name);
+    try expectEqual(null, p.renaming);
+    // A double click adds one of the usual length, one click does not.
+    try expectEqual(3, x.list.items.len);
+    try mouse(&x.s, x.window, free[0], free[1], true);
+    try mouse(&x.s, x.window, free[0], free[1], false);
+    try expectEqual(4, x.list.items.len);
+    try x.expectTimes(0, momentOf(27, "09:00"), momentOf(27, "10:00"));
+    try press(&x.s, x.window, .escape, "");
+    // On an entry it tells the program.
+    x.reasons.clearRetainingCapacity();
+    const old = x.at(25, "10:00");
+    try single(&x.s, x.window, old[0], old[1], .{});
+    try mouse(&x.s, x.window, old[0], old[1], true);
+    try mouse(&x.s, x.window, old[0], old[1], false);
+    try x.expectReasons(&.{ .selected, .activated });
+    // Two clicks are no double click if the first one was for something else.
+    try single(&x.s, x.window, old[0], old[1], .{});
+    x.p.setCurrent(1);
+    try mouse(&x.s, x.window, old[0], old[1], true);
+    try mouse(&x.s, x.window, old[0], old[1], false);
+    try x.expectReasons(&.{.selected});
+    try expectEqual(4, x.list.items.len);
+    // Not over the hours at the side.
+    try x.drag(.{ p.area.view.x + 5, free[1] }, .{ p.area.view.x + 5, free[1] + 50 });
+    try expectEqual(4, x.list.items.len);
+
+    // Near the lower edge it scrolls, to the end of the day.
+    const low = [2]i32{ old[0], p.area.view.bottom() - 2 };
+    try holdTo(&x.s, x.window, old, low);
+    const deadline = app.now() + 5 * std.time.ns_per_s;
+    while (p.area.y + p.area.view.h < p.area.content.h and app.now() < deadline) try app.wait(0.05);
+    try expectEqual(p.area.content.h, p.area.y + p.area.view.h);
+    const last = p.offered.?;
+    try mouse(&x.s, x.window, low[0], low[1], false);
+    try expect(momentOf(25, "21:00").number() < last.start and last.start < momentOf(26, "00:00").number());
+    try expectEqual(last.start, x.list.items[3].start.number());
+    // An end can go to midnight, which is the start of the next day.
+    try x.put(27, "22:00", 27, "22:30", "late");
+    const late = x.at(27, "22:30");
+    try x.drag(.{ late[0], late[1] - 3 }, .{ late[0], 399 });
+    try x.expectTimes(x.list.items.len - 1, momentOf(27, "22:00"), momentOf(28, "00:00"));
+    try expectEqual(x.list.items.len - 1, p.current.?);
+}
+
+test "a planner whose source cannot do much" {
+    var x: PlannerTest = undefined;
+    try x.begin(false);
+    defer x.finish();
+    try x.put(22, "10:00", 22, "11:00", "a");
+    try x.drag(x.at(22, "10:30"), x.at(23, "12:30"));
+    try x.drag(x.at(24, "10:30"), x.at(24, "12:30"));
+    try expectEqual(1, x.list.items.len);
+    try x.expectTimes(0, momentOf(22, "10:00"), momentOf(22, "11:00"));
+    try x.expectReasons(&.{ .selected, .selected });
+    const top = x.at(22, "10:00");
+    try moveTo(&x.s, x.window, top[0], top[1] + 1);
+    try expect(x.s.headless.cursor != .ns);
+    x.p.setCurrent(0);
+    for ([_]flitz.event.Key{ .delete, .insert, .f2, .down }, [_]bool{ false, false, false, true }) |key, alt| try x.key(key, .{ .alt = alt });
+    try expectEqual(1, x.list.items.len);
+    try expectEqual(null, x.p.renaming);
+    try x.expectReasons(&.{});
+    x.p.setSource(null);
+    try app.check();
+    try x.key(.down, .{});
+}
+
+test "the keys of a planner" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    try x.put(21, "09:00", 21, "10:00", "a");
+    try x.put(21, "14:00", 21, "15:00", "b");
+    try x.put(23, "15:00", 23, "16:00", "c");
+    try x.put(23, "08:00", 23, "09:00", "d");
+    try x.put(25, "20:00", 26, "03:00", "e");
+    _ = p.group.widget.takeFocus();
+    // Up and down go by the time, and the others to the nearest one of another day.
+    for ([_]flitz.event.Key{ .down, .down, .right, .up, .left, .right, .right, .right, .down, .up, .home, .end }, [_]usize{ 0, 1, 2, 3, 0, 3, 4, 4, 4, 2, 0, 4 }, 0..) |key, wanted, i| {
+        errdefer std.debug.print("key {d}\n", .{i});
+        try x.key(key, .{});
+        try expectEqual(wanted, p.current.?);
+        const r = p.entryRect(wanted).?;
+        try expect(p.area.view.y <= r.y and r.y < p.area.view.bottom());
+    }
+    x.reasons.clearRetainingCapacity();
+    // Moving it. It gets the last number, see change().
+    p.setCurrent(0);
+    try x.key(.down, .{ .alt = true });
+    try expectEqual(4, p.current.?);
+    try x.expectTimes(4, momentOf(21, "09:15"), momentOf(21, "10:15"));
+    try x.key(.down, .{ .alt = true, .shift = true });
+    try x.key(.right, .{ .alt = true });
+    try x.expectTimes(4, momentOf(22, "09:15"), momentOf(22, "10:30"));
+    for (0..9) |_| try x.key(.up, .{ .alt = true, .shift = true });
+    try x.expectTimes(4, momentOf(22, "09:15"), momentOf(22, "09:30"));
+    // Into the week before, which is then shown.
+    try x.key(.left, .{ .alt = true });
+    try x.key(.left, .{ .alt = true });
+    try expectEqual(day(2026, 12, 14), p.first);
+    try x.expectTimes(4, momentOf(20, "09:15"), momentOf(20, "09:30"));
+    x.reasons.clearRetainingCapacity();
+    try x.key(.page_down, .{});
+    try expectEqual(day(2026, 12, 21), p.first);
+    try x.expectReasons(&.{.turned});
+    // Adding behind the current one, or where the work begins.
+    p.setCurrent(0);
+    try x.key(.insert, .{});
+    try x.expectTimes(0, momentOf(21, "15:00"), momentOf(21, "16:00"));
+    try expect(p.renaming != null);
+    try press(&x.s, x.window, .escape, "");
+    p.setCurrent(null);
+    try x.key(.insert, .{});
+    try x.expectTimes(0, momentOf(21, "08:00"), momentOf(21, "09:00"));
+    try press(&x.s, x.window, .escape, "");
+    x.reasons.clearRetainingCapacity();
+    try x.key(.delete, .{});
+    try expectEqual(null, p.current);
+    try expectEqual(6, x.list.items.len);
+    try x.expectReasons(&.{.removed});
+    try x.key(.delete, .{});
+    try expectEqual(6, x.list.items.len);
+    // Renaming.
+    p.setCurrent(1);
+    try x.key(.f2, .{});
+    try typeText(&x.s, x.window, "other");
+    try press(&x.s, x.window, .enter, "");
+    try expectText("other", x.list.items[1].name);
+    // One that the source does not take.
+    try x.key(.f2, .{});
+    try press(&x.s, x.window, .backspace, "");
+    try press(&x.s, x.window, .enter, "");
+    try expect(p.renaming != null);
+    p.group.widget.hide();
+    try expectEqual(null, p.renaming);
+    try expectText("other", x.list.items[1].name);
+    p.group.widget.show();
+    // The enter key only if it is wanted.
+    _ = p.group.widget.takeFocus();
+    x.reasons.clearRetainingCapacity();
+    try x.key(.enter, .{});
+    try x.expectReasons(&.{});
+    p.group.widget.when.enter_key = true;
+    try x.key(.enter, .{});
+    try x.expectReasons(&.{.activated});
+    // From right to left the days go the other way.
+    app.setRightToLeft(true);
+    defer app.setRightToLeft(false);
+    try app.check();
+    try x.put(27, "10:00", 27, "11:00", "z");
+    p.setCurrent(6);
+    try x.key(.right, .{});
+    try expectEqual(day(2026, 12, 26), x.list.items[p.current.?].end.date);
+    // If there are other entries while one is moved that ends.
+    p.setCurrent(6);
+    const r = p.entryRect(6).?;
+    p.show(6);
+    try app.check();
+    try holdTo(&x.s, x.window, .{ r.centerX(), p.entryRect(6).?.centerY() }, .{ r.centerX(), 200 });
+    try expect(p.offered != null);
+    // The number is that of another one then.
+    try x.list.insert(testing.allocator, 6, .{ .start = momentOf(24, "10:00"), .end = momentOf(24, "11:00") });
+    p.entriesChanged();
+    try expectEqual(null, p.offered);
+    try mouse(&x.s, x.window, r.centerX(), 200, false);
+    try x.expectTimes(6, momentOf(24, "10:00"), momentOf(24, "11:00"));
+    try x.expectTimes(7, momentOf(27, "10:00"), momentOf(27, "11:00"));
+    p.setCurrent(7);
+    try app.check();
+    try holdTo(&x.s, x.window, .{ r.centerX(), p.entryRect(7).?.centerY() }, .{ r.centerX(), 200 });
+    try expect(p.offered != null);
+    x.list.shrinkRetainingCapacity(1);
+    p.entriesChanged();
+    try app.check();
+    try mouse(&x.s, x.window, r.centerX(), 200, false);
+    try expectEqual(1, x.list.items.len);
+    try expectEqual(null, p.current);
 }
 
 fn timeOf(text: []const u8) flitz.Time {

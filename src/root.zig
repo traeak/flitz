@@ -89,6 +89,10 @@ pub const Date = @import("Date.zig");
 pub const Calendar = @import("Calendar.zig");
 pub const DateInput = @import("DateInput.zig");
 pub const Time = @import("Time.zig");
+/// A date and a time.
+pub const Moment = @import("Moment.zig");
+/// Days with their hours, and what is to happen in them.
+pub const Planner = @import("Planner.zig");
 pub const TimeInput = @import("TimeInput.zig");
 /// A list below an Input that changes while the user types.
 pub const Suggestions = @import("Suggestions.zig");
