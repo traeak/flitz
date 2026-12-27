@@ -1505,6 +1505,7 @@ fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool },
     const calendar: *flitz.Calendar = try .create(g, .{}, "");
     const font_list: *flitz.FontChooser = try .create(g, .{}, "");
     const date: *flitz.DateInput = try .create(g, .{}, "Date:");
+    const dates: *flitz.DateInput = try .createPeriod(g, .{}, "Dates:");
     const time: *flitz.TimeInput = try .create(g, .{}, "Time:");
     const keys: *flitz.ShortcutInput = try .create(g, .{}, "Keys:");
     keys.setValue(.{ .key = .f5 });
@@ -1560,6 +1561,7 @@ fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool },
     const cells = [_]flitz.layout.Cell{
         fixed(colors),
         fixed(calendar),
+        fixed(dates),
         fixed(font_list),
         fixed(date),
         fixed(time),
@@ -7922,6 +7924,159 @@ test "a field for a date" {
         try expectEqual(@as(usize, if (how == .close) 0 else 1), app.windows.items.len);
     }
     try app.check();
+}
+
+const PeriodStep = union(enum) { down: [2]i32, move: [2]i32, up: [2]i32, click: [2]i32, key: flitz.event.Key, shift: flitz.event.Key, outside };
+var period_asked: struct { s: *Setup, window: *flitz.Window, steps: []const PeriodStep, late: bool } = undefined;
+
+/// All cells are those of the calendar that opened.
+fn answerPeriod(_: ?*anyopaque) void {
+    const a = &period_asked;
+    const popup = app.windows.items[0];
+    std.debug.assert(popup.kind == .popup);
+    const k: *flitz.Calendar = @alignCast(@fieldParentPtr("widget", popup.group.children.items[0]));
+    for (a.steps) |step| {
+        const cell = switch (step) {
+            .down, .move, .up, .click => |c| calendarCell(k, c[0], c[1]),
+            .outside => [2]i32{ -500, -500 },
+            .key, .shift => |key| {
+                a.s.headless.post(a.window, .{ .key = .{ .key = key, .down = true, .modifiers = .{ .shift = step == .shift } } }) catch unreachable;
+                continue;
+            },
+        };
+        const at: flitz.platform.Incoming.Pointer = .{ .x = cell[0], .y = cell[1] };
+        a.s.headless.post(popup, .{ .pointer_move = at }) catch unreachable;
+        for ([_]bool{ true, false }) |down| {
+            if (step == .move or (step == .down and !down) or (step == .up and down)) continue;
+            a.s.headless.post(popup, .{ .button = .{ .at = at, .button = .left, .down = down, .time_ms = 0 } }) catch unreachable;
+        }
+    }
+    // It should be closed by then.
+    app.addTimeout(0.2, .{ .function = giveUp }) catch unreachable;
+}
+fn giveUp(_: ?*anyopaque) void {
+    period_asked.late = true;
+    app.exitModal();
+}
+
+test "a field for a period" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 100, "test");
+    defer window.destroy();
+    const d: *flitz.DateInput = try .createPeriod(&window.group, .init(50, 10, 200, 24), "");
+    d.group.widget.setCallback(countCall, null);
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    _ = d.input.widget.takeFocus();
+    calls = 0;
+    // One date is a period, too. Then there is none until the second one is complete.
+    try typeText(&s, window, "2026-12-24");
+    try expectEqual(1, d.period().?.days());
+    // Also with the first digit of the day.
+    try expectEqual(2, calls);
+    try typeText(&s, window, " - 2027-01-");
+    try expectEqual(null, d.period());
+    try expectEqual(3, calls);
+    try typeText(&s, window, "03");
+    try expectEqual(flitz.Date.Period.init(day(2026, 12, 24), day(2027, 1, 3)), d.period().?);
+    try expectEqual(day(2026, 12, 24), d.value().?);
+    calls = 0;
+    // The ends are Thursday and Sunday.
+    const Own = struct {
+        fn isWorkday(_: ?*anyopaque, date: flitz.Date) bool {
+            return date.weekday() != .saturday and date.weekday() != .sunday;
+        }
+    };
+    d.limits.accepts = Own.isWorkday;
+    try expectEqual(null, d.period());
+    try d.setPeriod(.init(day(2027, 1, 4), day(2026, 12, 24)));
+    try expectText("2026-12-24 - 2027-01-04", d.input.text());
+    try expectEqual(12, d.period().?.days());
+    d.crosses = false;
+    try expectEqual(null, d.period());
+    d.crosses = true;
+    d.limits = .{ .maximum = day(2027, 1, 3) };
+    try expectEqual(null, d.period());
+    d.limits = .{ .minimum = day(2026, 12, 25) };
+    try expectEqual(null, d.period());
+    d.limits = .{};
+    try d.setValue(day(2026, 12, 24));
+    try expectText("2026-12-24", d.input.text());
+    try d.setPeriod(null);
+    try expectText("", d.input.text());
+    try expectEqual(0, calls);
+    // Room for the longest one.
+    try d.setPeriod(.init(day(2026, 12, 24), day(2027, 1, 4)));
+    const size = try d.group.widget.measure();
+    d.group.widget.resize(.init(10, 10, size.w, size.h));
+    try app.check();
+    const text = try flitz.label.measureWith(d.input.widget.style.get(.text_font), d.input.widget.style.get(.text_size), d.input.text(), 0, .{ .raw_label = true });
+    try expect(text.w < d.input.widget.rect.w);
+    d.group.widget.resize(.init(50, 10, 200, 24));
+
+    // In December 2026 the row 3 begins with the 7th, and in January the row 2 with the 28th.
+    const old: flitz.Date.Period = .init(day(2026, 12, 15), day(2026, 12, 17));
+    const Case = struct { []const PeriodStep, ?flitz.Date.Period };
+    const cases = [_]Case{
+        .{ &.{ .{ .click = .{ 1, 3 } }, .{ .click = .{ 4, 3 } } }, .init(day(2026, 12, 8), day(2026, 12, 11)) },
+        .{ &.{ .{ .click = .{ 4, 3 } }, .{ .click = .{ 1, 3 } } }, .init(day(2026, 12, 8), day(2026, 12, 11)) },
+        .{ &.{ .{ .click = .{ 1, 3 } }, .{ .click = .{ 1, 3 } } }, .init(day(2026, 12, 8), day(2026, 12, 8)) },
+        .{ &.{ .{ .down = .{ 1, 3 } }, .{ .move = .{ 2, 3 } }, .{ .up = .{ 4, 3 } } }, .init(day(2026, 12, 8), day(2026, 12, 11)) },
+        // The month, a day of the week and the edge choose nothing.
+        .{ &.{ .{ .click = .{ 1, 3 } }, .{ .click = .{ 5, 0 } }, .{ .click = .{ 2, 1 } }, .{ .click = .{ 1, 3 } } }, .init(day(2026, 12, 8), day(2027, 1, 5)) },
+        .{ &.{ .{ .shift = .right }, .{ .shift = .down }, .{ .key = .enter } }, .init(day(2026, 12, 15), day(2026, 12, 25)) },
+        .{ &.{ .{ .key = .right }, .{ .key = .enter } }, .init(day(2026, 12, 18), day(2026, 12, 18)) },
+        // The escape key only ends the dragging, and what was clicked before that still counts.
+        .{ &.{ .{ .click = .{ 1, 3 } }, .{ .down = .{ 2, 3 } }, .{ .move = .{ 3, 3 } }, .{ .key = .escape }, .{ .up = .{ 3, 3 } }, .{ .click = .{ 4, 3 } } }, .init(day(2026, 12, 8), day(2026, 12, 11)) },
+        .{ &.{.{ .key = .escape }}, null },
+        .{ &.{ .{ .click = .{ 1, 3 } }, .{ .key = .escape } }, null },
+        .{ &.{ .{ .click = .{ 1, 3 } }, .outside }, null },
+    };
+    for (cases, 0..) |case, i| {
+        errdefer std.debug.print("case {d}\n", .{i});
+        try d.setPeriod(old);
+        calls = 0;
+        period_asked = .{ .s = &s, .window = window, .steps = case[0], .late = false };
+        try app.addTimeout(0, .{ .function = answerPeriod });
+        try press(&s, window, .down, "");
+        app.removeTimeout(.{ .function = giveUp });
+        try expect(!period_asked.late and !s.headless.grabbed);
+        try expectEqual(case[1] orelse old, d.period().?);
+        try expectEqual(@as(@TypeOf(calls), if (case[1] == null) 0 else 1), calls);
+        try app.check();
+    }
+    // The enter key does not take one that is not allowed.
+    d.crosses = false;
+    d.limits.accepts = Own.isWorkday;
+    // It would be written in another way.
+    try d.input.setText("2026-12-11 2026-12-14");
+    try expectEqual(null, d.period());
+    period_asked = .{ .s = &s, .window = window, .steps = &.{.{ .key = .enter }}, .late = false };
+    try app.addTimeout(0, .{ .function = answerPeriod });
+    try press(&s, window, .down, "");
+    app.removeTimeout(.{ .function = giveUp });
+    try expectText("2026-12-11 2026-12-14", d.input.text());
+    try expect(!period_asked.late);
+    // It stops before the weekend.
+    period_asked.steps = &.{ .{ .click = .{ 1, 3 } }, .{ .click = .{ 1, 4 } } };
+    try app.addTimeout(0, .{ .function = answerPeriod });
+    try press(&s, window, .down, "");
+    app.removeTimeout(.{ .function = giveUp });
+    try expectText("2026-12-08 - 2026-12-11", d.input.text());
+    d.limits = .{};
+
+    // With the button that opened it still down, letting it go over a day makes that the first one.
+    try d.setPeriod(old);
+    period_asked = .{ .s = &s, .window = window, .steps = &.{ .{ .move = .{ 0, 3 } }, .{ .up = .{ 1, 3 } }, .{ .click = .{ 4, 3 } } }, .late = false };
+    try app.addTimeout(0, .{ .function = answerPeriod });
+    app.current.is_click = false;
+    try mouse(&s, window, 240, 22, true);
+    app.removeTimeout(.{ .function = giveUp });
+    try expect(!period_asked.late);
+    try expectText("2026-12-08 - 2026-12-11", d.input.text());
 }
 
 test "asking for a color of the color map" {

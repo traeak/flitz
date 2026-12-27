@@ -460,6 +460,16 @@ d.limits = .{ .minimum = .today(), .accepts = isWorkday }; // Others are gray, a
 if (d.value()) |date| ...; // Null while the text is no date, or not within the limits.
 ```
 
+`DateInput.createPeriod` is for all from one date to another:
+
+```zig
+const stay: *flitz.DateInput = try .createPeriod(&window.group, .{}, "&Stay:");
+if (stay.period()) |p| ...; // p.first, p.last and p.days()
+```
+
+- The text is that of two dates, as in 2026-12-24 - 2026-12-31. Only one date is a period of one day. The calendar stays open until
+  both ends are chosen. `setPeriod`, `limits` and `crosses` are as in the calendar, see below. `Date.Period` can also read and write
+  the text without a field.
 - The arrow keys go to other days, home and end to the ends of the month, page up and down to other months, and with shift to
   other years. The wheel also turns the pages, and a click on the name of the month goes back to today.
 - With `picks_period` a calendar is for all from one day to another. The user drags over them, or clicks on both ends, also in
@@ -471,7 +481,7 @@ if (d.value()) |date| ...; // Null while the text is no date, or not within the 
 - `Date.format` is for all fields: 2026-12-24, 24.12.2026 or 12/24/2026. The first one can always be typed, too.
 - `Calendar.first_day`, `month_names` and `day_names` are for other countries and languages. The language of the system is not
   asked. `shows_weeks` adds the numbers of the weeks, by the rules of ISO.
-- `Calendar.ask` opens one at any widget and waits.
+- `Calendar.ask` opens one at any widget and waits, and `Calendar.askPeriod` is the same for a period.
 - `Date` can count days and months, for the years from 1 to 9999. Like the clock, `Date.today` is in UTC
   without a C library.
 

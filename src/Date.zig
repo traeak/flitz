@@ -37,7 +37,26 @@ pub const Period = struct {
     pub fn days(p: Period) i32 {
         return p.last.number() - p.first.number() + 1;
     }
+
+    /// As in "2026-12-24 - 2026-12-31", or only one date for one day.
+    pub fn write(p: Period, buffer: *[23]u8) []const u8 {
+        const n = p.first.write(buffer[0..10]).len;
+        if (p.first.eql(p.last)) return buffer[0..n];
+        buffer[n..][0..3].* = " - ".*;
+        return buffer[0 .. n + 3 + p.last.write(buffer[n + 3 ..][0..10]).len];
+    }
+
+    /// One date or two, in any order. Anything that can be in a date can also be between them.
+    pub fn parse(text: []const u8) ?Period {
+        var it = std.mem.tokenizeAny(u8, text, separators);
+        for (0..3) |_| _ = it.next() orelse return null;
+        const a = Date.parse(text[0..it.index]) orelse return null;
+        const rest = text[it.index..];
+        return .init(a, if (it.next() == null) a else Date.parse(rest) orelse return null);
+    }
 };
+
+const separators = "-./ ";
 
 pub const Format = enum {
     /// 2026-12-24
@@ -147,7 +166,7 @@ pub fn write(d: Date, buffer: *[10]u8) []const u8 {
 pub fn parse(text: []const u8) ?Date {
     var parts: [3][]const u8 = undefined;
     var n: usize = 0;
-    var it = std.mem.tokenizeAny(u8, text, "-./ ");
+    var it = std.mem.tokenizeAny(u8, text, separators);
     while (it.next()) |part| : (n += 1) {
         if (n == parts.len) return null;
         parts[n] = part;
@@ -222,4 +241,25 @@ test parse {
     }
     try expectEqual(d, parse("3 4 2026"));
     for ([_][]const u8{ "", "2026", "2026-3", "2026-3-4-5", "4.3.26", "2026-3-004", "2026-x-4", "2026-2-30", "+2026-3-4" }) |text| try expectEqual(null, parse(text));
+}
+
+test Period {
+    const expectEqual = std.testing.expectEqual;
+    defer format = .iso;
+    const a = init(2026, 12, 24).?;
+    const b = init(2027, 1, 3).?;
+    const p: Period = .init(b, a);
+    try expectEqual(a, p.first);
+    try expectEqual(11, p.days());
+    var buffer: [23]u8 = undefined;
+    for ([_]Format{ .iso, .day_first, .month_first }, [_][]const u8{ "2026-12-24 - 2027-01-03", "24.12.2026 - 03.01.2027", "12/24/2026 - 01/03/2027" }) |f, text| {
+        format = f;
+        try std.testing.expectEqualStrings(text, p.write(&buffer));
+        try expectEqual(p, Period.parse(text).?);
+        try std.testing.expectEqualStrings(text[0..10], Period.init(a, a).write(&buffer));
+        try expectEqual(Period.init(a, a), Period.parse(text[0..10]).?);
+        try expectEqual(p, Period.parse(" 2027-1-3  2026/12/24 ").?);
+    }
+    for ([_][]const u8{ "", "2026-12", "2026-12-24 - ", "2026-12-24 - 2027", "2026-12-24 - 2027-1-3-4", "2026-13-1 - 2027-1-3" }, 0..) |text, i|
+        try expectEqual(i == 2, Period.parse(text) != null);
 }

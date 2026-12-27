@@ -44,6 +44,18 @@ pub const Limits = struct {
         if (l.maximum) |m| if (m.before(d)) return false;
         return if (l.accepts) |f| f(l.context, d) else true;
     }
+
+    /// If its ends can be chosen, and unless it "crosses" also all between them.
+    pub fn allowsPeriod(l: *const Limits, p: Date.Period, crosses_: bool) bool {
+        if (!l.allows(p.first) or !l.allows(p.last)) return false;
+        if (crosses_ or l.accepts == null) return true;
+        var d = p.first;
+        while (d.before(p.last)) {
+            d = d.addDays(1) orelse return true;
+            if (!l.allows(d)) return false;
+        }
+        return true;
+    }
 };
 
 const Page = struct {
@@ -338,7 +350,12 @@ fn wheel(k: *Calendar) bool {
 
 fn handle(w: *Widget, e: Event) bool {
     const k = from(w);
-    if (k.popup) |p| return p.handle(k, e);
+    const p = k.popup orelse return k.handleOwn(e);
+    return if (k.picks_period) p.handlePeriod(k, e) else p.handle(k, e);
+}
+
+fn handleOwn(k: *Calendar, e: Event) bool {
+    const w = &k.widget;
     switch (e) {
         .push => {
             if (w.isPushed()) return true;
@@ -570,6 +587,50 @@ const Popup = struct {
         }
         return true;
     }
+
+    /// Open until it has both ends. Until the first one is chosen it shows what was there before.
+    fn handlePeriod(p: *Popup, k: *Calendar, e: Event) bool {
+        const w = &k.widget;
+        const is_held = k.held == .day or k.held == .end;
+        switch (e) {
+            .enter, .move => if (k.awaits_end) k.setHover(k.dayAtMouse()),
+            .push => {
+                p.opening = false;
+                if (!is_held and !Widget.eventInside(.sized(w.rect.w, w.rect.h))) app.exitModal() else _ = k.handleOwn(e);
+            },
+            .release => {
+                const was_opening = p.opening;
+                p.opening = false;
+                if (app.current.buttons != 0) return true;
+                if (was_opening) {
+                    if (app.current.is_click) return true;
+                    if (k.dayAtMouse() == null) {
+                        if (!Widget.eventInside(.sized(w.rect.w, w.rect.h))) app.exitModal();
+                        return true;
+                    }
+                    // This is the first end.
+                    _ = k.handleOwn(.push);
+                    _ = k.handleOwn(.release);
+                    return true;
+                }
+                _ = k.handleOwn(.release);
+                if (is_held and !k.awaits_end) p.finish(k);
+            },
+            .key => switch (app.current.key) {
+                .escape => if (!k.handleOwn(.cancel)) app.exitModal(),
+                .enter, .keypad_enter, .space => p.finish(k),
+                else => _ = k.handleOwn(e),
+            },
+            .drag, .mouse_wheel => _ = k.handleOwn(e),
+            else => {},
+        }
+        return true;
+    }
+
+    fn finish(p: *Popup, k: *Calendar) void {
+        p.chosen = if (k.period()) |v| k.limits.allowsPeriod(v, k.crosses) else false;
+        app.exitModal();
+    }
 };
 
 fn holds(w: *Widget, other: *const Widget) bool {
@@ -581,6 +642,17 @@ fn holds(w: *Widget, other: *const Widget) bool {
 /// Opens a calendar below this part of the widget, and waits. Null if the user did not choose a day, or if the
 /// widget is gone.
 pub fn ask(opener: *Widget, part: Rectangle, start: ?Date, limits: Limits) app.Error!?Date {
+    const p = try open(opener, part, if (start) |d| .init(d, d) else null, limits, null) orelse return null;
+    return p.first;
+}
+
+/// The same for all from one day to another. It stays open until both ends are chosen. See "crosses".
+pub fn askPeriod(opener: *Widget, part: Rectangle, start: ?Date.Period, limits: Limits, crosses_: bool) app.Error!?Date.Period {
+    return open(opener, part, start, limits, crosses_);
+}
+
+/// For one day if the last one is null.
+fn open(opener: *Widget, part: Rectangle, start: ?Date.Period, limits: Limits, crosses_: ?bool) app.Error!?Date.Period {
     const parent = opener.topWindow() orelse return null;
     const handle_ = parent.handle orelse return null;
     var anchor = part;
@@ -590,11 +662,20 @@ pub fn ask(opener: *Widget, part: Rectangle, start: ?Date, limits: Limits) app.E
     defer window.destroy();
     const k: *Calendar = try .create(&window.group, .{}, "");
     k.limits = limits;
-    k.setDate(start);
+    if (crosses_) |v| {
+        k.picks_period = true;
+        k.crosses = v;
+    }
+    // Nobody else hears of it.
+    k.widget.when = .{};
+    if (start) |s| {
+        k.setPeriod(s.first, s.last);
+        k.showMonth(s.first);
+    }
     if (start == null) if (limits.maximum) |m| if (m.before(k.page.first())) k.showMonth(m);
     if (start == null) if (limits.minimum) |m| if (k.page.first().before(m)) k.showMonth(m);
     var p: Popup = .{
-        .start = start,
+        .start = k.date,
         .opening = app.current.buttons != 0,
         .last_x = app.current.x_root,
         .last_y = app.current.y_root,
@@ -616,5 +697,5 @@ pub fn ask(opener: *Widget, part: Rectangle, start: ?Date, limits: Limits) app.E
         try app.wait(null);
         if (window.isShown() and !holds(parent.widget(), opener)) return null;
     }
-    return if (p.chosen and window.isShown()) k.date else null;
+    return if (p.chosen and window.isShown()) k.period() else null;
 }

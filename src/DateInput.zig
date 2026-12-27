@@ -3,7 +3,8 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! A field for a date, with a calendar to choose one from. The arrow, or the up and down keys, open it.
+//! A field for a date, or for all from one date to another, with a calendar to choose from. The arrow, or the up and down
+//! keys, open it.
 
 const std = @import("std");
 const app = @import("app.zig");
@@ -29,8 +30,12 @@ group: Group,
 input: *Input,
 /// What can be chosen in the calendar. A date that is typed but not in there is no value().
 limits: Calendar.Limits = .{},
+/// It is for a period.
+is_period: bool = false,
+/// If a period can go over days that the limits do not allow, such as weekends. Its ends are never such days.
+crosses: bool = true,
 /// What the program was told last.
-told: ?Date = null,
+told: ?Date.Period = null,
 
 /// Whose calendar is open. Cleared if that one is destroyed meanwhile.
 var open_one: ?*DateInput = null;
@@ -64,6 +69,14 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8) Error!*DateInp
     return d;
 }
 
+/// For all from one date to another, see period(). Only one date is a period of one day.
+pub fn createPeriod(parent: *Group, rect: Rectangle, label: []const u8) Error!*DateInput {
+    const d = try create(parent, rect, label);
+    d.is_period = true;
+    d.input.columns = 23;
+    return d;
+}
+
 fn from(w: *Widget) *DateInput {
     return @alignCast(@fieldParentPtr("group", w.asGroup().?));
 }
@@ -75,18 +88,41 @@ fn destroy(w: *Widget) void {
     app.gpa.destroy(d);
 }
 
-/// Null if the text is no date, or none that the limits allow.
+/// Null if the text is no date, or none that the limits allow. Of a period it is the first day.
 pub fn value(d: *const DateInput) ?Date {
+    const p = d.period() orelse return null;
+    return p.first;
+}
+
+/// Null if the text is no period, or none that the limits allow. For one date that is a period of one day.
+pub fn period(d: *const DateInput) ?Date.Period {
+    const p = d.written() orelse return null;
+    return if (d.limits.allowsPeriod(p, d.crosses)) p else null;
+}
+
+/// Whatever the limits are.
+fn written(d: *const DateInput) ?Date.Period {
+    if (d.is_period) return .parse(d.input.text());
     const date = Date.parse(d.input.text()) orelse return null;
-    return if (d.limits.allows(date)) date else null;
+    return .init(date, date);
 }
 
 /// Null makes the field empty. Does not call back.
 pub fn setValue(d: *DateInput, to: ?Date) Error!void {
+    try d.setPeriod(if (to) |date| .init(date, date) else null);
+}
+
+/// Null makes the field empty. A field for one date takes the first one. Does not call back.
+pub fn setPeriod(d: *DateInput, to: ?Date.Period) Error!void {
     _ = app.cancelPendingCallback(&d.group.widget);
-    var buffer: [10]u8 = undefined;
-    try d.input.setText(if (to) |date| date.write(&buffer) else "");
-    d.told = d.value();
+    try d.write(to);
+    d.told = d.period();
+}
+
+fn write(d: *DateInput, to: ?Date.Period) Error!void {
+    var buffer: [23]u8 = undefined;
+    const p = to orelse return d.input.setText("");
+    try d.input.setText(if (d.is_period) p.write(&buffer) else p.first.write(buffer[0..10]));
 }
 
 fn typed(_: *Widget, data: ?*anyopaque) void {
@@ -96,7 +132,7 @@ fn typed(_: *Widget, data: ?*anyopaque) void {
 
 /// This may call back, so do nothing after it.
 fn notify(d: *DateInput) void {
-    const now = d.value();
+    const now = d.period();
     if (std.meta.eql(now, d.told)) return;
     d.told = now;
     const w = &d.group.widget;
@@ -105,7 +141,7 @@ fn notify(d: *DateInput) void {
     if (w.when.release or w.when.enter_key) app.setPendingCallback(w);
 }
 
-/// Waits until a day is chosen. This may call back, so do nothing after it.
+/// Waits until it is chosen. This may call back, so do nothing after it.
 fn open(d: *DateInput) void {
     const w = &d.group.widget;
     if (d.input.read_only or open_one != null) return;
@@ -114,18 +150,25 @@ fn open(d: *DateInput) void {
     if (!d.input.widget.isFocused()) return;
     open_one = d;
     w.redraw();
-    const chosen = Calendar.ask(w, .sized(w.rect.w, w.rect.h), Date.parse(d.input.text()), d.limits) catch |err| failed: {
+    const chosen = d.ask() catch |err| failed: {
         app.fail(err);
         break :failed null;
     };
     if (open_one != d) return;
     open_one = null;
     w.redraw();
-    const date = chosen orelse return;
-    var buffer: [10]u8 = undefined;
-    d.input.setText(date.write(&buffer)) catch |err| return app.fail(err);
+    d.write(chosen orelse return) catch |err| return app.fail(err);
     d.input.select(d.input.text().len, 0);
     d.notify();
+}
+
+fn ask(d: *DateInput) app.Error!?Date.Period {
+    const w = &d.group.widget;
+    const start = d.written();
+    const part: Rectangle = .sized(w.rect.w, w.rect.h);
+    if (d.is_period) return Calendar.askPeriod(w, part, start, d.limits, d.crosses);
+    const date = try Calendar.ask(w, part, if (start) |p| p.first else null, d.limits) orelse return null;
+    return .init(date, date);
 }
 
 fn button(d: *const DateInput) Rectangle {

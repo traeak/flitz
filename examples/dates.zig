@@ -3,8 +3,8 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! A calendar for choosing from one day to another, and fields for the two dates and a time. The first date cannot be after
-//! the second one.
+//! A calendar for choosing from one day to another, and a field for the same. There are also fields for one date, which
+//! cannot be after the first day of the others, and for a time.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -19,17 +19,9 @@ const space = flitz.layout.space;
 
 const Trip = struct {
     calendar: *flitz.Calendar,
-    from: *flitz.DateInput,
-    to: *flitz.DateInput,
+    stay: *flitz.DateInput,
+    booked: *flitz.DateInput,
     nights: *flitz.Input,
-
-    fn choose(t: *Trip, start: Date, end: Date) !void {
-        // Else what is new may not fit to what was there.
-        t.from.limits.maximum = end;
-        t.to.limits.minimum = start;
-        try t.from.setValue(start);
-        try t.to.setValue(end);
-    }
 
     fn changed(w: *flitz.Widget, data: ?*anyopaque) void {
         const t: *Trip = @ptrCast(@alignCast(data.?));
@@ -37,21 +29,15 @@ const Trip = struct {
     }
 
     fn update(t: *Trip, w: *flitz.Widget) !void {
-        if (w == &t.calendar.widget) if (t.calendar.period()) |p| try t.choose(p.first, p.last);
-        t.from.limits.maximum = t.to.value();
-        t.to.limits.minimum = t.from.value();
-        const start = t.from.value();
-        const end = t.to.value();
-        if (w != &t.calendar.widget) {
-            if (start orelse end) |a| {
-                const b = end orelse a;
-                // The month of the field that was changed.
-                if (w == &t.from.group.widget) t.calendar.setPeriod(b, a) else t.calendar.setPeriod(a, b);
-            } else t.calendar.setDate(null);
-        }
-        if (start == null or end == null) return t.nights.setText("");
+        if (w == &t.calendar.widget) try t.stay.setPeriod(t.calendar.period());
+        const period = t.stay.period();
+        if (w != &t.calendar.widget) if (period) |p| {
+            t.calendar.setPeriod(p.first, p.last);
+            t.calendar.showMonth(p.first);
+        } else t.calendar.setDate(null);
+        t.booked.limits.maximum = if (period) |p| p.first else null;
         var buffer: [30]u8 = undefined;
-        try t.nights.setText(std.fmt.bufPrint(&buffer, "{d}", .{end.?.number() - start.?.number()}) catch unreachable);
+        try t.nights.setText(if (period) |p| std.fmt.bufPrint(&buffer, "{d}", .{p.days() - 1}) catch unreachable else "");
     }
 
     fn weeks(w: *flitz.Widget, data: ?*anyopaque) void {
@@ -66,9 +52,11 @@ fn formatChanged(w: *flitz.Widget, data: ?*anyopaque) void {
     const t: *Trip = @ptrCast(@alignCast(data.?));
     const m: *flitz.Menu = @alignCast(@fieldParentPtr("group", w.asGroup().?));
     // They have to be read with the old one.
-    const dates = [_]?Date{ t.from.value(), t.to.value() };
+    const stay = t.stay.period();
+    const booked = t.booked.value();
     Date.format = std.enums.values(Date.Format)[m.value() orelse 0];
-    for ([_]*flitz.DateInput{ t.from, t.to }, dates) |input, date| input.setValue(date) catch |err| app.fail(err);
+    t.stay.setPeriod(stay) catch |err| app.fail(err);
+    t.booked.setValue(booked) catch |err| app.fail(err);
 }
 
 fn hoursChanged(w: *flitz.Widget, data: ?*anyopaque) void {
@@ -88,8 +76,8 @@ pub fn main(process: std.process.Init) !void {
     const g = &window.group;
     var trip: Trip = .{
         .calendar = try .create(g, .{}, ""),
-        .from = try .create(g, .{}, "&From:"),
-        .to = try .create(g, .{}, "&To:"),
+        .stay = try .createPeriod(g, .{}, "&Stay:"),
+        .booked = try .create(g, .{}, "&Booked on:"),
         .nights = try .createOutput(g, .{}, "Nights:"),
     };
     // Always the same picture.
@@ -110,12 +98,13 @@ pub fn main(process: std.process.Init) !void {
     const halves: *flitz.Button = try .createCheck(g, .{}, "&am and pm");
     halves.widget.setCallback(hoursChanged, leave);
 
-    try trip.choose(today, today.addDays(7) orelse today);
-    for ([_]*flitz.Widget{ &trip.calendar.widget, &trip.from.group.widget, &trip.to.group.widget }) |w| w.setCallback(Trip.changed, &trip);
-    try trip.update(&trip.from.group.widget);
+    try trip.stay.setPeriod(.init(today, today.addDays(7) orelse today));
+    try trip.booked.setValue(today.addDays(-20));
+    for ([_]*flitz.Widget{ &trip.calendar.widget, &trip.stay.group.widget }) |w| w.setCallback(Trip.changed, &trip);
+    try trip.update(&trip.stay.group.widget);
     try g.setLayout(row(&.{
         grow(trip.calendar),
-        fixed(column(&.{ fixed(trip.from), fixed(trip.to), fixed(trip.nights), fixed(leave), fixed(format), fixed(weeks), fixed(halves), grow(space) })),
+        fixed(column(&.{ fixed(trip.stay), fixed(trip.nights), fixed(trip.booked), fixed(leave), fixed(format), fixed(weeks), fixed(halves), grow(space) })),
     }), .{});
     try common.run(window);
 }
