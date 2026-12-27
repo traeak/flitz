@@ -10,7 +10,8 @@
 //! It remembers which items are selected by their numbers, so it has to know when items come and go: see itemsInserted(),
 //! itemsRemoved() and itemsChanged().
 //!
-//! If the source has a "rename" the user can edit the names in place. With "moving" they can put the items in another order.
+//! If the source has a "rename" the user can edit the names in place. With "moving" they can put the items in another order,
+//! and into another view that has "receiving".
 
 const std = @import("std");
 const app = @import("app.zig");
@@ -29,6 +30,8 @@ const Widget = @import("Widget.zig");
 const boxes = @import("boxes.zig");
 const images = @import("image.zig");
 const label_text = @import("label.zig");
+const row_lists = @import("row_lists.zig");
+const RowList = row_lists.RowList;
 const Rectangle = @import("geometry.zig").Rectangle;
 const IconView = @This();
 
@@ -97,6 +100,18 @@ pub const Moving = struct {
     accepts: ?*const fn (*anyopaque, *IconView, usize) bool = null,
 };
 
+/// For items that come from another view in the same window, or rows from a Table or Browser.
+pub const Receiving = struct {
+    context: *anyopaque,
+    /// Takes the selected items out of the other list, and puts them in front of the item that has this number, or at the end.
+    /// Then they should be the selected ones here. takeSelected() does all that between two views with the same kind of
+    /// items. Must not destroy one of them.
+    receive: *const fn (*anyopaque, *IconView, RowList, usize) app.Error!void,
+    /// If the items may go there. Null is for everywhere, and from everywhere. Also asked while drawing, so it must not
+    /// change anything.
+    accepts: ?*const fn (*anyopaque, *IconView, RowList, usize) bool = null,
+};
+
 /// In front of this item. Between two rows that is at two places: behind the last one of a row, or before the first of the next.
 const Landing = struct { to: usize, at_end: bool };
 
@@ -144,6 +159,9 @@ dragging: ?Dragging = null,
 /// If set the user can put the selected items elsewhere with the mouse, and a line shows where. The escape key ends it. If
 /// there is `dragging`, too, that begins when the mouse leaves the view. Alt with the arrow keys moves them, too.
 moving: ?Moving = null,
+/// If set the user can drag items of other views here, and rows of a Table or Browser, if those have `moving`. With the
+/// keyboard ctrl+X there and ctrl+V here does the same, behind the current item. Ctrl+shift+V is in front of it.
+receiving: ?Receiving = null,
 /// How many it should have room for, see Widget.measure.
 wanted_columns: u16 = 4,
 wanted_rows: u16 = 3,
@@ -204,6 +222,11 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8) Error!*IconVie
     v.area.horizontal = .never;
     try parent.add(w);
     return v;
+}
+
+/// Null if it is something else.
+pub fn fromWidget(w: *Widget) ?*IconView {
+    return if (w.vtable == &vtable) from(w) else null;
 }
 
 fn from(w: *Widget) *IconView {
@@ -308,6 +331,66 @@ pub fn moveSelected(v: *IconView, comptime T: type, list: []T, to: usize) Error!
     defer app.gpa.free(old);
     try v.renumber(numbers);
     for (old, numbers) |one, n| list[n] = one;
+}
+
+/// Moves the selected items of another view in front of this one, or to the end. These are the lists that both sources take
+/// their items from, with one for each. The items are the selected ones here then, or the first of them if only one can be.
+/// They keep their pictures if these have the same size here, so the picture must follow from what is in the list.
+pub fn takeSelected(v: *IconView, comptime T: type, gpa: std.mem.Allocator, list: *std.ArrayList(T), other: *IconView, other_list: *std.ArrayList(T), to: usize) Error!void {
+    std.debug.assert(v != other and list.items.len == v.count and other_list.items.len == other.count);
+    const n = if (other.multiple) other.selection.count() else @intFromBool(other.nextSelected(0) != null);
+    if (n == 0) return;
+    const at = @min(to, v.count);
+    const new = try list.addManyAt(gpa, at, n);
+    var it = other.nextSelected(0);
+    for (new) |*one| {
+        one.* = other_list.items[it.?];
+        it = other.nextSelected(it.? + 1);
+    }
+    var result = v.itemsInserted(at, n);
+    if (v.count != list.items.len) {
+        list.replaceRangeAssumeCapacity(at, n, &.{});
+        return result;
+    }
+    v.takePictures(other, at);
+    _ = v.selectOnly(at);
+    if (v.multiple) for (at + 1..at + n) |i| {
+        _ = v.setSelected(i, true);
+    };
+    v.show(at);
+    // From the end, so that the others keep their numbers. Several at once if they are together.
+    var end = other.count;
+    while (0 < end) {
+        var start = end;
+        while (0 < start and other.isSelected(start - 1)) start -= 1;
+        if (start == end) {
+            end -= 1;
+            continue;
+        }
+        other_list.replaceRangeAssumeCapacity(start, end - start, &.{});
+        other.itemsRemoved(start, end - start) catch |err| {
+            result = err;
+        };
+        end = start;
+    }
+    return result;
+}
+
+/// Those that the other view still waits for are asked for again.
+fn takePictures(v: *IconView, other: *IconView, at: usize) void {
+    const s = v.source orelse return;
+    if (s.vtable.picture == null or v.picture_pixels != other.picture_pixels) return;
+    // They can be asked for, too.
+    v.pictures.ensureUnusedCapacity(app.gpa, other.pictures.count()) catch return;
+    var i = at;
+    var it = other.nextSelected(0);
+    while (it) |item| : (it = other.nextSelected(item + 1)) {
+        if (other.pictures.get(item)) |known| if (known) |kept| {
+            _ = other.pictures.remove(item);
+            v.pictures.putAssumeCapacity(i, kept);
+        };
+        i += 1;
+    }
 }
 
 /// Call this after the program has done the same by itself. The same items as before stay selected, and keep their pictures.
@@ -816,7 +899,7 @@ fn tell(v: *IconView, reason: Reason) void {
 }
 
 /// At the end of a click, or after a key. Do nothing after it.
-fn finish(v: *IconView) void {
+pub fn finish(v: *IconView) void {
     const w = &v.group.widget;
     if (!w.when.release or !(w.flags.changed or w.when.not_changed)) return;
     w.flags.changed = false;
@@ -873,6 +956,8 @@ fn handleEvent(v: *IconView, e: Event) app.Error!bool {
             if (was == .move or was == .stopped) {
                 app.current.is_click = false;
                 app.current.clicks = 0;
+                if (was == .move and row_lists.give(.{ .icons = v })) return true;
+                row_lists.leave();
                 const landing = v.landing;
                 v.setLanding(null);
                 if (landing) |l| if (v.moving) |moving| try moving.move(moving.context, v, @min(l.to, v.count));
@@ -893,7 +978,7 @@ fn handleEvent(v: *IconView, e: Event) app.Error!bool {
         .timeout => {
             v.scrolls = false;
             if (v.push != .band and v.push != .move) return true;
-            a.scrollBy(0, @floatFromInt(a.edgeAtMouse() * @divTrunc(v.sizes.cell().h, 6)));
+            if (v.push != .move or !row_lists.scroll()) v.scrollLines(a.edgeAtMouse());
             try v.layoutNow();
             if (v.push == .band) try v.moveBand() else try v.moveOn();
             return true;
@@ -1003,9 +1088,66 @@ fn dragged(v: *IconView) app.Error!void {
 fn stopMoving(v: *IconView) void {
     v.push = .stopped;
     v.setLanding(null);
+    row_lists.leave();
 }
 
-fn setLanding(v: *IconView, landing: ?Landing) void {
+// These are for row_lists.zig.
+
+/// Shows where items of the other list would go.
+pub fn landFrom(v: *IconView, other: RowList) app.Error!void {
+    // The program may have added or removed some.
+    try v.layoutNow();
+    const l = v.placeAtMouse();
+    v.setLanding(if (l != null and v.acceptsFrom(other, l.?.to)) l else null);
+}
+
+/// Where the keyboard would put them: behind the current item, or before it if they cannot go there or with `in_front`.
+fn placeAtCurrent(v: *IconView, other: RowList, in_front: bool) ?Landing {
+    if (v.current) |i| if (i < v.shown()) {
+        if (!in_front and v.acceptsFrom(other, i + 1)) return .{ .to = i + 1, .at_end = true };
+        return if (v.acceptsFrom(other, i)) .{ .to = i, .at_end = false } else null;
+    };
+    return if (v.shown() == v.count and v.acceptsFrom(other, v.count)) .{ .to = v.count, .at_end = 0 < v.count } else null;
+}
+
+/// False if they cannot go there.
+pub fn landAtCurrent(v: *IconView, other: RowList, in_front: bool) app.Error!bool {
+    try v.layoutNow();
+    v.setLanding(v.placeAtCurrent(other, in_front));
+    return v.landing != null;
+}
+
+pub fn hasSelected(v: *const IconView) app.Error!bool {
+    return v.nextSelected(0) != null;
+}
+
+fn acceptsFrom(v: *IconView, other: RowList, to: usize) bool {
+    const r = v.receiving orelse return false;
+    const accepts = r.accepts orelse return true;
+    return accepts(r.context, v, other, to);
+}
+
+/// They are dropped there. False if they cannot go there.
+pub fn receiveFrom(v: *IconView, other: RowList) app.Error!bool {
+    const l = v.landing orelse return false;
+    v.setLanding(null);
+    const r = v.receiving orelse return false;
+    // A name that is being edited here belongs to its item, and what the source does with it may change the numbers.
+    try v.leaveEditor();
+    try r.receive(r.context, v, other, @min(l.to, v.count));
+    return true;
+}
+
+pub fn rowsWereMoved(v: *IconView) void {
+    v.tellAndFinish();
+}
+
+/// A part of a row of items for each.
+pub fn scrollLines(v: *IconView, n: i32) void {
+    v.area.scrollBy(0, @floatFromInt(n * @divTrunc(v.sizes.cell().h, 6)));
+}
+
+pub fn setLanding(v: *IconView, landing: ?Landing) void {
     if (std.meta.eql(v.landing, landing)) return;
     v.landing = landing;
     v.group.widget.redraw();
@@ -1014,19 +1156,19 @@ fn setLanding(v: *IconView, landing: ?Landing) void {
 /// The mouse is elsewhere while items are moved, or the view has scrolled. This may call back, so do nothing after it.
 fn moveOn(v: *IconView) app.Error!void {
     const w = &v.group.widget;
-    if (v.dragging) |d| if (!Widget.eventInside(.sized(w.rect.w, w.rect.h))) {
-        if (try d.start(d.context, v)) {
+    if (try row_lists.offer(.{ .icons = v })) v.setLanding(null) else {
+        if (v.dragging) |d| if (row_lists.isOutside(w) and try d.start(d.context, v)) {
             // There will be no release.
             v.push = .nothing;
             v.setLanding(null);
             return v.finish();
-        }
-    };
-    // The program may have added or removed some.
-    try v.layoutNow();
-    const l = v.placeAtMouse();
-    v.setLanding(if (l != null and v.canMoveTo(l.?.to)) l else null);
-    if (v.scrolls or v.area.edgeAtMouse() == 0) return;
+        };
+        // The program may have added or removed some.
+        try v.layoutNow();
+        const l = if (0 < v.count) v.placeAtMouse() else null;
+        v.setLanding(if (l != null and v.canMoveTo(l.?.to)) l else null);
+    }
+    if (v.scrolls or (row_lists.edgeAtMouse() orelse v.area.edgeAtMouse()) == 0) return;
     try w.addTimeout(0.05);
     v.scrolls = true;
 }
@@ -1036,7 +1178,9 @@ fn placeAtMouse(v: *const IconView) ?Landing {
     const w = &v.group.widget;
     const view = v.area.view;
     const all = v.shown();
-    if (app.current.x < 0 or w.rect.w <= app.current.x or view.isEmpty() or all == 0) return null;
+    if (app.current.x < 0 or w.rect.w <= app.current.x or view.isEmpty()) return null;
+    // For what comes from elsewhere.
+    if (all == 0) return .{ .to = 0, .at_end = false };
     const x = std.math.clamp(app.current.x - view.x, 0, view.w - 1);
     const y = std.math.clamp(app.current.y - view.y, 0, view.h - 1) + v.area.y;
     const across: i64 = if (app.right_to_left) view.w - 1 - x else x;
@@ -1156,6 +1300,7 @@ fn handleKey(v: *IconView) app.Error!bool {
     const m = app.current.modifiers;
     const key = app.current.key;
     try v.layoutNow();
+    if (try row_lists.handleKey(.{ .icons = v })) return true;
     if (m.ctrl and !m.alt and !m.meta) {
         if (key.character() == 'c') {
             const text = try v.selectedText(app.gpa);
@@ -1297,6 +1442,7 @@ fn drawItems(v: *IconView, c: *Canvas) Error!void {
         v.picture_pixels = pixels;
     }
     const h = v.sizes.cell().h;
+    const is_taken = row_lists.isTaken(.{ .icons = v });
     const first = @min(v.shown(), @as(usize, @intCast(@divTrunc(v.area.y, h))) * v.columns);
     const end = @min(v.shown(), (@as(usize, @intCast(@divTrunc(v.area.y + view.h - 1, h))) + 1) * v.columns);
     for (first..end) |i| {
@@ -1332,9 +1478,10 @@ fn drawItems(v: *IconView, c: *Canvas) Error!void {
             const size = symbol.measure(.{ .w = box.w, .h = box.h });
             try symbol.draw(c, .aligned(box, @min(box.w, size.w), @min(box.h, size.h), .{}));
         }
-        if (v.current == i and w.isFocused()) c.focusRect(plate);
+        if (v.current == i and w.isFocused() or selected and is_taken) c.focusRect(plate);
     }
-    if (v.landing) |l| {
+    const landing = v.landing orelse if (row_lists.waitingFor(.{ .icons = v })) |other| v.placeAtCurrent(other, false) else null;
+    if (landing) |l| {
         const line = v.onScreen(v.landingLine(l));
         // With light edges, as the items beside it may be selected and have the same color.
         c.color = back;

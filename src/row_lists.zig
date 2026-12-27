@@ -3,23 +3,25 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! Rows that the user drags from one Browser or Table to another one in the same window. The list that they come from gets
+//! Rows, or the items of an IconView, that the user drags from one Browser, Table or IconView to another one in the same window. The list that they come from gets
 //! all events of the mouse, and asks here what is below it. With the keyboard ctrl+X takes them, and ctrl+V puts them into the
 //! list that has the focus then.
 
 const app = @import("app.zig");
 const Browser = @import("Browser.zig");
 const Canvas = @import("Canvas.zig");
+const IconView = @import("IconView.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const Table = @import("Table.zig");
 const Widget = @import("Widget.zig");
 
 const Error = app.Error;
 
-/// Something with rows.
+/// Something with rows. Those of an IconView are its items.
 pub const RowList = union(enum) {
     browser: *Browser,
     table: *Table,
+    icons: *IconView,
 
     pub fn widget(l: RowList) *Widget {
         return switch (l) {
@@ -30,6 +32,7 @@ pub const RowList = union(enum) {
     fn of(w: *Widget) ?RowList {
         if (Browser.fromWidget(w)) |b| return .{ .browser = b };
         if (Table.fromWidget(w)) |t| return .{ .table = t };
+        if (IconView.fromWidget(w)) |v| return .{ .icons = v };
         return null;
     }
 

@@ -21241,6 +21241,379 @@ test "renaming what has a long name, or none, or is hidden" {
     try expectEqual(times, things.asked);
 }
 
+/// An IconView with a list that can become shorter and longer.
+const Shelf = struct {
+    view: *flitz.IconView = undefined,
+    list: std.ArrayList(u8) = .empty,
+    asked: usize = 0,
+    /// The least place where others may go.
+    first: usize = 0,
+    things: Things = .{ .count = 0 },
+    name: [4]u8 = undefined,
+
+    fn from(context: *anyopaque) *Shelf {
+        return @ptrCast(@alignCast(context));
+    }
+    fn start(a: *Shelf, window: *flitz.Window, x: i32, numbers: []const u8) !void {
+        try a.list.appendSlice(testing.allocator, numbers);
+        const v: *flitz.IconView = try .create(&window.group, .init(0, 0, 10, 10), "");
+        a.view = v;
+        v.picture_size = 30;
+        v.name_length = 4;
+        v.multiple = true;
+        v.moving = .{ .context = a, .move = move };
+        v.receiving = .{ .context = a, .receive = receive, .accepts = accepts };
+        v.group.widget.when = .{ .release = true };
+        v.group.widget.setCallback(countCall, null);
+        try v.setSource(.{ .context = a, .vtable = &.{ .count = number, .item = item, .picture = picture } });
+        v.wanted_columns = 3;
+        v.wanted_rows = 3;
+        const size = try v.group.widget.measure();
+        v.group.widget.resize(.init(x, 0, size.w, size.h));
+    }
+    fn number(context: *anyopaque) usize {
+        return from(context).list.items.len;
+    }
+    fn item(context: *anyopaque, i: usize) error{OutOfMemory}!flitz.IconView.Item {
+        const a = from(context);
+        return .{ .name = std.fmt.bufPrint(&a.name, "{d}", .{a.list.items[i]}) catch unreachable };
+    }
+    fn picture(context: *anyopaque, i: usize) error{OutOfMemory}!?flitz.image.Image {
+        const a = from(context);
+        a.asked += 1;
+        a.things.side = 30;
+        return a.things.imageOf(a.list.items[i]);
+    }
+    fn move(context: *anyopaque, v: *flitz.IconView, to: usize) app.Error!void {
+        try v.moveSelected(u8, from(context).list.items, to);
+    }
+    fn accepts(context: *anyopaque, _: *flitz.IconView, other: flitz.RowList, to: usize) bool {
+        return other == .icons and from(context).first <= to;
+    }
+    fn receive(context: *anyopaque, v: *flitz.IconView, other: flitz.RowList, to: usize) app.Error!void {
+        const theirs = from(other.icons.source.?.context);
+        try v.takeSelected(u8, testing.allocator, &from(context).list, other.icons, &theirs.list, to);
+    }
+    /// Also that each picture belongs to its item.
+    fn expectItems(a: *Shelf, wanted: []const u8) !void {
+        try testing.expectEqualSlices(u8, wanted, a.list.items);
+        try app.check();
+        const v = a.view;
+        try expectEqual(wanted.len, v.count);
+        for (0..v.count) |i| {
+            const r = v.onScreen(v.plateOf(i));
+            if (!v.area.view.eql(v.area.view.merge(r))) continue;
+            const o = v.group.widget.rect;
+            try expectEqual(Things.pixelOf(a.list.items[i]), v.group.widget.topWindow().?.surface.at(@intCast(o.x + r.centerX()), @intCast(o.y + r.y + v.sizes.pad + 15)));
+        }
+    }
+    /// In the window, left or right of the middle of an item, in the order of reading.
+    fn beside(a: *const Shelf, i: usize, after: bool) [2]i32 {
+        const r = a.view.onScreen(a.view.plateOf(i));
+        const o = a.view.group.widget.rect;
+        return .{ o.x + r.centerX() + @as(i32, if (after != app.right_to_left) 12 else -12), o.y + r.centerY() };
+    }
+};
+
+const Shelves = struct {
+    s: Setup = undefined,
+    window: *flitz.Window = undefined,
+    a: Shelf = .{},
+    b: Shelf = .{},
+
+    fn start(p: *Shelves, a: []const u8, b: []const u8) !void {
+        try p.s.start();
+        errdefer flitz.deinit();
+        p.window = try .create(500, 400, "test");
+        try p.a.start(p.window, 0, a);
+        try p.b.start(p.window, 250, b);
+        try p.window.show();
+        try p.s.headless.post(p.window, .focus_in);
+        try app.check();
+        calls = 0;
+    }
+    fn end(p: *Shelves) void {
+        p.window.destroy();
+        p.a.list.deinit(testing.allocator);
+        p.b.list.deinit(testing.allocator);
+        flitz.deinit();
+    }
+};
+
+test "dragging pictures to another view" {
+    for ([_]bool{ false, true }) |rtl| {
+        var p: Shelves = .{};
+        try p.start(&.{ 0, 1, 2, 3, 4, 5 }, &.{ 10, 11, 12, 13 });
+        defer p.end();
+        app.setRightToLeft(rtl);
+        try app.check();
+        const a = p.a.view;
+        const b = p.b.view;
+        const w = p.window;
+        try p.a.expectItems(&.{ 0, 1, 2, 3, 4, 5 });
+        try p.b.expectItems(&.{ 10, 11, 12, 13 });
+
+        // Three, two of them together. The line is only in the other view.
+        _ = a.selectOnly(1);
+        for ([_]usize{ 2, 4 }) |i| _ = a.setSelected(i, true);
+        a.setCurrent(4);
+        const asked_before = .{ p.a.asked, p.b.asked };
+        const to = p.b.beside(1, true);
+        try holdTo(&p.s, w, p.a.beside(1, true), to);
+        try expect(a.landing == null);
+        try expectEqual(2, b.landing.?.to);
+        const line = b.onScreen(b.landingLine(b.landing.?));
+        try expectEqual(b.group.widget.style.get(.selection_color).pixel(), w.surface.at(@intCast(b.group.widget.rect.x + line.x), @intCast(line.centerY())));
+        try expectEqual(0, calls);
+        try mouse(&p.s, w, to[0], to[1], false);
+        try p.a.expectItems(&.{ 0, 3, 5 });
+        try p.b.expectItems(&.{ 10, 11, 1, 2, 4, 12, 13 });
+        try expectSelected(b, &.{ 2, 3, 4 });
+        try expectSelected(a, &.{});
+        try expectEqual(2, b.current.?);
+        try expect(b.group.widget.isFocused());
+        try expect(a.landing == null and b.landing == null and a.push == .nothing);
+        // Each has told it once, and the pictures have come along.
+        try expectEqual(2, calls);
+        try expectEqual(asked_before[0], p.a.asked);
+        try expectEqual(asked_before[1], p.b.asked);
+
+        // It still works within one view, also after the mouse was over the other.
+        const back = p.a.beside(2, true);
+        try holdTo(&p.s, w, p.a.beside(0, true), to);
+        try expect(b.landing != null and a.landing == null);
+        try moveTo(&p.s, w, back[0], back[1]);
+        try expect(b.landing == null);
+        try expectEqual(3, a.landing.?.to);
+        try mouse(&p.s, w, back[0], back[1], false);
+        try p.a.expectItems(&.{ 3, 5, 0 });
+
+        // The escape key, and a place that is refused.
+        try holdTo(&p.s, w, p.a.beside(0, true), to);
+        try press(&p.s, w, .escape, "");
+        try expect(b.landing == null and w.isShown());
+        try moveTo(&p.s, w, to[0], to[1]);
+        try mouse(&p.s, w, to[0], to[1], false);
+        p.b.first = 3;
+        try holdTo(&p.s, w, p.a.beside(0, true), to);
+        try expect(b.landing == null);
+        try mouse(&p.s, w, to[0], to[1], false);
+        try p.a.expectItems(&.{ 3, 5, 0 });
+        p.b.first = 0;
+
+        // All that are there, and into the empty view again.
+        for (0..3) |i| _ = a.setSelected(i, true);
+        const start = p.b.beside(0, false);
+        try carry(&p.s, w, p.a.beside(0, true), start, .{});
+        try p.b.expectItems(&.{ 3, 5, 0, 10, 11, 1, 2, 4, 12, 13 });
+        try p.a.expectItems(&.{});
+        _ = b.selectOnly(3);
+        const empty = [2]i32{ a.area.view.centerX(), a.area.view.centerY() };
+        try holdTo(&p.s, w, p.b.beside(3, true), empty);
+        try expectEqual(0, a.landing.?.to);
+        try mouse(&p.s, w, empty[0], empty[1], false);
+        try p.a.expectItems(&.{10});
+        try expectEqual(0, a.current.?);
+
+        // Pictures of another size are asked for again.
+        b.picture_size = 40;
+        b.group.widget.relayout();
+        try app.check();
+        const before = p.b.asked;
+        try carry(&p.s, w, p.a.beside(0, true), p.b.beside(0, false), .{});
+        try expect(before < p.b.asked);
+        try p.b.expectItems(&.{ 10, 3, 5, 0, 11, 1, 2, 4, 12, 13 });
+        app.setRightToLeft(false);
+    }
+}
+
+test "pictures for another view with the keyboard" {
+    var p: Shelves = .{};
+    try p.start(&.{ 0, 1, 2, 3 }, &.{ 10, 11 });
+    defer p.end();
+    const a = p.a.view;
+    const b = p.b.view;
+    const w = p.window;
+    // Nothing is selected.
+    try expect(a.group.widget.takeFocus());
+    try hold(&p.s, w, key_x, ctrl);
+    try hold(&p.s, w, key_v, ctrl);
+    _ = a.selectOnly(1);
+    try hold(&p.s, w, key_x, ctrl);
+    try expect(b.group.widget.takeFocus());
+    b.setCurrent(0);
+    // The line shows where, before the keys are pressed.
+    try app.check();
+    const line = b.onScreen(b.landingLine(.{ .to = 1, .at_end = true }));
+    const at = [2]u32{ @intCast(b.group.widget.rect.x + line.x), @intCast(line.y + 1) };
+    const blue = b.group.widget.style.get(.selection_color).pixel();
+    try expectEqual(blue, w.surface.at(at[0], at[1]));
+    try hold(&p.s, w, key_v, ctrl);
+    try p.a.expectItems(&.{ 0, 2, 3 });
+    try p.b.expectItems(&.{ 10, 1, 11 });
+    try expect(blue != w.surface.at(at[0], at[1]));
+    // In front of the current one. Then nothing waits any longer.
+    try expect(a.group.widget.takeFocus());
+    _ = a.selectOnly(2);
+    try hold(&p.s, w, key_x, ctrl);
+    try expect(b.group.widget.takeFocus());
+    b.setCurrent(0);
+    try hold(&p.s, w, key_v, .{ .ctrl = true, .shift = true });
+    try p.b.expectItems(&.{ 3, 10, 1, 11 });
+    try hold(&p.s, w, key_v, ctrl);
+    try p.b.expectItems(&.{ 3, 10, 1, 11 });
+    // The escape key, from the other view.
+    try expect(a.group.widget.takeFocus());
+    _ = a.selectOnly(0);
+    try hold(&p.s, w, key_x, ctrl);
+    try expect(b.group.widget.takeFocus());
+    try press(&p.s, w, .escape, "");
+    try expect(w.isShown());
+    try hold(&p.s, w, key_v, ctrl);
+    try p.a.expectItems(&.{ 0, 2 });
+    // Behind the last one if none is current, and into an empty one.
+    try expect(a.group.widget.takeFocus());
+    for (0..2) |i| _ = a.setSelected(i, true);
+    try hold(&p.s, w, key_x, ctrl);
+    try expect(b.group.widget.takeFocus());
+    b.setCurrent(null);
+    try hold(&p.s, w, key_v, ctrl);
+    try p.a.expectItems(&.{});
+    try p.b.expectItems(&.{ 3, 10, 1, 11, 0, 2 });
+    _ = b.selectOnly(5);
+    try hold(&p.s, w, key_x, ctrl);
+    try expect(a.group.widget.takeFocus());
+    try hold(&p.s, w, key_v, ctrl);
+    try p.a.expectItems(&.{2});
+}
+
+test "another view for pictures scrolls, and may go away" {
+    var p: Shelves = .{};
+    var many: [60]u8 = undefined;
+    for (&many, 0..) |*one, i| one.* = @intCast(i + 10);
+    try p.start(&.{ 0, 1, 2 }, &many);
+    defer p.end();
+    const a = p.a.view;
+    const b = p.b.view;
+    const w = p.window;
+    const o = b.group.widget.rect;
+    const near = [2]i32{ o.x + b.area.view.centerX(), o.y + b.area.view.bottom() - 3 };
+    try holdTo(&p.s, w, p.a.beside(0, true), near);
+    const until = app.now() + 20 * std.time.ns_per_s;
+    while (b.area.y < b.area.content.h - b.area.view.h and app.now() < until) try app.wait(0.02);
+    try expectEqual(b.area.content.h - b.area.view.h, b.area.y);
+    try expectEqual(0, a.area.y);
+    try mouse(&p.s, w, near[0], near[1], false);
+    try expect(57 < b.current.?);
+    try expectEqual(0, p.b.list.items[b.current.?]);
+    try expectEqual(61, b.count);
+    try app.check();
+
+    // Something else happens to the other view while the mouse is over it.
+    const to = [2]i32{ near[0], o.y + 40 };
+    try holdTo(&p.s, w, p.a.beside(0, true), to);
+    try expect(b.landing != null);
+    b.group.widget.hide();
+    try app.check();
+    try expect(b.landing == null);
+    try mouse(&p.s, w, to[0], to[1], false);
+    try expectEqual(2, a.count);
+    b.group.widget.show();
+    try app.check();
+    // The one with the items is hidden.
+    try holdTo(&p.s, w, p.a.beside(0, true), to);
+    try expect(b.landing != null);
+    a.group.widget.hide();
+    try app.check();
+    try expect(b.landing == null);
+    try mouse(&p.s, w, to[0], to[1], false);
+    a.group.widget.show();
+    try app.check();
+    // Without "moving" nothing goes, and without "receiving" nothing comes.
+    const receiving = b.receiving;
+    b.receiving = null;
+    try carry(&p.s, w, p.a.beside(0, true), to, .{});
+    b.receiving = receiving;
+    try expectEqual(2, a.count);
+    try holdTo(&p.s, w, p.a.beside(0, true), to);
+    try expect(b.landing != null);
+    b.group.widget.destroy();
+    try app.check();
+    try mouse(&p.s, w, to[0], to[1], false);
+    try expectEqual(2, a.count);
+    // Taken with the keyboard, and then its view is gone.
+    var c: Shelf = .{};
+    defer c.list.deinit(testing.allocator);
+    try c.start(w, 250, &.{20});
+    try app.check();
+    try expect(a.group.widget.takeFocus());
+    _ = a.selectOnly(0);
+    try hold(&p.s, w, key_x, ctrl);
+    a.group.widget.destroy();
+    try expect(c.view.group.widget.takeFocus());
+    try hold(&p.s, w, key_v, ctrl);
+    try c.expectItems(&.{20});
+}
+
+test "pictures and the rows of a table" {
+    var p: Shelves = .{};
+    try p.start(&.{ 1, 2, 3 }, &.{});
+    defer p.end();
+    const v = p.a.view;
+    const w = p.window;
+    p.b.view.group.widget.hide();
+    var orders: Orders = .{};
+    defer orders.list.deinit(testing.allocator);
+    try orders.start(&w.group, .init(250, 0, 240, 300), 3);
+    const t = orders.table;
+    const Own = struct {
+        var shelf: *Shelf = undefined;
+        var all: *Orders = undefined;
+        fn move(_: *anyopaque, table: *flitz.Table, to: usize) app.Error!void {
+            try table.moveSelected(Orders.Order, all.list.items, to);
+        }
+        fn toTable(_: *anyopaque, table: *flitz.Table, other: flitz.RowList, to: usize) app.Error!void {
+            const i = other.icons.nextSelected(0).?;
+            try all.list.insert(testing.allocator, to, .{ .number = shelf.list.orderedRemove(i) });
+            try other.icons.itemsRemoved(i, 1);
+            try table.rowsInserted(to, 1);
+            _ = table.selectOnly(to);
+        }
+        fn toView(_: *anyopaque, view: *flitz.IconView, other: flitz.RowList, to: usize) app.Error!void {
+            const i = other.table.nextSelected(0).?;
+            try shelf.list.insert(testing.allocator, to, @intCast(all.list.orderedRemove(i).number));
+            try other.table.rowsRemoved(i, 1);
+            try view.itemsInserted(to, 1);
+            _ = view.selectOnly(to);
+        }
+    };
+    Own.shelf = &p.a;
+    Own.all = &orders;
+    for (orders.list.items, 50..) |*order, i| order.number = @intCast(i);
+    t.row_height = 24;
+    t.moving = .{ .context = &orders, .move = Own.move };
+    t.receiving = .{ .context = &orders, .receive = Own.toTable };
+    try app.check();
+    const x = 250 + t.area.view.x + 8;
+    const y = t.area.view.y + 12;
+    // The view only takes items of views at first.
+    _ = t.selectOnly(0);
+    try holdTo(&p.s, w, .{ x, y }, p.a.beside(0, true));
+    try expect(v.landing == null);
+    try mouse(&p.s, w, p.a.beside(0, true)[0], p.a.beside(0, true)[1], false);
+    try expectEqual(3, t.count);
+    v.receiving = .{ .context = &p.a, .receive = Own.toView };
+    try carry(&p.s, w, .{ x, y }, p.a.beside(0, true), .{});
+    try p.a.expectItems(&.{ 1, 50, 2, 3 });
+    try expectEqual(2, t.count);
+    _ = v.selectOnly(3);
+    try holdTo(&p.s, w, p.a.beside(3, true), .{ x, y + 5 });
+    try expectEqual(1, t.landing.?.to);
+    try mouse(&p.s, w, x, y + 5, false);
+    try p.a.expectItems(&.{ 1, 50, 2 });
+    for ([_]u32{ 51, 3, 52 }, orders.list.items) |number, order| try expectEqual(number, order.number);
+}
+
 /// An IconView whose items have a number each, as their name and as the color of the picture.
 const Album = struct {
     view: *flitz.IconView = undefined,

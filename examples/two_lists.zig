@@ -3,7 +3,7 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! Rows that can be dragged from one list to another: trees at the top, and tables below them.
+//! Rows that can be dragged from one list to another: trees at the top, tables below them, and then pictures.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -55,6 +55,63 @@ const Tasks = struct {
     }
 };
 
+const Color = struct { name: []const u8, rgb: [3]u8 };
+
+const Colors = struct {
+    list: std.ArrayList(Color) = .empty,
+
+    const side = 64;
+    const vtable: flitz.IconView.Source.VTable = .{ .count = count, .item = item, .picture = picture };
+
+    fn from(context: *anyopaque) *Colors {
+        return @ptrCast(@alignCast(context));
+    }
+    fn count(context: *anyopaque) usize {
+        return from(context).list.items.len;
+    }
+    fn item(context: *anyopaque, i: usize) error{OutOfMemory}!flitz.IconView.Item {
+        return .{ .name = from(context).list.items[i].name };
+    }
+    /// A disc. The view keeps a copy.
+    fn picture(context: *anyopaque, i: usize) error{OutOfMemory}!?flitz.image.Image {
+        const Last = struct {
+            var rgba: [side * side][4]u8 = undefined;
+        };
+        const rgb = from(context).list.items[i].rgb;
+        for (&Last.rgba, 0..) |*p, n| {
+            const x = @as(f32, @floatFromInt(n % side)) + 0.5 - side / 2;
+            const y = @as(f32, @floatFromInt(n / side)) + 0.5 - side / 2;
+            const cover = std.math.clamp(side / 2 - std.math.hypot(x, y), 0, 1);
+            p.* = .{ rgb[0], rgb[1], rgb[2], @intFromFloat(255 * cover) };
+        }
+        return .{ .width = side, .height = side, .rgba = std.mem.sliceAsBytes(&Last.rgba) };
+    }
+    fn move(context: *anyopaque, view: *flitz.IconView, to: usize) flitz.app.Error!void {
+        try view.moveSelected(Color, from(context).list.items, to);
+    }
+    fn accepts(_: *anyopaque, _: *flitz.IconView, other: flitz.RowList, _: usize) bool {
+        return other == .icons;
+    }
+    fn receive(context: *anyopaque, view: *flitz.IconView, other: flitz.RowList, to: usize) flitz.app.Error!void {
+        const theirs = from(other.icons.source.?.context);
+        try view.takeSelected(Color, flitz.app.gpa, &from(context).list, other.icons, &theirs.list, to);
+    }
+
+    fn show(c: *Colors, g: *flitz.Group, colors: []const Color) !*flitz.IconView {
+        try c.list.appendSlice(flitz.app.gpa, colors);
+        const view: *flitz.IconView = try .create(g, .{}, "");
+        view.picture_size = view.group.widget.scaled(32);
+        view.name_length = 8;
+        view.wanted_columns = 3;
+        view.wanted_rows = 2;
+        view.multiple = true;
+        try view.setSource(.{ .context = c, .vtable = &vtable });
+        view.moving = .{ .context = c, .move = move };
+        view.receiving = .{ .context = c, .receive = receive, .accepts = accepts };
+        return view;
+    }
+};
+
 fn tree(g: *flitz.Group, paths: []const []const u8) !*flitz.Browser {
     const b: *flitz.Browser = try .create(g, .{}, "");
     for (paths) |path| _ = try b.add(path);
@@ -72,6 +129,10 @@ pub fn main(process: std.process.Init) !void {
     defer open.list.deinit(process.gpa);
     var done: Tasks = .{};
     defer done.list.deinit(process.gpa);
+    var all: Colors = .{};
+    defer all.list.deinit(process.gpa);
+    var liked: Colors = .{};
+    defer liked.list.deinit(process.gpa);
     const window: *flitz.Window = try .create(0, 0, "two lists");
     defer window.destroy();
     const g = &window.group;
@@ -87,9 +148,18 @@ pub fn main(process: std.process.Init) !void {
         .{ .name = "Clean the gutter", .hours = "2" },
         .{ .name = "Sharpen the knives", .hours = "1" },
     });
+    const all_view = try all.show(g, &.{
+        .{ .name = "Red", .rgb = .{ 200, 50, 45 } },
+        .{ .name = "Orange", .rgb = .{ 230, 130, 40 } },
+        .{ .name = "Yellow", .rgb = .{ 235, 205, 60 } },
+        .{ .name = "Green", .rgb = .{ 70, 150, 75 } },
+        .{ .name = "Violet", .rgb = .{ 130, 80, 175 } },
+    });
+    const liked_view = try liked.show(g, &.{.{ .name = "Blue", .rgb = .{ 50, 100, 195 } }});
     try g.setLayout(column(&.{
         grow(row(&.{ grow(left), grow(right) })),
         grow(row(&.{ grow(open_table), grow(done_table) })),
+        grow(row(&.{ grow(all_view), grow(liked_view) })),
     }), .{});
     try common.run(window);
 }

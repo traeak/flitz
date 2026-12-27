@@ -876,7 +876,6 @@ try view.setSource(.{ .context = &data, .vtable = &.{ .count = count, .item = it
 - With `dragging` the selected items can be dragged to other widgets and programs, see [Drag and drop](#drag-and-drop).
 - Call `itemsInserted`, `itemsRemoved` or `itemsChanged` when there are other items. When the size of the view changes, what was
   seen stays in view.
-- Items cannot be moved to another view as rows can, but they can be dragged and dropped there.
 
 With `moving` the user can put the selected items in another order, as the rows of a `Table`. A line between two items
 shows where they would go:
@@ -892,6 +891,7 @@ fn move(_: *anyopaque, v: *flitz.IconView, to: usize) flitz.app.Error!void {
 - `moveSelected` changes the list. The same items stay selected, and no picture is asked for again. A program whose items are not
   in a list puts them in front of the item `to` by itself, and then calls `itemsMoved(to)`.
 - `accepts` can refuse places. With both `moving` and `dragging`, the items are dragged when the mouse leaves the view.
+- With `receiving` items of another view can come here, see [Rows from one list to another](#rows-from-one-list-to-another).
 - Items have other numbers afterwards. A program that reads its pictures later must find the right one for `setPicture`.
 
 The user can rename the items if the source has a `rename`, which keeps the new name or returns false if it cannot be used:
@@ -1355,8 +1355,8 @@ fn move(_: *anyopaque, table: *flitz.Table, to: usize) flitz.app.Error!void {
 
 ### Rows from one list to another
 
-A `Browser` or `Table` with `receiving` takes rows that the user drags out of another one in the same window, if that has
-`moving`. The line then shows in the other list, which also scrolls near its edges:
+A `Browser`, `Table` or `IconView` with `receiving` takes rows that the user drags out of another one in the same window, if that has
+`moving`. For an `IconView` these are its items. The line then shows in the other list, which also scrolls near its edges:
 
 ```zig
 one.moving = .own_rows; // Browsers, with rows in `items`.
@@ -1372,7 +1372,8 @@ fn receive(_: *anyopaque, table: *flitz.Table, other: flitz.RowList, to: usize) 
 ```
 
 - `takeSelected` moves them from one list to the other, and selects them there. For anything else, such as from a table into a
-  browser, `receive` has to do all that itself; `other` tells what kind it is.
+  browser, `receive` has to do all that itself; `other` tells what kind it is, `.table`, `.browser` or `.icons`.
+- The items of an `IconView` keep their pictures if these have the same size in both.
 - `accepts` can refuse lists or places. A program that has several kinds of rows needs it.
 - Both lists call back with the reason `selected`, first the one that has lost the rows. There is no call to `move`.
 - Rows can be dragged out of a sorted table, in the order in which it shows them, but not into one.
