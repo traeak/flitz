@@ -7135,6 +7135,232 @@ test "choosing a day in a calendar" {
     }
 }
 
+fn expectPeriod(k: *const flitz.Calendar, first: flitz.Date, last: flitz.Date) !void {
+    const p = k.period() orelse return error.TestUnexpectedResult;
+    try expectEqual(first, p.first);
+    try expectEqual(last, p.last);
+}
+
+test "choosing from one day to another in a calendar" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const k: *flitz.Calendar = try .create(&window.group, .{}, "");
+    k.today = day(2026, 12, 24);
+    k.picks_period = true;
+    k.widget.setCallback(countCall, null);
+    k.setDate(day(2026, 12, 24));
+    try window.group.setLayout(flitz.layout.column(&.{fixed(k)}), .{ .border = 0 });
+    calls = 0;
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    try expectPeriod(k, day(2026, 12, 24), day(2026, 12, 24));
+    try expectEqual(1, k.period().?.days());
+    // The 8th to the 11th, which is a Friday, and the 15th.
+    const eighth = calendarCell(k, 1, 3);
+    const tenth = calendarCell(k, 3, 3);
+    const eleventh = calendarCell(k, 4, 3);
+    const fifteenth = calendarCell(k, 1, 4);
+    const inkAt = struct {
+        fn inkAt(w: *flitz.Window, p: [2]i32) u32 {
+            return @bitCast(w.surface.at(@intCast(p[0] - 9), @intCast(p[1] - 5)));
+        }
+    }.inkAt;
+    const plain = inkAt(window, tenth);
+
+    // Dragging, in both directions. It tells at the end.
+    try holdTo(&s, window, eighth, eleventh);
+    try expectPeriod(k, day(2026, 12, 8), day(2026, 12, 11));
+    try expectEqual(0, calls);
+    try mouse(&s, window, eleventh[0], eleventh[1], false);
+    try expectEqual(1, calls);
+    try expectEqual(4, k.period().?.days());
+    try expect(!k.awaits_end);
+    const between = inkAt(window, tenth);
+    const strong = inkAt(window, eighth);
+    try expect(between != plain and between != strong);
+    try expectEqual(strong, inkAt(window, eleventh));
+    try expectEqual(plain, inkAt(window, fifteenth));
+    try holdTo(&s, window, eleventh, eighth);
+    try mouse(&s, window, eighth[0], eighth[1], false);
+    // The same days, but the other end is the one that moves.
+    try expectPeriod(k, day(2026, 12, 8), day(2026, 12, 11));
+    try expectEqual(day(2026, 12, 8), k.date.?);
+
+    // Two clicks. In between it shows what the second one would do, and the pages can be turned.
+    calls = 0;
+    try single(&s, window, fifteenth[0], fifteenth[1], .{});
+    try app.check();
+    try expectPeriod(k, day(2026, 12, 15), day(2026, 12, 15));
+    try expect(k.awaits_end);
+    try expectEqual(1, calls);
+    try moveTo(&s, window, eighth[0], eighth[1]);
+    const offered = inkAt(window, tenth);
+    try expect(offered != plain and offered != between);
+    try expectPeriod(k, day(2026, 12, 15), day(2026, 12, 15));
+    try s.headless.post(window, .pointer_leave);
+    try app.check();
+    try expectEqual(plain, inkAt(window, tenth));
+    try wheel(&s, window, tenth[0], tenth[1], 1);
+    // The 5th of January.
+    const fifth = calendarCell(k, 1, 3);
+    try single(&s, window, fifth[0], fifth[1], .{});
+    try app.check();
+    try expectPeriod(k, day(2026, 12, 15), day(2027, 1, 5));
+    try expect(!k.awaits_end);
+    try expectEqual(2, calls);
+    // The next one begins again, and twice the same day is a period, too.
+    for (0..2) |i| {
+        try single(&s, window, fifth[0], fifth[1], .{});
+        try app.check();
+        try expectPeriod(k, day(2027, 1, 5), day(2027, 1, 5));
+        try expectEqual(i == 0, k.awaits_end);
+        try expectEqual(3, calls);
+    }
+
+    // With shift the end moves, also over the one that stays. A click on the end that moved begins anew.
+    k.setPeriod(day(2026, 12, 11), day(2026, 12, 15));
+    try app.check();
+    try single(&s, window, eighth[0], eighth[1], .{ .shift = true });
+    try app.check();
+    try expectPeriod(k, day(2026, 12, 8), day(2026, 12, 11));
+    try expect(!k.awaits_end);
+    try expectEqual(4, calls);
+    try single(&s, window, eighth[0], eighth[1], .{});
+    try app.check();
+    try expectPeriod(k, day(2026, 12, 8), day(2026, 12, 8));
+    try expectEqual(5, calls);
+
+    // The keys.
+    k.setDate(null);
+    try expectEqual(null, k.period());
+    for ([_]flitz.event.Key{ .right, .down, .left, .page_down, .page_up, .page_down, .right }, [_]flitz.event.Modifiers{
+        .{ .shift = true }, .{ .shift = true }, .{ .shift = true }, .{ .shift = true }, .{ .shift = true, .ctrl = true }, .{ .ctrl = true }, .{},
+    }, [_][2]flitz.Date{
+        .{ day(2026, 12, 24), day(2026, 12, 24) }, .{ day(2026, 12, 24), day(2026, 12, 31) }, .{ day(2026, 12, 24), day(2026, 12, 30) },
+        .{ day(2026, 12, 24), day(2027, 1, 30) },  .{ day(2026, 1, 30), day(2026, 12, 24) },  .{ day(2027, 1, 30), day(2027, 1, 30) },
+        .{ day(2027, 1, 31), day(2027, 1, 31) },
+    }, 0..) |key, modifiers, wanted, i| {
+        errdefer std.debug.print("key {d}\n", .{i});
+        try hold(&s, window, key, modifiers);
+        try expectPeriod(k, wanted[0], wanted[1]);
+        try expectEqual(k.date.?.month, k.page.month);
+    }
+
+    // The escape key brings back what was there, and the button is then no longer of use.
+    for ([_]bool{ false, true }) |at_once| {
+        // Not even those that want to know of every click hear of it.
+        k.widget.when = .{ .release = true, .changed = at_once, .not_changed = true };
+        k.setPeriod(day(2026, 12, 15), day(2026, 12, 11));
+        calls = 0;
+        try app.check();
+        try holdTo(&s, window, eighth, tenth);
+        try expectPeriod(k, day(2026, 12, 8), day(2026, 12, 10));
+        const told = calls;
+        try expectEqual(@as(@TypeOf(calls), if (at_once) 2 else 0), told);
+        try hold(&s, window, .escape, .{});
+        try expectPeriod(k, day(2026, 12, 11), day(2026, 12, 15));
+        try expectEqual(day(2026, 12, 11), k.date.?);
+        try expectEqual(@as(@TypeOf(calls), if (at_once) 3 else 0), calls);
+        try moveTo(&s, window, eighth[0], eighth[1]);
+        try mouse(&s, window, eighth[0], eighth[1], false);
+        try expectPeriod(k, day(2026, 12, 11), day(2026, 12, 15));
+        try expectEqual(@as(@TypeOf(calls), if (at_once) 3 else 0), calls);
+        try expect(!k.awaits_end);
+    }
+    k.widget.when = .{ .release = true };
+    // Also if it had one end only.
+    try single(&s, window, eighth[0], eighth[1], .{});
+    try app.check();
+    try holdTo(&s, window, tenth, eleventh);
+    try expectPeriod(k, day(2026, 12, 8), day(2026, 12, 11));
+    try hold(&s, window, .escape, .{});
+    try mouse(&s, window, eleventh[0], eleventh[1], false);
+    try expectPeriod(k, day(2026, 12, 8), day(2026, 12, 8));
+    try expect(k.awaits_end);
+
+    // From right to left. The 8th is the second one from the right.
+    app.setRightToLeft(true);
+    defer app.setRightToLeft(false);
+    k.setDate(null);
+    try app.check();
+    try holdTo(&s, window, calendarCell(k, 5, 3), calendarCell(k, 2, 3));
+    const at = calendarCell(k, 2, 3);
+    try mouse(&s, window, at[0], at[1], false);
+    try expectPeriod(k, day(2026, 12, 8), day(2026, 12, 11));
+    try hold(&s, window, .left, .{ .shift = true });
+    try expectPeriod(k, day(2026, 12, 8), day(2026, 12, 12));
+
+    // Without periods it is as ever, whatever was there before. The escape key works there, too.
+    k.picks_period = false;
+    try expectPeriod(k, day(2026, 12, 12), day(2026, 12, 12));
+    try holdTo(&s, window, calendarCell(k, 5, 3), at);
+    try expectEqual(day(2026, 12, 11), k.date.?);
+    try hold(&s, window, .escape, .{});
+    try expectEqual(day(2026, 12, 12), k.date.?);
+    try mouse(&s, window, at[0], at[1], false);
+    try expectEqual(day(2026, 12, 12), k.date.?);
+    try expect(!k.awaits_end);
+}
+
+test "a period over days that cannot be chosen" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const k: *flitz.Calendar = try .create(&window.group, .{}, "");
+    k.today = day(2026, 12, 24);
+    k.picks_period = true;
+    const Own = struct {
+        fn isWorkday(_: ?*anyopaque, d: flitz.Date) bool {
+            return d.weekday() != .saturday and d.weekday() != .sunday;
+        }
+    };
+    k.limits = .{ .minimum = day(2026, 12, 3), .accepts = Own.isWorkday };
+    k.showMonth(day(2026, 12, 1));
+    try window.group.setLayout(flitz.layout.column(&.{fixed(k)}), .{ .border = 0 });
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    // It does not begin on a Saturday, nor before the first day.
+    const eighth = calendarCell(k, 1, 3);
+    for ([_][2]i32{ calendarCell(k, 5, 3), calendarCell(k, 1, 2) }) |p| {
+        try holdTo(&s, window, p, eighth);
+        try mouse(&s, window, eighth[0], eighth[1], false);
+        try expectEqual(null, k.period());
+    }
+    const saturday = calendarCell(k, 5, 3);
+    const friday = calendarCell(k, 4, 3);
+    const tuesday = calendarCell(k, 1, 4);
+    for ([_]bool{ true, false }) |crosses| {
+        k.crosses = crosses;
+        k.setDate(null);
+        // It cannot end there either, but it goes on behind that.
+        try holdTo(&s, window, eighth, friday);
+        try moveTo(&s, window, saturday[0], saturday[1]);
+        try expectPeriod(k, day(2026, 12, 8), day(2026, 12, 11));
+        try moveTo(&s, window, tuesday[0], tuesday[1]);
+        try mouse(&s, window, tuesday[0], tuesday[1], false);
+        try expectPeriod(k, day(2026, 12, 8), day(2026, 12, @as(i32, if (crosses) 15 else 11)));
+        // Backwards with two clicks.
+        for ([_][2]i32{ tuesday, eighth }) |p| {
+            try single(&s, window, p[0], p[1], .{});
+            try app.check();
+        }
+        try expectPeriod(k, day(2026, 12, @as(i32, if (crosses) 8 else 14)), day(2026, 12, 15));
+        k.setDate(day(2026, 12, 11));
+        try hold(&s, window, .right, .{ .shift = true });
+        try expectPeriod(k, day(2026, 12, 11), day(2026, 12, @as(i32, if (crosses) 14 else 11)));
+        // Without shift it is one day again, which can be anywhere.
+        try hold(&s, window, .right, .{});
+        try expectPeriod(k, day(2026, 12, @as(i32, if (crosses) 15 else 14)), day(2026, 12, @as(i32, if (crosses) 15 else 14)));
+    }
+}
+
 test "days that cannot be chosen, and other weeks" {
     var s: Setup = undefined;
     try s.start();

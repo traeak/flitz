@@ -462,6 +462,12 @@ if (d.value()) |date| ...; // Null while the text is no date, or not within the 
 
 - The arrow keys go to other days, home and end to the ends of the month, page up and down to other months, and with shift to
   other years. The wheel also turns the pages, and a click on the name of the month goes back to today.
+- With `picks_period` a calendar is for all from one day to another. The user drags over them, or clicks on both ends, also in
+  different months. Shift with a click or with the keys moves the end, and ctrl with page up and down goes to other years.
+  `setPeriod` sets it, and `period()` has the first and the last day, and how many there are. The callback already comes for the
+  first click, when it is one day and `awaits_end` is set. The ends are always days that can be chosen, but there may be others
+  between them, such as weekends; with `crosses = false` it stops before those.
+- The escape key brings back what was chosen before, while the mouse button is still down.
 - `Date.format` is for all fields: 2026-12-24, 24.12.2026 or 12/24/2026. The first one can always be typed, too.
 - `Calendar.first_day`, `month_names` and `day_names` are for other countries and languages. The language of the system is not
   asked. `shows_weeks` adds the numbers of the weeks, by the rules of ISO.

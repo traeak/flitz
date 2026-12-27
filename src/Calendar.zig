@@ -3,7 +3,7 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! Shows a month, for choosing a day. FLTK 2 has no such widget.
+//! Shows a month, for choosing a day, or all from one day to another. FLTK 2 has no such widget.
 
 const std = @import("std");
 const app = @import("app.zig");
@@ -59,8 +59,17 @@ const Page = struct {
 };
 
 widget: Widget,
-/// What is chosen, if anything. Call setDate() to change it.
+/// What is chosen, if anything. Call setDate() to change it. Of a period it is the end that was moved last.
 date: ?Date = null,
+/// Chooses all from one day to another. The user drags over them, or clicks on both ends. See period().
+picks_period: bool = false,
+/// If a period can go over days that cannot be chosen, such as weekends. Its ends are never such days.
+crosses: bool = true,
+/// The end of the period that stays when the other one is moved. Call setPeriod() to change it.
+other: ?Date = null,
+/// The user has clicked on one end of the period, and the next click is for the other one. Until then that is a period of
+/// one day.
+awaits_end: bool = false,
 /// The month that is shown. Call showMonth() to change it.
 page: Page,
 limits: Limits = .{},
@@ -69,14 +78,20 @@ shows_weeks: bool = false,
 /// The day with a frame around it. Null for the one that it is now.
 today: ?Date = null,
 /// Before the user began to change it.
-previous: ?Date = null,
-/// The mouse button went down on a day.
-is_choosing: bool = false,
+previous: State = .{},
+held: Held = .nothing,
+/// Where the period would end with a click here.
+hover: ?Date = null,
 popup: ?*Popup = null,
+
+const State = struct { date: ?Date = null, other: ?Date = null, awaits_end: bool = false };
+
+/// What the mouse button went down on. It is an end if it moves the one of a period that is there already.
+const Held = enum { nothing, day, end, canceled };
 
 const vtable: Widget.VTable = .{ .draw = draw, .handle = handle, .measure = measure, .destroy = destroy };
 
-/// Calls back when the user chooses a day.
+/// Calls back when the user chooses a day. With picks_period also when only the first one is chosen.
 pub fn create(group: *Group, rect: Rectangle, label: []const u8) Error!*Calendar {
     const k = try app.gpa.create(Calendar);
     k.* = .{ .page = .of(.today()), .widget = .{
@@ -108,6 +123,18 @@ pub fn setDate(k: *Calendar, to: ?Date) void {
     if (to) |d| k.showMonth(d);
 }
 
+/// In any order, and also shows the month of the second one. They need not be within the limits. Does not call back.
+pub fn setPeriod(k: *Calendar, start: Date, end: Date) void {
+    k.put(end, start);
+    k.showMonth(end);
+}
+
+/// Null if nothing is chosen. Without picks_period it has one day.
+pub fn period(k: *const Calendar) ?Date.Period {
+    const d = k.date orelse return null;
+    return .init(if (k.picks_period) k.other orelse d else d, d);
+}
+
 /// Shows the month that this day is in.
 pub fn showMonth(k: *Calendar, d: Date) void {
     if (std.meta.eql(k.page, Page.of(d))) return;
@@ -116,10 +143,43 @@ pub fn showMonth(k: *Calendar, d: Date) void {
 }
 
 fn set(k: *Calendar, to: ?Date) void {
+    k.put(to, to);
+}
+
+fn put(k: *Calendar, to: ?Date, other: ?Date) void {
     k.widget.flags.changed = false;
-    if (std.meta.eql(k.date, to)) return;
+    k.setAwaits(false);
+    if (std.meta.eql(k.date, to) and std.meta.eql(k.other, other)) return;
     k.date = to;
+    k.other = other;
     k.widget.redraw();
+}
+
+fn setAwaits(k: *Calendar, on: bool) void {
+    k.awaits_end = on;
+    k.setHover(null);
+}
+
+fn setHover(k: *Calendar, to: ?Date) void {
+    if (std.meta.eql(k.hover, to)) return;
+    k.hover = to;
+    k.widget.redraw();
+}
+
+fn state(k: *const Calendar) State {
+    return .{ .date = k.date, .other = k.other, .awaits_end = k.awaits_end };
+}
+
+/// How far a period from "start" can go in the direction of this day.
+fn reach(k: *const Calendar, start: Date, to: Date) Date {
+    if (!k.picks_period or k.crosses) return to;
+    var d = start;
+    while (!d.eql(to)) {
+        const next = d.addDays(if (to.before(start)) -1 else 1) orelse break;
+        if (!k.limits.allows(next)) break;
+        d = next;
+    }
+    return d;
 }
 
 fn turnPage(k: *Calendar, months: i32) void {
@@ -236,7 +296,9 @@ fn keyTarget(k: *const Calendar) ?Date {
         const start = if (std.meta.eql(k.page, Page.of(now))) now else k.page.first();
         return k.allowed(start, false) orelse k.allowed(start, true);
     };
-    const months: i32 = if (app.current.modifiers.shift) 12 else 1;
+    // Shift moves the end of a period.
+    const m = app.current.modifiers;
+    const months: i32 = if (m.ctrl or (m.shift and !k.picks_period)) 12 else 1;
     const to: ?Date, const backwards = switch (app.readingKey()) {
         .left => .{ old.addDays(-1), true },
         .right => .{ old.addDays(1), false },
@@ -254,12 +316,13 @@ fn keyTarget(k: *const Calendar) ?Date {
     return k.allowed(near, !backwards) orelse old;
 }
 
-/// This may call back, so do nothing after it.
-fn change(k: *Calendar, to: Date, held: bool) void {
-    const same = if (k.date) |d| d.eql(to) else false;
+/// "other" is the end that stays, or the same day. This may call back, so do nothing after it.
+fn change(k: *Calendar, wanted: Date, other: Date, held: bool) void {
+    const to = k.reach(other, wanted);
+    const same = std.meta.eql(k.date, @as(?Date, to)) and std.meta.eql(k.other, @as(?Date, other));
     if (!held) k.showMonth(to);
-    if (same) return;
-    k.set(to);
+    if (same) return k.setAwaits(false);
+    k.put(to, other);
     const w = &k.widget;
     if (w.when.changed or (w.when.release and !held)) return w.doCallback();
     w.flags.changed = true;
@@ -269,6 +332,7 @@ fn wheel(k: *Calendar) bool {
     const by = if (app.current.dy != 0) app.current.dy else app.current.dx;
     if (by == 0) return false;
     k.turnPage(if (by < 0) -1 else 1);
+    if (k.awaits_end) k.setHover(k.dayAtMouse());
     return true;
 }
 
@@ -278,24 +342,42 @@ fn handle(w: *Widget, e: Event) bool {
     switch (e) {
         .push => {
             if (w.isPushed()) return true;
-            k.previous = k.date;
-            k.is_choosing = false;
+            k.previous = k.state();
+            k.held = .nothing;
             switch (k.partAtMouse()) {
                 .months => |n| k.turnPage(n),
                 .title => k.showMonth(k.today orelse .today()),
                 .day => |d| {
-                    k.is_choosing = true;
-                    if (k.limits.allows(d)) k.change(d, true);
+                    const can = k.limits.allows(d);
+                    // A period needs a first day.
+                    if (!can and k.picks_period) return true;
+                    const moves_end = k.picks_period and k.other != null and (k.awaits_end or app.current.modifiers.shift);
+                    k.held = if (moves_end) .end else .day;
+                    if (can) k.change(d, if (moves_end) k.other.? else d, true);
                 },
                 .nothing => {},
             }
         },
         // The page stays until the release, else other days would be below the mouse.
-        .drag => if (k.is_choosing) if (k.dayAtMouse()) |d| k.change(d, true),
+        .drag => if (k.held == .day or k.held == .end) if (k.dayAtMouse()) |d|
+            k.change(d, if (k.picks_period) k.other orelse d else d, true),
+        .cancel => {
+            if (k.held != .day and k.held != .end) return false;
+            k.held = .canceled;
+            const old = k.previous;
+            const is_other = !std.meta.eql(k.date, old.date) or !std.meta.eql(k.other, old.other);
+            k.put(old.date, old.other);
+            k.setAwaits(old.awaits_end);
+            if (is_other and w.when.changed) w.doCallback();
+        },
         .release => {
             if (w.isPushed()) return true;
-            const is_other = !std.meta.eql(k.date, k.previous);
+            const held = k.held;
+            k.held = .nothing;
+            if (held == .canceled) return true;
+            const is_other = !std.meta.eql(k.date, k.previous.date) or !std.meta.eql(k.other, k.previous.other);
             if (is_other) if (k.date) |d| k.showMonth(d);
+            if (k.picks_period and held == .day) k.setAwaits(k.date != null and std.meta.eql(k.date, k.other));
             if (w.when.release and (is_other or w.when.not_changed)) {
                 w.flags.changed = false;
                 w.doCallback();
@@ -308,7 +390,15 @@ fn handle(w: *Widget, e: Event) bool {
                 w.flags.changed = false;
                 w.doCallback();
             },
-            else => k.change(k.keyTarget() orelse return false, false),
+            else => {
+                const to = k.keyTarget() orelse return false;
+                k.change(to, if (k.picks_period and app.current.modifiers.shift) k.other orelse to else to, false);
+            },
+        },
+        .move => if (k.picks_period and k.awaits_end) k.setHover(k.dayAtMouse()) else return Widget.handleDefault(w, e),
+        .leave => {
+            k.setHover(null);
+            return Widget.handleDefault(w, e);
         },
         .focus, .unfocus => w.redraw(),
         else => return Widget.handleDefault(w, e),
@@ -390,6 +480,9 @@ fn drawGrid(k: *const Calendar, c: *Canvas, g: *const Grid) Error!void {
         try kind.draw(c, day_names[(i + @backingInt(first_day)) % 7], g.cell(side + @as(i32, @intCast(i)), 1), raw);
     }
     const now = k.today orelse Date.today();
+    const chosen = k.period();
+    // What a click here would make of it.
+    const offered: ?Date.Period = if (k.hover) |d| if (k.other) |start| .init(start, k.reach(start, d)) else null else null;
     for (0..weeks) |i| {
         const week: i32 = @intCast(i);
         if (0 < side) {
@@ -402,13 +495,19 @@ fn drawGrid(k: *const Calendar, c: *Canvas, g: *const Grid) Error!void {
             const column: i32 = @intCast(j);
             const d = g.day(column, week) orelse continue;
             const r = g.cell(side + column, week + 2);
-            const is_chosen = if (k.date) |v| v.eql(d) else false;
-            c.color = if (!std.meta.eql(k.page, Page.of(d)) or !k.limits.allows(d) or flags.inactive_r) pale else line;
-            if (is_chosen) {
+            const is_chosen = if (chosen) |p| p.contains(d) else false;
+            const is_end = is_chosen and (d.eql(chosen.?.first) or d.eql(chosen.?.last));
+            const is_offered = if (offered) |p| p.contains(d) else false;
+            const is_pale = !std.meta.eql(k.page, Page.of(d)) or !k.limits.allows(d) or flags.inactive_r;
+            c.color = if (is_pale) pale else line;
+            if (is_chosen or is_offered) {
                 const color = w.style.get(.selection_color);
-                c.color = if (flags.inactive_r) color.lerp(face, 0.5) else color;
+                const strong = if (flags.inactive_r) color.lerp(face, 0.5) else color;
+                const below = if (is_end) strong else strong.lerp(face, if (is_chosen) 0.65 else 0.8);
+                c.color = below;
                 c.fillRect(r);
-                c.color = w.style.get(.selection_text_color).contrast(c.color);
+                const ink = if (is_end) w.style.get(.selection_text_color).contrast(below) else line.contrast(below);
+                c.color = if (is_pale and !is_end) ink.lerp(below, 0.5) else ink;
             }
             try kind.draw(c, std.fmt.bufPrint(&buffer, "{d}", .{d.day}) catch unreachable, r, raw);
             if (d.eql(now)) c.strokeRect(r);

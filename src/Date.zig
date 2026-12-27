@@ -19,6 +19,26 @@ day: u8,
 
 pub const Weekday = enum(u3) { monday, tuesday, wednesday, thursday, friday, saturday, sunday };
 
+/// From one day to another, which both belong to it.
+pub const Period = struct {
+    first: Date,
+    last: Date,
+
+    /// In any order.
+    pub fn init(a: Date, b: Date) Period {
+        return if (b.before(a)) .{ .first = b, .last = a } else .{ .first = a, .last = b };
+    }
+
+    pub fn contains(p: Period, d: Date) bool {
+        return !d.before(p.first) and !p.last.before(d);
+    }
+
+    /// How many there are. A period of one day has 1.
+    pub fn days(p: Period) i32 {
+        return p.last.number() - p.first.number() + 1;
+    }
+};
+
 pub const Format = enum {
     /// 2026-12-24
     iso,
