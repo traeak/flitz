@@ -145,7 +145,7 @@ fn drawArrow(w: *Widget, c: *Canvas) Widget.Error!void {
 }
 
 fn updateButtons(d: *HelpDialog) void {
-    const size = d.view.group.widget.style.get(.text_size);
+    const size = d.view.group.widget.style.plain(.text_size);
     for ([_]*Button{ d.back, d.forward, d.smaller, d.larger }, [_]bool{
         0 < d.current, d.current + 1 < d.visits.items.len, smallest < size, size < largest,
     }) |b, on| if (on) b.widget.activate() else b.widget.deactivate();
@@ -206,7 +206,7 @@ fn push(d: *HelpDialog, w: *Widget) Error!void {
         // The window should not grow with the text.
         const size = try view.measure();
         view.wanted = .{ .w = size.w, .h = size.h };
-        try view.setStyle(.text_size, std.math.clamp(view.style.get(.text_size) + by, smallest, largest));
+        try view.setStyle(.text_size, std.math.clamp(view.style.plain(.text_size) + by, smallest, largest));
         view.relayout();
         d.updateButtons();
     }

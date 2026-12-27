@@ -6,6 +6,7 @@
 //! Lets every example save a picture of its window instead of opening it:
 //!   zig build run-hello -- --png hello.png
 //! With --rtl before that its widgets go from right to left.
+//! In all of them ctrl with plus, minus and 0 makes everything larger and smaller.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -23,7 +24,7 @@ pub fn init(process: std.process.Init) !void {
         headless = .init(process.gpa, process.io);
         return flitz.init(process.gpa, process.io, .{ .backend = headless.backend(), .right_to_left = right_to_left });
     }
-    return flitz.init(process.gpa, process.io, .{ .right_to_left = right_to_left });
+    return flitz.init(process.gpa, process.io, .{ .right_to_left = right_to_left, .scale_keys = .everything });
 }
 
 /// The room for some lines in the text font of a widget, the widest of which is like this one. For widgets that draw

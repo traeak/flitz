@@ -52,6 +52,10 @@ wakes_at: ?i96 = null,
 /// What the backend was told last, or told us.
 system_rect: Rectangle = .{},
 
+/// The size before another scale of the program or its text has changed it, and what it is since then. See fitScale().
+plain_size: Widget.Size = .{ .w = 0, .h = 0 },
+scaled_size: Widget.Size = .{ .w = 0, .h = 0 },
+
 /// Use setState() to change it. The user may do that, too.
 state: platform.State = .normal,
 /// How large it was before it became something else than normal.
@@ -248,6 +252,22 @@ pub fn show(w: *Window) Error!void {
         if (w.state != .normal) if (vt.setState) |set| set(app.backend.context, h, w.state);
     }
     vt.show(app.backend.context, h);
+}
+
+/// After the scale of the program or of its text has changed: as large as the contents need, and not larger than the monitor if
+/// they need less. Otherwise it is as large as the user or the program made it, also if other scales have changed that.
+pub fn fitScale(w: *Window) error{OutOfMemory}!void {
+    const r = w.widget().rect;
+    if (w.handle == null or w.kind != .normal or w.state != .normal) return;
+    if (r.w != w.scaled_size.w or r.h != w.scaled_size.h) w.plain_size = .{ .w = r.w, .h = r.h };
+    const least = w.limits orelse try w.naturalLimits();
+    const room = Monitor.at(r.x, r.y).work;
+    const size: Widget.Size = .{
+        .w = @max(least.min_w, @min(w.plain_size.w, room.w)),
+        .h = @max(least.min_h, @min(w.plain_size.h, room.h)),
+    };
+    w.scaled_size = size;
+    w.widget().resize(.init(r.x, r.y, size.w, size.h));
 }
 
 /// Everything in it is measured and drawn again.

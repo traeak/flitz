@@ -1429,8 +1429,8 @@ test "layout: every kind of widget gets the size it measures" {
     testing.allocator.free(try checkEveryWidget(null));
 }
 
-/// Returns the pixels. A theme is used while the window is open, and taken away again if `stays` is false.
-fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32 {
+/// Returns the pixels. A theme is used while the window is open, and taken away again without "true". Or the text gets another size.
+fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool }, text_scale: f32 }) ![]u32 {
     const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
     const g = &window.group;
@@ -1634,11 +1634,19 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     _ = ok.widget.takeFocus();
     try app.check();
     if (change) |c| {
-        c.theme.apply();
-        try app.check();
-        if (!c.stays) {
-            c.theme.remove();
-            try app.check();
+        switch (c) {
+            .theme => |t| {
+                t[0].apply();
+                try app.check();
+                if (!t[1]) {
+                    t[0].remove();
+                    try app.check();
+                }
+            },
+            .text_scale => |v| {
+                app.setTextScale(v);
+                try app.check();
+            },
         }
         // It does not become smaller by itself.
         const least = try window.widget().measure();
@@ -12651,11 +12659,11 @@ test "layout: every kind of widget gets the size it measures in a theme" {
     defer theme.deinit();
     const plain = try checkEveryWidget(null);
     defer gpa.free(plain);
-    const back = try checkEveryWidget(.{ .theme = theme, .stays = false });
+    const back = try checkEveryWidget(.{ .theme = .{ theme, false } });
     defer gpa.free(back);
     try testing.expectEqualSlices(u32, plain, back);
     // One that was there before looks like one that was made with it.
-    const changed = try checkEveryWidget(.{ .theme = theme, .stays = true });
+    const changed = try checkEveryWidget(.{ .theme = .{ theme, true } });
     defer gpa.free(changed);
     const made = try checkEveryWidget(null);
     defer gpa.free(made);
@@ -22755,4 +22763,233 @@ test "dragging rows to another window" {
     try hold(&s, two, key_v, ctrl);
     try expectText("0c ", try labelsOf(a, &buffer));
     try expectEqual(4, b.items.children.items.len);
+}
+
+/// A window that is as large as its contents.
+const Form = struct {
+    s: Setup = undefined,
+    window: *flitz.Window = undefined,
+    field: *flitz.Input = undefined,
+    button: *flitz.Button = undefined,
+    told: usize = 0,
+
+    fn start(f: *Form) !void {
+        try f.s.start();
+        f.window = try .create(0, 0, "form");
+        f.field = try .create(&f.window.group, .{}, "Name:");
+        f.button = try .create(&f.window.group, .{}, "Push");
+        try f.window.group.setLayout(layout.column(&.{ fixed(f.field), fixed(f.button), grow(layout.space) }), .{});
+        try f.window.show();
+        try f.s.headless.post(f.window, .focus_in);
+        try app.check();
+        app.scale_callback = .{ .function = tell, .data = f };
+    }
+    fn end(f: *Form) void {
+        f.window.destroy();
+        flitz.deinit();
+    }
+    fn tell(data: ?*anyopaque) void {
+        const f: *Form = @ptrCast(@alignCast(data.?));
+        f.told += 1;
+    }
+    fn size(f: *const Form) [2]i32 {
+        const r = f.window.widget().rect;
+        return .{ r.w, r.h };
+    }
+};
+
+test "another scale while the program runs" {
+    var f: Form = .{};
+    try f.start();
+    defer f.end();
+    const start = f.size();
+    const field = f.field.widget.rect;
+    app.setScale(2);
+    try app.check();
+    // The same in units, with more pixels.
+    try expectEqual(start, f.size());
+    try expectEqual(field, f.field.widget.rect);
+    try expectEqual(@as(u32, @intCast(2 * start[0])), f.window.surface.width);
+    try expectEqual(1, f.told);
+    app.setScale(2);
+    app.setScale(std.math.nan(f32));
+    try expectEqual(1, f.told);
+    app.setScale(0.1);
+    try expectEqual(1, app.scaleOf(f.window));
+    // At the start there was none.
+    app.setScale(null);
+    try expect(app.forced_scale == null);
+
+    // Not over the monitor, unless the contents need that. And back.
+    f.s.headless.screen_rect = .sized(500, 300);
+    f.window.widget().resize(.init(0, 0, 450, 280));
+    try app.check();
+    f.s.headless.screen_rect = .sized(250, 20);
+    app.setScale(2);
+    try app.check();
+    try expectEqual([2]i32{ 250, start[1] }, f.size());
+    f.s.headless.screen_rect = .sized(500, 300);
+    app.setScale(1);
+    try app.check();
+    try expectEqual([2]i32{ 450, 280 }, f.size());
+    // The user changes it in between.
+    f.s.headless.screen_rect = .sized(250, 200);
+    app.setScale(2);
+    try app.check();
+    try f.s.headless.post(f.window, .{ .rect = .init(0, 0, 240, 190) });
+    try app.check();
+    f.s.headless.screen_rect = .sized(500, 300);
+    app.setScale(1);
+    try app.check();
+    try expectEqual([2]i32{ 240, 190 }, f.size());
+    // One that is maximized is up to the system.
+    try f.s.headless.post(f.window, .{ .state = .maximized });
+    try app.check();
+    f.s.headless.screen_rect = .sized(230, 180);
+    app.setScale(2);
+    try app.check();
+    try expectEqual([2]i32{ 240, 190 }, f.size());
+}
+
+test "larger text while the program runs" {
+    for ([_]bool{ false, true }) |rtl| {
+        var f: Form = .{};
+        try f.start();
+        defer f.end();
+        app.setRightToLeft(rtl);
+        // Sizes that a widget has itself follow, too.
+        try f.button.widget.setStyle(.label_size, 10);
+        f.button.widget.relayout();
+        try app.check();
+        const start = f.size();
+        const field = f.field.widget.rect;
+        const button = f.button.widget.rect;
+        app.setTextScale(2);
+        try app.check();
+        try expectEqual(20, f.button.widget.style.get(.label_size));
+        try expectEqual(10, f.button.widget.style.plain(.label_size));
+        try expectEqual(10, f.window.widget().scaled(5));
+        try expect(button.h + 8 <= f.button.widget.rect.h and field.h + 8 <= f.field.widget.rect.h);
+        const least = try f.window.widget().measure();
+        try expectEqual([2]i32{ least.w, least.h }, f.size());
+        try expect(start[0] < least.w and start[1] < least.h);
+        // There is still one pixel for each unit.
+        try expectEqual(@as(u32, @intCast(least.w)), f.window.surface.width);
+        app.setTextScale(1.25);
+        try app.check();
+        try expect(f.size()[0] < least.w and start[0] < f.size()[0]);
+        app.setTextScale(1);
+        try app.check();
+        try expectEqual(start, f.size());
+        try expectEqual(field, f.field.widget.rect);
+        // Smaller text leaves the window as it is.
+        app.setTextScale(0.5);
+        app.setTextScale(0.1);
+        app.setTextScale(std.math.inf(f32));
+        try app.check();
+        try expectEqual(0.5, flitz.Style.text_scale);
+        try expectEqual(start, f.size());
+        try expectEqual(4, f.told);
+        app.setTextScale(1);
+        // Both at once.
+        app.setScale(1.5);
+        app.setTextScale(2);
+        try app.check();
+        try expectEqual([2]i32{ least.w, least.h }, f.size());
+        try expectEqual(flitz.Surface.count(least.w, 1.5), f.window.surface.width);
+    }
+    // The next program begins without it.
+    var f: Form = .{};
+    try f.start();
+    defer f.end();
+    try expectEqual(1, flitz.Style.text_scale);
+}
+
+test "the buttons for the text of the help window count from the size without the scale" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const d: *flitz.HelpDialog = try .create();
+    defer d.destroy();
+    try d.view.setText("<p>Some words");
+    try d.window.show();
+    app.setTextScale(2);
+    try app.check();
+    const style = &d.view.group.widget;
+    const old = style.style.plain(.text_size);
+    d.larger.widget.doCallback();
+    try app.check();
+    try expectEqual(old + 2, style.style.plain(.text_size));
+    try expectEqual(2 * old + 4, style.style.get(.text_size));
+}
+
+test "every widget follows the size of the text" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const gpa = testing.allocator;
+    const plain = try checkEveryWidget(null);
+    defer gpa.free(plain);
+    for ([_]f32{ 1.5, 0.8 }) |v| {
+        // One that was there before looks like one that was made with it.
+        app.setTextScale(1);
+        const changed = try checkEveryWidget(.{ .text_scale = v });
+        defer gpa.free(changed);
+        const made = try checkEveryWidget(null);
+        defer gpa.free(made);
+        try testing.expectEqualSlices(u32, made, changed);
+        try expect(if (v < 1) made.len < plain.len else plain.len < made.len);
+    }
+    const back = try checkEveryWidget(.{ .text_scale = 1 });
+    defer gpa.free(back);
+    try testing.expectEqualSlices(u32, plain, back);
+}
+
+test "the keys for the scale" {
+    var f: Form = .{};
+    try f.start();
+    defer f.end();
+    try expect(f.field.widget.takeFocus());
+    try typeText(&f.s, f.window, "ab");
+    const plus: flitz.event.Key = .char('=');
+    const minus: flitz.event.Key = .char('-');
+    try hold(&f.s, f.window, plus, ctrl);
+    try expect(app.forced_scale == null);
+    app.scale_keys = .everything;
+    for ([_]f32{ 1.25, 1.5 }) |v| {
+        try hold(&f.s, f.window, plus, ctrl);
+        try expectEqual(v, app.scaleOf(f.window));
+    }
+    try hold(&f.s, f.window, .char('+'), .{ .ctrl = true, .shift = true });
+    try expectEqual(1.75, app.scaleOf(f.window));
+    try hold(&f.s, f.window, .keypad_subtract, ctrl);
+    try expectEqual(1.5, app.scaleOf(f.window));
+    // Without ctrl, or with others, it is something else.
+    try hold(&f.s, f.window, plus, .{ .ctrl = true, .alt = true });
+    try hold(&f.s, f.window, plus, .{});
+    try expectEqual(1.5, app.scaleOf(f.window));
+    try hold(&f.s, f.window, .char('0'), ctrl);
+    try expect(app.forced_scale == null);
+    // There is nothing smaller.
+    f.told = 0;
+    try hold(&f.s, f.window, minus, ctrl);
+    try expectEqual(0, f.told);
+
+    app.scale_keys = .text;
+    try hold(&f.s, f.window, minus, ctrl);
+    try expectEqual(0.9, flitz.Style.text_scale);
+    for (0..20) |_| try hold(&f.s, f.window, plus, ctrl);
+    try expectEqual(3, flitz.Style.text_scale);
+    try hold(&f.s, f.window, .keypad_0, ctrl);
+    try expectEqual(1, flitz.Style.text_scale);
+    try expect(app.forced_scale == null);
+    try expectText("ab", f.field.text());
+
+    // A widget that has another use for them goes first.
+    try f.button.widget.addShortcut(.{ .key = plus, .ctrl = true });
+    f.button.widget.setCallback(countCall, null);
+    calls = 0;
+    try hold(&f.s, f.window, plus, ctrl);
+    try expectEqual(1, flitz.Style.text_scale);
+    try expectEqual(1, calls);
 }

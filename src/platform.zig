@@ -272,6 +272,10 @@ pub const VTable = struct {
     /// change; then call app.damaged = true or dispatch something. Null if always 1.
     /// app.forced_scale goes first.
     scale: ?*const fn (*anyopaque, ?Handle) f32 = null,
+    /// Sets app.forced_scale to this, where null is for that of the system. Then windows get as many pixels as they need for their
+    /// size in units, and Window.systemMoved() is called for all, also for those that are maximized or fill the screen and get
+    /// another number of units instead. Null if there is nothing to do but setting it.
+    rescale: ?*const fn (*anyopaque, ?f32) void = null,
     /// Shows part of the surface. The rectangle is in its pixels, not empty.
     present: *const fn (*anyopaque, Handle, *const Surface, Rectangle) Error!void,
     /// Makes the text available to other programs. Copies it.

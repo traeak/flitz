@@ -16,6 +16,7 @@ const Widget = @import("Widget.zig");
 const Window = @import("Window.zig");
 const Popup = @import("Popup.zig");
 const SharedImage = @import("SharedImage.zig");
+const Style = @import("Style.zig");
 const Tooltip = @import("Tooltip.zig");
 const Suggestions = @import("Suggestions.zig");
 const Fonts = @import("fonts.zig").Fonts;
@@ -36,6 +37,8 @@ pub const Options = struct {
     /// Pixels per unit, instead of what the system says. The user can also set
     /// FLTK_SCALING_FACTOR in the environment, which goes before this.
     scale: ?f32 = null,
+    /// See the variable with this name.
+    scale_keys: ScaleKeys = .none,
     /// Desktops use it to find out which program a window belongs to: it should be the
     /// name of its .desktop file.
     class: [:0]const u8 = "flitz",
@@ -43,12 +46,27 @@ pub const Options = struct {
     right_to_left: bool = false,
 };
 
+pub const ScaleKeys = enum {
+    none,
+    /// As with setScale().
+    everything,
+    /// As with setTextScale().
+    text,
+};
+
 pub var gpa: std.mem.Allocator = undefined;
 pub var io: std.Io = undefined;
 pub var fonts: Fonts = undefined;
 pub var backend: platform.Backend = undefined;
-/// From the options or the environment, for backends.
+/// From the options or the environment, or of setScale(). For backends.
 pub var forced_scale: ?f32 = null;
+/// What forced_scale was at the start.
+var first_scale: ?f32 = null;
+/// What ctrl with plus and minus makes larger and smaller, in all windows, if no widget has another use for these keys. Ctrl with 0
+/// goes back to how it was at the start.
+pub var scale_keys: ScaleKeys = .none;
+/// Called after setScale() or setTextScale() have changed something, also with the keys. For keeping it until the next time.
+pub var scale_callback: ?Callback = null;
 pub var class: [:0]const u8 = "flitz";
 
 /// Change it with setRightToLeft().
@@ -121,6 +139,10 @@ pub fn init(allocator: std.mem.Allocator, io_: std.Io, options: Options) InitErr
     gpa = allocator;
     io = io_;
     forced_scale = if (wantedScale() orelse options.scale) |v| std.math.clamp(v, 1, largest_scale) else null;
+    first_scale = forced_scale;
+    scale_keys = options.scale_keys;
+    scale_callback = null;
+    Style.text_scale = 1;
     class = options.class;
     fonts = try .init(gpa, io, options.font_dirs);
     errdefer fonts.deinit();
@@ -181,6 +203,77 @@ pub fn scaleOf(window: ?*const Window) f32 {
     const call = backend.vtable.scale orelse return 1;
     const v = call(backend.context, if (window) |w| w.handle else null);
     return if (std.math.isFinite(v)) std.math.clamp(v, 1, largest_scale) else 1;
+}
+
+/// Makes everything larger or smaller in all windows: so many pixels are one unit. Null is for what it was at the start. Never less
+/// than 1. Windows grow with it, but not over the monitor as long as their contents have enough room.
+pub fn setScale(to: ?f32) void {
+    const new = if (to) |v| (if (std.math.isFinite(v)) std.math.clamp(v, 1, largest_scale) else return) else first_scale;
+    if (std.meta.eql(new, forced_scale)) return;
+    prepareScale();
+    if (backend.vtable.rescale) |call| call(backend.context, new) else forced_scale = new;
+    // It has other pixels now, and is elsewhere.
+    shown_cursor = null;
+    updateCursor();
+    sent_spot = null;
+    finishScale();
+}
+
+/// Makes only text larger or smaller, everywhere. All sizes in styles are multiplied with this. Widgets follow as they measure
+/// their text, and windows as far as they have layouts.
+pub fn setTextScale(to: f32) void {
+    if (!std.math.isFinite(to)) return;
+    const new = std.math.clamp(to, 0.5, 5);
+    if (new == Style.text_scale) return;
+    prepareScale();
+    Style.text_scale = new;
+    restyle();
+    finishScale();
+}
+
+fn prepareScale() void {
+    Tooltip.dismiss();
+    Suggestions.closeAny();
+    current.is_click = false;
+}
+
+fn finishScale() void {
+    damaged = true;
+    for (windows.items) |w| w.fitScale() catch |err| fail(err);
+    if (scale_callback) |c| c.call();
+}
+
+const scale_steps = [_]f32{ 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5 };
+const text_steps = [_]f32{ 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3 };
+
+/// The next one of these in this direction, or the same if there is none.
+fn nextStep(steps: []const f32, now_: f32, larger: bool) f32 {
+    if (larger) {
+        for (steps) |v| if (now_ + 0.01 < v) return v;
+    } else {
+        var i = steps.len;
+        while (0 < i) {
+            i -= 1;
+            if (steps[i] < now_ - 0.01) return steps[i];
+        }
+    }
+    return now_;
+}
+
+fn scaleByKey() void {
+    const m = current.modifiers;
+    if (scale_keys == .none or grabbed or !m.ctrl or m.alt or m.meta) return;
+    const larger = switch (current.key) {
+        // Without shift, where it is needed for the plus.
+        .char('+'), .char('='), .keypad_add => true,
+        .char('-'), .keypad_subtract => false,
+        .char('0'), .keypad_0 => return if (scale_keys == .text) setTextScale(1) else setScale(null),
+        else => return,
+    };
+    if (scale_keys == .text) return setTextScale(nextStep(&text_steps, Style.text_scale, larger));
+    const old = scaleOf(event_window);
+    const new = nextStep(&scale_steps, old, larger);
+    if (new != old) setScale(new);
 }
 
 /// Destroy all windows first.
@@ -973,6 +1066,7 @@ pub fn dispatch(window: *Window, incoming: platform.Incoming) void {
             current.text = k.text;
             current.is_click = false;
             const used = send(if (k.down) .key else .key_up, window);
+            if (!used and k.down) scaleByKey();
             if (!used and !k.down and k.key == .left_alt and was_alone) _ = send(.menu_key, window);
             current.text = "";
             current.key = .none;

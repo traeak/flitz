@@ -38,6 +38,9 @@ leading: ?f32 = null,
 /// Change it to change the look of everything.
 pub var default: Style = original;
 
+/// All sizes of text are multiplied with this, and so is the leading. Change it with app.setTextScale().
+pub var text_scale: f32 = 1;
+
 /// If boxes are drawn lighter on inactive widgets.
 pub var draw_boxes_inactive: bool = true;
 
@@ -80,7 +83,17 @@ pub fn Value(comptime field: Field) type {
     return std.meta.Child(@FieldType(Style, @tagName(field)));
 }
 
+/// Sizes of text are those that are used, see text_scale. For changing one that was read take plain().
 pub fn get(style: *const Style, comptime field: Field) Value(field) {
+    const v = style.plain(field);
+    return switch (field) {
+        .label_size, .text_size, .leading => v * text_scale,
+        else => v,
+    };
+}
+
+/// What the style says.
+pub fn plain(style: *const Style, comptime field: Field) Value(field) {
     comptime std.debug.assert(field != .parent);
     var s: ?*const Style = style;
     while (s) |v| : (s = v.parent) if (@field(v, @tagName(field))) |value| return value;
@@ -93,4 +106,10 @@ test get {
     try std.testing.expectEqual(Color.red, s.get(.color));
     try std.testing.expectEqual(20, s.get(.label_size));
     try std.testing.expectEqual(12, s.get(.text_size));
+    text_scale = 1.5;
+    defer text_scale = 1;
+    try std.testing.expectEqual(30, s.get(.label_size));
+    try std.testing.expectEqual(20, s.plain(.label_size));
+    try std.testing.expectEqual(3, s.get(.leading));
+    try std.testing.expectEqual(Color.red, s.get(.color));
 }

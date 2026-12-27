@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -1416,7 +1416,27 @@ in steps of a quarter; with SDL 3 from the display of each window, also when it
 changes. `Options.scale` sets another one, and FLTK_SCALING_FACTOR in the environment
 goes before both. It is never less than 1.
 
-- The X11 backend reads the scale when it starts, and has one for all monitors.
+Both can change while the program runs:
+
+```zig
+app.setScale(1.5); // Everything: 1.5 pixels are one unit. Null goes back to how it was at the start.
+app.setTextScale(1.25); // Only text, and what is measured with it.
+app.scale_keys = .everything; // Or .text, or in the options: ctrl with plus, minus and 0.
+app.scale_callback = .{ .function = keepIt }; // Look at app.forced_scale and flitz.Style.text_scale there.
+```
+
+- `setScale` leaves all sizes in units alone, and so all layouts. Windows get more pixels, but do not become larger than their
+  monitor unless their contents need that. Maximized ones keep their pixels and are laid out again. Going back makes windows as
+  large as they were, unless the user has changed that meanwhile. One that stops being maximized gets the pixels that it had
+  before, whatever the scale was then.
+- `setTextScale` multiplies all sizes of text, also those that a style of a widget sets. Layouts, fields, rows and gaps follow, as
+  they are measured with the font. Widgets at fixed places do not, and neither do pictures and the widths of columns.
+- `Style.get` has the size that is used, and `plain` the one that was set.
+- The keys only work if no widget has another use for them. A `PictureView` with the focus makes its picture larger.
+
+See examples/scale.zig. All examples have the keys.
+
+- The X11 backend reads the scale of the system when it starts, and has one for all monitors.
 - At scales between whole numbers, lines of one unit are not all equally thick.
 - With Wayland and such a scale, a window whose size gives no whole number of pixels
   may look a bit soft, as the compositor stretches it.

@@ -301,6 +301,7 @@ pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
         .setLimits = setLimits,
         .setRect = setRect,
         .scale = scaleOf,
+        .rescale = rescale,
         .present = present,
         .setClipboard = setClipboard,
         .requestClipboard = requestClipboard,
@@ -335,6 +336,29 @@ fn systemScale(display: *x.Display) f32 {
 
 fn scaleOf(context: *anyopaque, _: ?platform.Handle) f32 {
     return from(context).units.scale;
+}
+
+fn rescale(context: *anyopaque, to: ?f32) void {
+    const b = from(context);
+    const old = b.units;
+    app.forced_scale = to;
+    b.units.scale = to orelse systemScale(b.display);
+    const now = b.units;
+    if (now.scale == old.scale) return;
+    for (b.shown.items) |*s| {
+        // The corner stays where it is.
+        var r: Rectangle = .init(now.placeBack(old.place(s.rect.x)), now.placeBack(old.place(s.rect.y)), s.rect.w, s.rect.h);
+        if (s.kind == .normal) b.writeLimits(s.id, s.window.limits orelse s.window.known_limits, false);
+        if (s.window.state == .normal) {
+            _ = x.XResizeWindow(b.display, s.id, size(now.length(r.w)), size(now.length(r.h)));
+        } else {
+            r.w = now.lengthBack(old.length(r.w));
+            r.h = now.lengthBack(old.length(r.h));
+        }
+        s.rect = r;
+        s.window.systemMoved(r);
+    }
+    _ = x.XFlush(b.display);
 }
 
 fn ignoreError(_: *x.Display, _: *anyopaque) callconv(.c) c_int {

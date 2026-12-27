@@ -107,6 +107,7 @@ pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
         .setLimits = setLimits,
         .setRect = setRect,
         .scale = scaleOf,
+        .rescale = rescale,
         .present = present,
         .setClipboard = setClipboard,
         .requestClipboard = requestClipboard,
@@ -230,6 +231,30 @@ fn scaleOf(context: *anyopaque, handle: ?platform.Handle) f32 {
     if (handle) |h| if (b.get(h)) |s| return usable(sdl.SDL_GetWindowDisplayScale(s.sdl_window));
     const display = sdl.SDL_GetPrimaryDisplay();
     return usable(usable(sdl.SDL_GetDisplayContentScale(display)) * densityOf(display));
+}
+
+fn rescale(context: *anyopaque, to: ?f32) void {
+    const b = from(context);
+    const before = app.forced_scale;
+    defer app.forced_scale = to;
+    for (b.shown.items) |*s| {
+        app.forced_scale = before;
+        const old = b.unitsOf(s);
+        app.forced_scale = to;
+        const now = b.unitsOf(s);
+        if (now.scale == old.scale) continue;
+        // The corner stays where it is.
+        var r: Rectangle = .init(now.placeBack(old.place(s.rect.x)), now.placeBack(old.place(s.rect.y)), s.rect.w, s.rect.h);
+        if (s.kind == .normal) writeLimits(s.sdl_window, now.limits(s.limits));
+        if (s.window.state == .normal) {
+            _ = sdl.SDL_SetWindowSize(s.sdl_window, size(now.length(r.w)), size(now.length(r.h)));
+        } else {
+            r.w = now.lengthBack(old.length(r.w));
+            r.h = now.lengthBack(old.length(r.h));
+        }
+        s.rect = r;
+        s.window.systemMoved(r);
+    }
 }
 
 /// It is zero if SDL does not know. And it may come from sizes that were rounded, like
