@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -233,6 +233,31 @@ try telling.tell(.failure, "Cannot read {s}", .{name});
 - `Menu.fills` is called before a menu opens, for items that are only known then, such as the files that were open last.
 
 FLTK 2 has neither. See examples/bars.zig.
+
+### As many beside each other as there is room for
+
+A `FlowGroup` places its children as words in a text: beside each other, and in the next line when there is no more room. It
+is for many buttons or checks, and has no counterpart in FLTK 2:
+
+```zig
+const topics: *flitz.FlowGroup = try .create(&window.group, .{});
+for (names) |name| _ = try flitz.Button.createCheck(&topics.group, .{}, name);
+topics.equal = true; // As wide as the widest, so that they are below each other, too.
+topics.alignment = .fill; // Or .start, .center and .end, for the room that is left in a line.
+topics.least_per_line = 3;
+```
+
+- Each child is as wide as it measures, with its label, and all in a line are as high as the highest. Their order is the one of the
+  tab key. Hidden ones take no room.
+- Its height follows from its width. In a layout it gets that height by itself, what is below moves, and a window becomes higher if there
+  is no room. Making it wider does not make the window lower again, but then the user can do that.
+- It asks for the width of the widest child, or of `least_per_line` of them, and a window with a layout cannot get narrower than that.
+  So something else in the window, or `wanted.w`, which is then the least width, has to make it wide enough at the start.
+- If there may be more than fit in the window put it into a `ScrollGroup` that has `area.horizontal = .never`.
+- `spacing`, `line_spacing` and `border` follow the `label_size` of the group, as those of a layout.
+- For thousands of things there is the `IconView`, which only asks for those that can be seen.
+
+See examples/flow.zig.
 
 ## Sections
 
@@ -1426,7 +1451,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 ## Not there yet
 
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
-  WizardGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
+  WizardGroup, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, GpuView, ProgressBar, Meter, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,

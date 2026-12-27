@@ -35,6 +35,7 @@ pub const FontChooser = @import("FontChooser.zig");
 pub const Label = @import("Label.zig");
 pub const ComboBox = @import("ComboBox.zig");
 pub const PackedGroup = @import("PackedGroup.zig");
+pub const FlowGroup = @import("FlowGroup.zig");
 pub const BarGroup = @import("BarGroup.zig");
 /// A button, and a menu beside it.
 pub const SplitButton = @import("SplitButton.zig");

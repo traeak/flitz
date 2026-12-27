@@ -203,7 +203,8 @@ pub fn show(w: *Window) Error!void {
     }
     const is_new_look = w.restyled != app.restyled;
     if (is_new_look) w.restyle();
-    if (base.rect.w <= 0 or base.rect.h <= 0) {
+    const is_measured = base.rect.w <= 0 or base.rect.h <= 0;
+    if (is_measured) {
         try base.fit();
     } else if (is_new_look and w.limits == null and w.group.kept_layout != null) {
         // As in updateLimits() for those that were open.
@@ -211,6 +212,14 @@ pub fn show(w: *Window) Error!void {
         base.resize(.init(base.rect.x, base.rect.y, @max(base.rect.w, least.min_w), @max(base.rect.h, least.min_h)));
     }
     try base.layout();
+    if (is_measured and w.group.kept_layout != null) {
+        // The height of some follows from the width, which they only know now.
+        const size = try base.measure();
+        if (size.h != base.rect.h) {
+            base.resize(.init(base.rect.x, base.rect.y, base.rect.w, size.h));
+            try base.layout();
+        }
+    }
     base.layout_damage = .{};
     const limits = w.limits orelse try w.naturalLimits();
     w.known_limits = limits;

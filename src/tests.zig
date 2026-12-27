@@ -1455,6 +1455,9 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
     const around: *flitz.PackedGroup = try .create(g, .{});
     try around.pack(.left, try flitz.Button.create(&around.group, .{}, "Left"));
     try around.fill(try flitz.Input.create(&around.group, .{}, "Name:"));
+    const flow: *flitz.FlowGroup = try .create(g, .{});
+    for ([_][]const u8{ "One", "Another one", "The third" }) |name| _ = try flitz.Button.createCheck(&flow.group, .{}, name);
+    flow.least_per_line = 2;
     const closing: *flitz.BarGroup = try .create(g, .init(0, 0, 90, 30), "Bar");
     const arrow: *flitz.Button = try .createArrow(g, .{}, "Arrow");
     const section: *flitz.SectionGroup = try .create(g, .{}, "Section");
@@ -1602,6 +1605,7 @@ fn checkEveryWidget(change: ?struct { theme: *flitz.Theme, stays: bool }) ![]u32
         fixed(edited),
         fixed(combo),
         fixed(around),
+        fixed(flow),
         fixed(closing),
         fixed(arrow),
         fixed(section),
@@ -4260,6 +4264,286 @@ test "packed group" {
     center.destroy();
     try app.check();
     try expectEqual(6 + 70 + 2 + 10, (try g.widget.measure()).h);
+}
+
+/// Enough for heights that follow from widths, and to see that this ends.
+fn settle() !void {
+    for (0..4) |_| try app.check();
+}
+
+test "a group that goes on in the next line" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const f: *flitz.FlowGroup = try .create(&window.group, .{});
+    const w = &f.group.widget;
+    const a = try sizedWidget(&f.group, 40, 10);
+    const b = try sizedWidget(&f.group, 60, 20);
+    const c = try sizedWidget(&f.group, 30, 15);
+    const d = try sizedWidget(&f.group, 50, 10);
+    f.spacing = 4;
+    f.line_spacing = 2;
+    f.border = .{ .left = 1, .top = 2, .right = 3, .bottom = 4 };
+    const below = try sizedWidget(&window.group, 142, 10);
+    try window.group.setLayout(layout.column(&.{ fixed(f), fixed(below), grow(layout.space) }), .{ .border = 0, .spacing = 0 });
+    // It asks for the widest, and the other one makes the window wider. The height is right at once.
+    try expectEqual(4 + 60, (try w.measure()).w);
+    try window.show();
+    try expectRect(0, 0, 142, 6 + 20 + 2 + 10 + 10, window.widget());
+    try settle();
+    try expectRect(0, 0, 142, 48, window.widget());
+    // All in a line are as high as the highest of them. There is just enough room for 40 + 4 + 60 + 4 + 30.
+    try expectRect(1, 2, 40, 20, a);
+    try expectRect(45, 2, 60, 20, b);
+    try expectRect(109, 2, 30, 20, c);
+    try expectRect(1, 24, 50, 10, d);
+    try expectRect(0, 38, 142, 10, below);
+
+    // One pixel less. The window gets as high as it needs then, and what is below moves.
+    below.wanted.w = 20;
+    below.relayout();
+    try settle();
+    window.widget().resize(.sized(141, 48));
+    try settle();
+    try expectRect(45, 2, 60, 20, b);
+    try expectRect(1, 24, 30, 15, c);
+    try expectRect(35, 24, 50, 15, d);
+    try expectRect(0, 43, 141, 10, below);
+    try expectRect(0, 0, 141, 53, window.widget());
+    try expectEqual(@as(i32, 53), window.known_limits.min_h);
+    // Not narrower than the widest one, all below each other.
+    window.widget().resize(.sized(10, 53));
+    try settle();
+    try expectRect(0, 0, 64, 6 + 10 + 20 + 15 + 10 + 3 * 2 + 10, window.widget());
+    // Wide enough for one line. The window stays high, but may become lower again.
+    window.widget().resize(.sized(300, 200));
+    try settle();
+    try expectEqual(26, w.rect.h);
+    try expectEqual(@as(i32, 36), window.known_limits.min_h);
+    try expectRect(143, 2, 50, 20, d);
+
+    // Hidden ones take no room, and those that are new or gone count at once.
+    b.hide();
+    try settle();
+    try expectRect(45, 2, 30, 15, c);
+    try expectEqual(21, w.rect.h);
+    a.destroy();
+    try settle();
+    try expectRect(1, 2, 30, 15, c);
+    _ = try sizedWidget(&f.group, 5, 40);
+    try settle();
+    try expectEqual(46, w.rect.h);
+    f.group.clear();
+    try settle();
+    try expectEqual(6, w.rect.h);
+    try expectEqual(4, (try w.measure()).w);
+    // Destroyed while it is about to ask for another height.
+    _ = try sizedWidget(&f.group, 5, 40);
+    try window.widget().layout();
+    w.destroy();
+    try settle();
+}
+
+test "how a group with lines uses the room that is left" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(120, 200, "test");
+    defer window.destroy();
+    const f: *flitz.FlowGroup = try .create(&window.group, .sized(120, 200));
+    var all: [5]*flitz.Widget = undefined;
+    for (&all, [_]i32{ 40, 50, 30, 20, 45 }) |*w, wide| w.* = try sizedWidget(&f.group, wide, 10);
+    f.spacing = 5;
+    try window.show();
+    const Case = struct { alignment: flitz.FlowGroup.Alignment, equal: bool, x: [5]i32, w: [5]i32 };
+    const cases = [_]Case{
+        // 95, 105 and nothing more: 40 50 | 30 20 45.
+        .{ .alignment = .start, .equal = false, .x = .{ 0, 45, 0, 35, 60 }, .w = .{ 40, 50, 30, 20, 45 } },
+        .{ .alignment = .center, .equal = false, .x = .{ 12, 57, 7, 42, 67 }, .w = .{ 40, 50, 30, 20, 45 } },
+        .{ .alignment = .end, .equal = false, .x = .{ 25, 70, 15, 50, 75 }, .w = .{ 40, 50, 30, 20, 45 } },
+        // Not the last line.
+        .{ .alignment = .fill, .equal = false, .x = .{ 0, 58, 0, 35, 60 }, .w = .{ 53, 62, 30, 20, 45 } },
+        // Two of 50 beside each other, also the lonely one at the end.
+        .{ .alignment = .start, .equal = true, .x = .{ 0, 55, 0, 55, 0 }, .w = @splat(50) },
+        .{ .alignment = .center, .equal = true, .x = .{ 7, 62, 7, 62, 7 }, .w = @splat(50) },
+        .{ .alignment = .end, .equal = true, .x = .{ 15, 70, 15, 70, 15 }, .w = @splat(50) },
+        .{ .alignment = .fill, .equal = true, .x = .{ 0, 63, 0, 63, 0 }, .w = .{ 58, 57, 58, 57, 58 } },
+    };
+    for ([_]bool{ false, true }) |right_to_left| {
+        app.setRightToLeft(right_to_left);
+        for (cases) |case| {
+            f.alignment = case.alignment;
+            f.equal = case.equal;
+            f.group.widget.relayout();
+            try settle();
+            for (all, case.x, case.w, 0..) |w, x, wide, i| {
+                const line: i32 = @intCast(i / 2);
+                const y = 15 * if (case.equal) line else @min(1, line);
+                try expectRect(if (right_to_left) 120 - x - wide else x, y, wide, 10, w);
+            }
+        }
+    }
+    app.setRightToLeft(false);
+    // The room for so many that follow each other, or for all if there are fewer.
+    f.equal = false;
+    f.least_per_line = 2;
+    try expectEqual(95, (try f.group.widget.measure()).w);
+    f.least_per_line = 3;
+    try expectEqual(130, (try f.group.widget.measure()).w);
+    f.least_per_line = 99;
+    try expectEqual(205, (try f.group.widget.measure()).w);
+    f.least_per_line = 0;
+    try expectEqual(50, (try f.group.widget.measure()).w);
+    // Before it has a place, it is as high as it needs to be for the width that it was given.
+    const other: *flitz.FlowGroup = try .create(&window.group, .{});
+    for (0..4) |_| _ = try sizedWidget(&other.group, 40, 10);
+    try expectEqual(55, (try other.group.widget.measure()).h);
+    other.group.widget.wanted.w = 85;
+    try expectEqual(25, (try other.group.widget.measure()).h);
+    // One that is wider than all of the room, and then no room at all.
+    all[3].wanted.w = 500;
+    all[3].relayout();
+    try settle();
+    try expectRect(0, 30, 120, 10, all[3]);
+    f.group.widget.resize(.sized(0, 0));
+    try settle();
+    for (all) |w| try expect(0 <= w.rect.w and 0 <= w.rect.h);
+}
+
+test "the labels and the font of a group with lines" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(400, 300, "test");
+    defer window.destroy();
+    const f: *flitz.FlowGroup = try .create(&window.group, .sized(400, 300));
+    const plain = try sizedWidget(&f.group, 40, 10);
+    const name: *flitz.Input = try .create(&f.group, .{}, "A name:");
+    const last = try sizedWidget(&f.group, 40, 10);
+    f.border = .all(3);
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try settle();
+    const m = try name.widget.labelMargins();
+    try expect(20 < m.left);
+    try expectEqual(3 + 40 + 5 + m.left, name.widget.rect.x);
+    try expectEqual(name.widget.rect.right() + m.right + 5, last.rect.x);
+    // Twice as much room between and around them for letters that are twice as large.
+    try f.group.widget.setStyle(.label_size, 24);
+    f.group.widget.relayout();
+    try settle();
+    try expectRect(6, 6, 40, name.widget.rect.h, plain);
+    try expectEqual(6 + 40 + 10 + m.left, name.widget.rect.x);
+
+    // The keys go through it as they do through a row, and up and down to what is above and below.
+    f.group.clear();
+    var buttons: [4]*flitz.Button = undefined;
+    for (&buttons) |*b| b.* = try .createCheck(&f.group, .{}, "Check");
+    f.border = .{};
+    f.group.widget.resize(.sized(2 * (try buttons[0].widget.measure()).w + 10, 300));
+    try settle();
+    try expectEqual(buttons[0].widget.rect.x, buttons[2].widget.rect.x);
+    try expect(buttons[0].widget.rect.y < buttons[2].widget.rect.y);
+    _ = buttons[0].widget.takeFocus();
+    try press(&s, window, .right, "");
+    try expect(buttons[1].widget.isFocused());
+    try press(&s, window, .down, "");
+    try expect(buttons[3].widget.isFocused());
+    try press(&s, window, .left, "");
+    try expect(buttons[2].widget.isFocused());
+    try press(&s, window, .up, "");
+    try expect(buttons[0].widget.isFocused());
+    app.setRightToLeft(true);
+    try settle();
+    try press(&s, window, .left, "");
+    try expect(buttons[1].widget.isFocused());
+    app.setRightToLeft(false);
+}
+
+test "a group with lines that scrolls, and one in a section" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 90, "test");
+    defer window.destroy();
+    const scroll: *flitz.ScrollGroup = try .create(&window.group, .sized(200, 90), "");
+    try scroll.group.widget.setStyle(.box, &flitz.boxes.none.symbol);
+    scroll.area.horizontal = .never;
+    const f: *flitz.FlowGroup = try .create(scroll.content, .{});
+    const w = &f.group.widget;
+    for (0..10) |_| _ = try sizedWidget(&f.group, 60, 20);
+    try scroll.content.setLayout(layout.column(&.{fixed(f)}), .{ .border = 0 });
+    try window.show();
+    try settle();
+    // Three beside each other would need 190, which there is not beside the scrollbar.
+    const thick = flitz.Scrollbar.thickness;
+    try expectEqual(200 - thick, w.rect.w);
+    try expectEqual(5 * 20 + 4 * 5, w.rect.h);
+    try expectEqual(w.rect.h, scroll.area.content.h);
+    window.widget().resize(.sized(190, 200));
+    scroll.group.widget.resize(.sized(190, 200));
+    try settle();
+    try expect(!scroll.area.vertical_bar.slider.widget.visible());
+    try expectRect(0, 0, 190, 4 * 20 + 3 * 5, w);
+
+    // With the scrollbar it is lower than without. It does not go on forever.
+    f.group.clear();
+    for ([_][2]i32{ .{ 100, 20 }, .{ 60, 50 }, .{ 60, 50 } }) |size| _ = try sizedWidget(&f.group, size[0], size[1]);
+    scroll.group.widget.resize(.sized(170, 90));
+    try settle();
+    try settle();
+    var layouts: usize = 0;
+    for (0..20) |_| {
+        const before = w.rect;
+        try app.check();
+        layouts += @intFromBool(!before.eql(w.rect) or app.damaged);
+    }
+    try expectEqual(0, layouts);
+
+    // In a section in a window that has no spare room.
+    const second: *flitz.Window = try .create(0, 0, "test");
+    defer second.destroy();
+    const section: *flitz.SectionGroup = try .create(&second.group, .{}, "Section");
+    const inner: *flitz.FlowGroup = try .create(section.inside, .{});
+    for (0..6) |_| _ = try sizedWidget(&inner.group, 60, 20);
+    inner.least_per_line = 2;
+    try section.inside.setLayout(layout.column(&.{fixed(inner)}), .{});
+    try second.group.setLayout(layout.column(&.{ fixed(section), grow(layout.space) }), .{});
+    try second.show();
+    try settle();
+    try expectEqual(3 * 20 + 2 * 5, inner.group.widget.rect.h);
+    const low = second.widget().rect;
+    second.widget().resize(.sized(low.w + 65, low.h));
+    try settle();
+    try expectEqual(2 * 20 + 5, inner.group.widget.rect.h);
+    second.widget().resize(.sized(low.w + 65, second.known_limits.min_h));
+    try settle();
+    try expect(second.widget().rect.h < low.h);
+    second.widget().resize(.sized(low.w, second.widget().rect.h));
+    try settle();
+    try expect(low.eql(second.widget().rect));
+    try expectEqual(3 * 20 + 2 * 5, inner.group.widget.rect.h);
+}
+
+test "a window is as high as its lines need from the start" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const tags: *flitz.TagInput = try .create(&window.group, .{}, "");
+    tags.input.columns = 10;
+    for ([_][]const u8{ "one", "two", "three", "four", "five", "six" }) |tag| try expect(try tags.add(tag));
+    const wide = try sizedWidget(&window.group, 500, 10);
+    try window.group.setLayout(layout.column(&.{ fixed(tags), fixed(wide) }), .{});
+    try window.show();
+    const h = window.widget().rect.h;
+    try settle();
+    try expectEqual(1, tags.lines);
+    try expectEqual(h, window.widget().rect.h);
+    try expectEqual((try window.widget().measure()).h, h);
 }
 
 test "bars that close" {

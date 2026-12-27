@@ -242,15 +242,15 @@ fn measureWith(layout: Layout, spacing: i32, common_left: ?i32) Error!Size {
 }
 
 /// Hands out a number of pixels in nearly equal parts, the odd ones first.
-const Share = struct {
+pub const Share = struct {
     each: i32,
     odd: i32,
 
-    fn init(total: i32, parts: i32) Share {
+    pub fn init(total: i32, parts: i32) Share {
         if (parts <= 0) return .{ .each = 0, .odd = 0 };
         return .{ .each = @divTrunc(total, parts), .odd = @rem(total, parts) };
     }
-    fn next(s: *Share) i32 {
+    pub fn next(s: *Share) i32 {
         const one = std.math.sign(s.odd);
         s.odd -= one;
         return s.each + one;
