@@ -921,6 +921,7 @@ pub fn dispatch(window: *Window, incoming: platform.Incoming) void {
         .expose => |r| window.exposed(r),
         .focus_in => {
             focus_window = window;
+            raise(window);
             fixFocus();
         },
         .focus_out => if (focus_window == window) {
@@ -1099,7 +1100,7 @@ fn dragTo() void {
     const d = drag orelse return;
     const below: platform.Below = if (backend.vtable.drag) |call|
         call(backend.context, .{ .move = .{ .x = x, .y = y } }) catch |err| return fail(err)
-    else if (windowAt(x, y)) |window|
+    else if (lastWindowAt(x, y)) |window|
         .{ .window = window }
     else
         .{ .elsewhere = false };
@@ -1124,11 +1125,40 @@ fn kindOf(what: Dropped) event.Dragged {
     };
 }
 
-fn windowAt(x: i32, y: i32) ?*Window {
+/// Of several the one that had the focus last. That should be over the others, but this does not ask the system.
+pub fn lastWindowAt(x: i32, y: i32) ?*Window {
     for (windows.items) |window| {
-        if (window.kind == .normal and window.widget().rect.contains(x, y)) return window;
+        if (window.kind == .normal and window.state != .minimized and window.widget().rect.contains(x, y)) return window;
     }
     return null;
+}
+
+/// While a widget in this window handles .drag or .release: which window of the program is below the mouse. Null if there is
+/// none, or if a dialog has to be answered first. With Wayland it can only be this one, as programs do not know there where
+/// their windows are.
+pub fn windowBelow(own: *Window) ?*Window {
+    const x = current.x_root;
+    const y = current.y_root;
+    const seen: platform.Seen = if (backend.vtable.windowAt) |call| call(backend.context, .{ .x = x, .y = y }) else .{ .window = lastWindowAt(x, y) };
+    const window = switch (seen) {
+        .window => |window| window orelse return null,
+        .unknown => if (own.widget().rect.contains(x, y)) own else return null,
+    };
+    return if (window == own or !isBlocked(window)) window else null;
+}
+
+/// After something was moved to this widget from a window: it gets the focus. If it is in another window, that is raised, and
+/// the widget has the focus as soon as the system gives it to that window. Until then the keys still go to the old one.
+pub fn focusMoved(own: ?*Window, to: *Widget) void {
+    const window = to.topWindow() orelse return;
+    if (window == own) {
+        _ = to.takeFocus();
+        return;
+    }
+    var w = to;
+    while (w.parent) |g| : (w = &g.widget) g.focus_index = g.find(w);
+    fixFocus();
+    window.show() catch |err| fail(err);
 }
 
 fn endDrag(dropping: bool) void {

@@ -120,6 +120,7 @@ pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
         .gpu = gpuOf,
         .monitors = monitors,
         .mouse = mouse,
+        .windowAt = windowAt,
         .moveMouse = moveMouse,
         .file_dialog = .{ .open = openFileDialog, .close = closeFileDialog },
         .screen = screenAt,
@@ -694,6 +695,11 @@ fn mouse(context: *anyopaque) ?platform.Place {
     _ = sdl.SDL_GetGlobalMouseState(&x, &y);
     const units = b.screenUnits();
     return .{ .x = units.pointBack(x), .y = units.pointBack(y) };
+}
+
+/// What other programs have over it is not known.
+fn windowAt(context: *anyopaque, p: platform.Place) platform.Seen {
+    return if (from(context).is_wayland) .unknown else .{ .window = app.lastWindowAt(p.x, p.y) };
 }
 
 fn moveMouse(context: *anyopaque, to: platform.Place) bool {

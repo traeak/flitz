@@ -24,7 +24,7 @@ density: f32 = 1,
 /// From initMoving(). All that show this symbol show the same frame. "image" is always that frame.
 moving: ?*MovingImage = null,
 
-/// PNG, GIF or JPEG. A GIF stays at its first frame.
+/// Of any format that image.zig reads. A GIF stays at its first frame.
 pub fn init(gpa: std.mem.Allocator, bytes: []const u8) images.Error!ImageSymbol {
     return .{ .image = try images.decode(gpa, bytes) };
 }
@@ -33,7 +33,7 @@ pub fn initPng(gpa: std.mem.Allocator, bytes: []const u8) png.Error!ImageSymbol 
     return .{ .image = try png.decode(gpa, bytes) };
 }
 
-/// PNG, GIF or JPEG. A GIF with several frames moves wherever the symbol is used, but only while it can be
+/// Of any format that image.zig reads. A GIF with several frames moves wherever the symbol is used, but only while it can be
 /// seen. "moving.?.repeats" says how often if not as the file does. The memory is from app.gpa.
 /// After changing "moving" from the program redraw the widgets, as nobody waits for one that is at its end.
 pub fn initMoving(bytes: []const u8) images.Error!ImageSymbol {

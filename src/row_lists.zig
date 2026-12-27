@@ -3,7 +3,7 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! Rows, or the items of an IconView, that the user drags from one Browser, Table or IconView to another one in the same window. The list that they come from gets
+//! Rows, or the items of an IconView, that the user drags from one Browser, Table or IconView to another one, also in another window. The list that they come from gets
 //! all events of the mouse, and asks here what is below it. With the keyboard ctrl+X takes them, and ctrl+V puts them into the
 //! list that has the focus then.
 
@@ -124,10 +124,11 @@ pub fn drawLine(w: *const Widget, c: *Canvas, r: Rectangle) void {
     c.fillRect(r);
 }
 
-/// The lists must be in the same window.
+/// Not if a dialog keeps the user from what is in the window of the rows.
 fn takenNear(l: RowList) ?RowList {
     const from = taken orelse return null;
-    return if (from.widget().topWindow() == l.widget().topWindow()) from else null;
+    const window = from.widget().topWindow() orelse return null;
+    return if (window == l.widget().topWindow() or !app.isBlocked(window)) from else null;
 }
 
 pub fn isTaken(l: RowList) bool {
@@ -163,7 +164,7 @@ pub fn offer(from: RowList) Error!bool {
 
 /// The innermost one.
 fn below(from: *Widget) ?RowList {
-    const window = from.topWindow() orelse return null;
+    const window = app.windowBelow(from.topWindow() orelse return null) orelse return null;
     const x = app.current.x;
     const y = app.current.y;
     defer {
@@ -193,10 +194,14 @@ fn below(from: *Widget) ?RowList {
     }
 }
 
-/// If the rows can go to another list in the window.
+/// If the rows can go to another list in a window that is open.
 pub fn hasOther(from: *Widget) bool {
-    const window = from.topWindow() orelse return false;
-    return receiverIn(window.widget(), from);
+    const own = from.topWindow() orelse return false;
+    if (receiverIn(own.widget(), from)) return true;
+    for (app.windows.items) |window| {
+        if (window != own and window.kind == .normal and !app.isBlocked(window) and receiverIn(window.widget(), from)) return true;
+    }
+    return false;
 }
 
 fn receiverIn(w: *Widget, from: *Widget) bool {
@@ -207,19 +212,13 @@ fn receiverIn(w: *Widget, from: *Widget) bool {
 }
 
 /// If the mouse is where the rows are dragged to other programs. That is anywhere outside of their list, but
-/// if there is another one in the window it is outside of that.
+/// if there is another one that takes them it is outside of the window, and of others that have one.
 pub fn isOutside(from: *Widget) bool {
     if (Widget.eventInside(.sized(from.rect.w, from.rect.h))) return false;
     if (!hasOther(from)) return true;
-    const x = app.current.x;
-    const y = app.current.y;
-    defer {
-        app.current.x = x;
-        app.current.y = y;
-    }
-    const w = from.topWindow().?.widget();
-    w.placeMouse();
-    return !Widget.eventInside(.sized(w.rect.w, w.rect.h));
+    const own = from.topWindow().?;
+    const window = app.windowBelow(own) orelse return true;
+    return window != own and !receiverIn(window.widget(), from);
 }
 
 /// See ScrollArea.edgeAtMouse(), for the other list. Null if the mouse is not over one.
@@ -272,7 +271,7 @@ pub fn give(from: RowList) bool {
     }
     // From here on only the target must be known, see forget().
     source = null;
-    _ = to.widget().takeFocus();
+    app.focusMoved(from.widget().topWindow(), to.widget());
     // The first callback may destroy the other list. Then forget() clears the target.
     switch (from) {
         inline else => |v| v.rowsWereMoved(),

@@ -142,7 +142,7 @@ pub const Surface = @import("Surface.zig");
 pub const png = @import("png.zig");
 /// For the frames of a GIF.
 pub const gif = @import("gif.zig");
-/// Reads PNG, GIF and JPEG.
+/// Reads PNG, GIF, JPEG, BMP, PNM, XPM and XBM.
 pub const image = @import("image.zig");
 
 pub const event = @import("event.zig");
@@ -166,6 +166,10 @@ test {
     _ = @import("syllables.zig");
     _ = @import("OpenType.zig");
     _ = @import("ColorFont.zig");
+    _ = @import("bmp.zig");
+    _ = @import("pnm.zig");
+    _ = @import("xpm.zig");
+    _ = @import("x11_colors.zig");
     _ = @import("gif.zig");
     _ = @import("jpeg.zig");
     _ = @import("nine_patch.zig");

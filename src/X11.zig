@@ -232,6 +232,7 @@ const Atoms = struct {
     WM_HINTS: x.Atom,
     _NET_WM_ICON: x.Atom,
     _NET_WM_STATE: x.Atom,
+    _NET_ACTIVE_WINDOW: x.Atom,
     _NET_WM_STATE_HIDDEN: x.Atom,
     _NET_WM_STATE_FULLSCREEN: x.Atom,
     _NET_WM_STATE_MAXIMIZED_VERT: x.Atom,
@@ -314,6 +315,7 @@ pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
         .gpu = gpuOf,
         .monitors = monitors,
         .mouse = mouse,
+        .windowAt = windowAt,
         .moveMouse = moveMouse,
         .file_dialog = .{ .open = openFileDialog, .close = closeFileDialog },
         .screen = screenAt,
@@ -505,10 +507,27 @@ fn destroyWindow(context: *anyopaque, handle: platform.Handle) void {
 
 fn show(context: *anyopaque, handle: platform.Handle) void {
     const b = from(context);
-    for (b.shown.items) |*s| if (s.id == @backingInt(handle)) {
+    const id = @backingInt(handle);
+    var was_mapped = false;
+    for (b.shown.items) |*s| if (s.id == id) {
+        was_mapped = s.mapped and s.kind == .normal;
         s.mapped = true;
     };
-    _ = x.XMapRaised(b.display, @backingInt(handle));
+    _ = x.XMapRaised(b.display, id);
+    if (!was_mapped) return;
+    // The window manager does it, if it thinks that the user wants that. So it gets the time of what they did last.
+    var e: x.Event = .{ .client = .{
+        .type = x.ClientMessage,
+        .serial = 0,
+        .send_event = 1,
+        .display = b.display,
+        .window = id,
+        .message_type = b.atoms._NET_ACTIVE_WINDOW,
+        .format = 32,
+        .data = .{ 1, long(b.time), 0, 0, 0 },
+    } };
+    _ = x.XSendEvent(b.display, b.root, 0, x.SubstructureNotifyMask | x.SubstructureRedirectMask, &e);
+    _ = x.XFlush(b.display);
 }
 
 /// The name of the program and then its class, each with a zero at the end.
@@ -1697,6 +1716,20 @@ fn mouse(context: *anyopaque) ?platform.Place {
     // False if it is on another screen, which is not the same as another monitor.
     if (x.XQueryPointer(b.display, b.root, &root, &child, &place[0], &place[1], &place[2], &place[3], &state) == 0) return null;
     return .{ .x = b.units.pointBack(@floatFromInt(place[0])), .y = b.units.pointBack(@floatFromInt(place[1])) };
+}
+
+/// From the frame of the window manager inwards.
+fn windowAt(context: *anyopaque, p: platform.Place) platform.Seen {
+    const b = from(context);
+    var id = b.root;
+    while (true) {
+        var cx: c_int = 0;
+        var cy: c_int = 0;
+        var child: x.Id = 0;
+        if (x.XTranslateCoordinates(b.display, b.root, id, b.units.place(p.x), b.units.place(p.y), &cx, &cy, &child) == 0 or child == 0) return .{ .window = null };
+        id = child;
+        if (b.find(id)) |s| return .{ .window = if (s.kind == .normal) s.window else null };
+    }
 }
 
 fn moveMouse(context: *anyopaque, to: platform.Place) bool {

@@ -438,13 +438,14 @@ fn close(context: *anyopaque, t: *flitz.TabGroup, card: *flitz.Widget) flitz.app
 - When the card in front is destroyed the next one takes its place, or the one before if it was the last.
 - With `moving` the user can drag a tab to another place, and escape puts it back. Alt with the left and right keys does the same while
   the tabs have the focus. The order of the children changes with it, and `move` does that from the program.
-- With `receiving` a `TabGroup` takes tabs that the user drags out of another one in the same window, if that has `moving`. A line
-  shows where. `tabs.receiving = .{}` takes all, and `accepts` can refuse some, such as in a program with several kinds of cards.
-  Alt and shift with the left and right keys sends the card in front to the next group. The card is the same widget as before,
+- With `receiving` a `TabGroup` takes tabs that the user drags out of another one, if that has `moving`. A line
+  shows where. The other one can be in another window, which is raised then and asks the system for the focus. `tabs.receiving = .{}` takes all, and `accepts` can refuse some, such as in a program with several kinds of cards.
+  Alt and shift with the left and right keys sends the card in front to the next group, those in other windows last. The card is the same widget as before,
   with all that is in it, and a group that has given away its last card is empty.
 - The callback can look at `reason`, which is `.chosen`, `.moved`, or `.gave` and `.received` for the two groups of a card that
   has changed its group.
-- Tabs cannot be dragged to another window. If the tabs do get narrower the cross goes away when there is no room for it.
+- With Wayland tabs can only be dragged within their window, as programs do not know there where their windows are. The keys do
+  go to other windows. A tab that is dropped outside of all windows does not get a new one. If the tabs do get narrower the cross goes away when there is no room for it.
 
 See examples/documents.zig.
 
@@ -558,7 +559,7 @@ HelpView shows simple HTML: headings, paragraphs, lists, tables, `pre`, fonts, c
 links and images. It reads the page once into blocks and only breaks the lines again
 when the width or the text size changes. There are no style sheets, no forms and no
 `rowspan`, percentages only count for the width of tables, and images other than
-PNG, GIF and JPEG are shown as a frame with their `alt` text or name. `follow` gets every page before it
+those below are shown as a frame with their `alt` text or name. `follow` gets every page before it
 is loaded, to fetch it from elsewhere or to open a web browser. See examples/help.zig.
 
 ## Terminal text, files and digits
@@ -580,10 +581,11 @@ so src/digits.zig must stay under this license. See examples/terminal.zig.
 
 ## Pictures
 
-`flitz.image.decode` reads PNG, GIF and JPEG (baseline and progressive, also CMYK), as
+`flitz.image.decode` reads PNG, GIF, JPEG (baseline and progressive, also CMYK), BMP, the PBM, PGM and PPM of Netpbm, XPM and XBM, as
 do `ImageSymbol.init`, HelpView and the preview of the file chooser. What a file is
 follows from its content and not from its name. Photos are turned upright as their Exif
-data says. GIF and JPEG files that are damaged or cut off show as much as could be read.
+data says. Files other than PNG that are damaged or cut off show as much as could be read. An XBM is black where its bits are
+set, and transparent elsewhere.
 Pictures with more than 40 million pixels are refused. Nine-patches are PNG only.
 
 `Picture` is a widget that shows such a file, smaller if there is less room, and plays a GIF that moves:
@@ -1355,7 +1357,7 @@ fn move(_: *anyopaque, table: *flitz.Table, to: usize) flitz.app.Error!void {
 
 ### Rows from one list to another
 
-A `Browser`, `Table` or `IconView` with `receiving` takes rows that the user drags out of another one in the same window, if that has
+A `Browser`, `Table` or `IconView` with `receiving` takes rows that the user drags out of another one, also in another window, if that has
 `moving`. For an `IconView` these are its items. The line then shows in the other list, which also scrolls near its edges:
 
 ```zig
@@ -1383,7 +1385,10 @@ fn receive(_: *anyopaque, table: *flitz.Table, other: flitz.RowList, to: usize) 
   The escape key ends it, as does hiding or deactivating the list with the rows. The rows that move are those that are
   selected at ctrl+V. Nothing goes to the clipboard.
 - `accepts` is also called while drawing, so it must not change anything.
-- The lists must be in the same window. For others there are `dragging` and dropping.
+- With Wayland the rows can only be dragged within a window, as programs do not know there where their windows are. The keys do
+  work between windows.
+- A list that also has `dragging` gives its rows to other programs as soon as the mouse is outside of the windows that have a
+  list for them. So another window of the program must not be apart from the first one then, or the keys have to be used.
 
 See examples/two_lists.zig.
 
@@ -1458,7 +1463,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
-- Images other than PNG, GIF and JPEG, such as BMP and XPM.
+- Images in other formats, such as WebP, TIFF and SVG.
 - The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,
   often 16 MB) to other programs. Pasting and dropping has no such limit.

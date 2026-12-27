@@ -11530,11 +11530,10 @@ test "moving rows to another list with the keyboard" {
     try hold(&s, window, key_v, ctrl);
     try expectEqual(2, calls);
 
-    // Not in another window.
+    // Not in a list of another window that takes none.
     const second: *flitz.Window = try .create(200, 200, "second");
     defer second.destroy();
     const c: *flitz.Browser = try .create(&second.group, .init(0, 0, 200, 200), "");
-    c.receiving = .own_rows;
     try second.show();
     _ = try a.selectOnly(.init(&.{0}));
     try expect(a.group.widget.takeFocus());
@@ -22596,4 +22595,164 @@ test "tabs for another group near its end, and with the keyboard" {
     p.b.receiving = null;
     try hold(&p.s, p.window, .left, .{ .alt = true, .shift = true });
     try expect(c.current() == one);
+}
+
+/// Another window, at the right of the first one. That is where the mouse is then, in the first one.
+fn windowBeside(s: *Setup, first: *flitz.Window, w: i32, h: i32) !struct { *flitz.Window, i32 } {
+    const window: *flitz.Window = try .create(w, h, "beside");
+    try window.show();
+    const x = first.widget().rect.right() + 20;
+    try s.headless.post(window, .{ .rect = .init(x, first.widget().rect.y, w, h) });
+    try s.headless.post(window, .focus_in);
+    try s.headless.post(window, .focus_out);
+    try s.headless.post(first, .focus_in);
+    try app.check();
+    return .{ window, x };
+}
+
+test "dragging tabs to another window" {
+    var p: TabPair = .{};
+    try p.start(3, 1);
+    defer p.end();
+    const window, const left = try windowBeside(&p.s, p.window, 300, 120);
+    defer window.destroy();
+    const c = try manyTabs(window, 2);
+    c.receiving = .{ .context = &p, .accepts = TabPair.accepts };
+    c.group.widget.setCallback(TabPair.callback, &p);
+    // The first one that could have the focus is another one.
+    const before: *flitz.Input = try .create(&window.group, .init(290, 110, 10, 10), "");
+    try window.group.insert(&before.widget, 0);
+    try app.check();
+    const card = p.a.group.children.items[1];
+    const other = p.a.group.children.items[2];
+    p.a.setCurrent(card);
+    try app.check();
+    const field = card.asGroup().?.children.items[0];
+    try expect(field.takeFocus());
+    try typeText(&p.s, p.window, "ab");
+    const start = try TabPair.middle(p.a, card);
+    const first = try TabPair.middle(c, c.group.children.items[0]);
+    const at = [2]i32{ left + first[0] + 4, first[1] };
+
+    // Between the windows there is nothing, and where another one is over it neither.
+    try holdTo(&p.s, p.window, start, at);
+    try expectEqual(1, c.landing.?);
+    try moveTo(&p.s, p.window, left - 10, at[1]);
+    try expect(c.landing == null);
+    const cover: *flitz.Window = try .create(50, 50, "cover");
+    defer cover.destroy();
+    try cover.show();
+    try p.s.headless.post(cover, .{ .rect = .init(left, 0, 300, 120) });
+    try moveTo(&p.s, p.window, at[0], at[1]);
+    try expect(c.landing == null);
+    cover.hide();
+    try moveTo(&p.s, p.window, at[0], at[1]);
+    try expectEqual(1, c.landing.?);
+    // Nor if the system does not tell where windows are. In its own window it goes on.
+    p.s.headless.hides_places = true;
+    try moveTo(&p.s, p.window, at[0], at[1] + 1);
+    try expect(c.landing == null);
+    try moveTo(&p.s, p.window, 150, 200);
+    try expectEqual(1, p.b.landing.?);
+    p.s.headless.hides_places = false;
+    // A dialog keeps the user from the other window.
+    app.setModal(p.window.widget());
+    try moveTo(&p.s, p.window, at[0], at[1]);
+    try expect(c.landing == null and p.b.landing == null);
+    app.setModal(null);
+    try expectEqual(0, p.n);
+
+    try moveTo(&p.s, p.window, at[0], at[1]);
+    p.s.headless.raised = null;
+    try mouse(&p.s, p.window, at[0], at[1], false);
+    try expect(c.indexOf(card) == 1 and c.landing == null);
+    try TabPair.expectShown(c, card);
+    try TabPair.expectShown(p.a, other);
+    try expect(p.a.indexOf(other) == 1);
+    try expect(p.n == 2 and p.told[0][0] == p.a and p.told[0][1] == .gave and p.told[1][0] == c and p.told[1][1] == .received);
+    // The keys go to where they went before until the system changes that.
+    try expectEqual(window.handle.?, p.s.headless.raised.?);
+    try expect(p.window.widget().containsOptional(app.focus()));
+    try p.s.headless.post(p.window, .focus_out);
+    try p.s.headless.post(window, .focus_in);
+    try app.check();
+    try expect(field.isFocused());
+    try expectText("ab", @as(*flitz.Input, @alignCast(@fieldParentPtr("widget", field))).text());
+
+    // With the keyboard those in the same window come first.
+    p.n = 0;
+    p.b.moving = true;
+    try p.s.headless.post(window, .focus_out);
+    try p.s.headless.post(p.window, .focus_in);
+    try app.check();
+    p.a.setCurrent(other);
+    app.setFocus(&p.a.group.widget);
+    try hold(&p.s, p.window, .right, .{ .alt = true, .shift = true });
+    try expect(p.b.current() == other and p.b.group.widget.isFocused());
+    try hold(&p.s, p.window, .right, .{ .alt = true, .shift = true });
+    try expect(c.current() == other);
+
+    // The callback closes the window from which it came.
+    c.moving = true;
+    p.a.receiving = .{};
+    try app.check();
+    const last = try TabPair.middle(c, other);
+    try holdTo(&p.s, window, last, .{ 150 - left, 60 });
+    try expect(p.a.landing != null);
+    window.hide();
+    try expect(p.a.landing == null);
+}
+
+test "dragging rows to another window" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const one: *flitz.Window = try .create(200, 150, "one");
+    defer one.destroy();
+    const a: *flitz.Browser = try .create(&one.group, .init(0, 0, 200, 150), "");
+    a.row_height = 20;
+    for ([_][]const u8{ "a", "b", "c" }) |name| _ = try a.add(name);
+    a.moving = .own_rows;
+    a.receiving = .own_rows;
+    try one.show();
+    try app.check();
+    const two, const left = try windowBeside(&s, one, 200, 150);
+    defer two.destroy();
+    const b: *flitz.Browser = try .create(&two.group, .init(0, 0, 200, 150), "");
+    b.row_height = 20;
+    for ([_][]const u8{ "x", "y" }) |name| _ = try b.add(name);
+    b.moving = .own_rows;
+    b.receiving = .own_rows;
+    try app.check();
+    var buffer: [100]u8 = undefined;
+    const top = a.area.view.y;
+
+    _ = try a.selectOnly(.init(&.{1}));
+    try expect(a.group.widget.takeFocus());
+    try holdTo(&s, one, .{ 50, top + 25 }, .{ left + 50, top + 2 });
+    try expect(a.landing == null and b.landing != null);
+    try moveTo(&s, one, left - 10, top + 2);
+    try expect(b.landing == null);
+    try moveTo(&s, one, left + 50, top + 2);
+    try mouse(&s, one, left + 50, top + 2, false);
+    try expectText("0a 0c ", try labelsOf(a, &buffer));
+    try expectText("0b 0x 0y ", try labelsOf(b, &buffer));
+    try expectEqual(two.handle.?, s.headless.raised.?);
+    try expect(one.widget().containsOptional(app.focus()));
+
+    // With the keyboard.
+    _ = try a.selectOnly(.init(&.{0}));
+    try hold(&s, one, key_x, ctrl);
+    try s.headless.post(one, .focus_out);
+    try s.headless.post(two, .focus_in);
+    try app.check();
+    try expect(b.group.widget.isFocused());
+    // Not while a dialog keeps the user from the first one.
+    app.setModal(two.widget());
+    try hold(&s, two, key_v, ctrl);
+    try expectText("0a 0c ", try labelsOf(a, &buffer));
+    app.setModal(null);
+    try hold(&s, two, key_v, ctrl);
+    try expectText("0c ", try labelsOf(a, &buffer));
+    try expectEqual(4, b.items.children.items.len);
 }

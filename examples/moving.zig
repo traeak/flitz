@@ -35,7 +35,7 @@ fn open(_: *flitz.Widget, _: ?*anyopaque) void {
 }
 fn ask() flitz.app.Error!void {
     const result = try flitz.FileChooser.ask("Open a picture", .{
-        .filters = &.{.{ .label = "Pictures", .pattern = "*.{gif,png,jpg,jpeg}" }},
+        .filters = &.{.{ .label = "Pictures", .pattern = "*.{gif,png,jpg,jpeg,bmp,pbm,pgm,ppm,xpm,xbm}" }},
     }) orelse return;
     defer result.deinit();
     try load(result.path());

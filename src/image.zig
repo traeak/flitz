@@ -3,16 +3,19 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! Reads pictures: PNG, GIF and JPEG. What it is follows from the content, as the
+//! Reads pictures: PNG, GIF, JPEG, BMP, PNM, XPM and XBM. What it is follows from the content, as the
 //! names of files are often wrong about it.
 
 const std = @import("std");
+const bmp = @import("bmp.zig");
 const gif = @import("gif.zig");
 const jpeg = @import("jpeg.zig");
 const png = @import("png.zig");
+const pnm = @import("pnm.zig");
+const xpm = @import("xpm.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 
-pub const Error = png.Error || gif.Error || jpeg.Error || error{UnknownFormat};
+pub const Error = png.Error || gif.Error || jpeg.Error || bmp.Error || pnm.Error || xpm.Error || error{UnknownFormat};
 
 pub const Image = struct {
     width: u32,
@@ -166,14 +169,19 @@ pub fn levelFor(part: f64) u5 {
 /// Pictures with more are refused.
 pub const most_pixels = 40_000_000;
 
-pub const Format = enum { png, gif, jpeg };
+pub const Format = enum { png, gif, jpeg, bmp, pnm, xpm, xbm };
 
-/// The first few bytes are enough.
+/// The first few bytes are enough, unless there is a long comment.
 pub fn formatOf(bytes: []const u8) ?Format {
     if (std.mem.startsWith(u8, bytes, "\x89PNG")) return .png;
     if (std.mem.startsWith(u8, bytes, "GIF8")) return .gif;
     if (std.mem.startsWith(u8, bytes, "\xff\xd8\xff")) return .jpeg;
-    return null;
+    if (std.mem.startsWith(u8, bytes, "BM") and bmp.sizeOf(bytes) != null) return .bmp;
+    if (pnm.sizeOf(bytes) != null) return .pnm;
+    return switch (xpm.kindOf(bytes) orelse return null) {
+        .xpm => .xpm,
+        .xbm => .xbm,
+    };
 }
 
 /// Only looks at the header. Null if there is none.
@@ -185,6 +193,10 @@ pub fn sizeOf(bytes: []const u8) ?Size {
         },
         .gif => return gif.sizeOf(bytes),
         .jpeg => return jpeg.sizeOf(bytes),
+        .bmp => return bmp.sizeOf(bytes),
+        .pnm => return pnm.sizeOf(bytes),
+        .xpm => return xpm.sizeOf(bytes),
+        .xbm => return xpm.bitmapSizeOf(bytes),
     }
 }
 
@@ -193,6 +205,10 @@ pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) Error!Image {
         .png => png.decode(gpa, bytes),
         .gif => gif.decode(gpa, bytes),
         .jpeg => jpeg.decode(gpa, bytes),
+        .bmp => bmp.decode(gpa, bytes),
+        .pnm => pnm.decode(gpa, bytes),
+        .xpm => xpm.decode(gpa, bytes),
+        .xbm => xpm.decodeBitmap(gpa, bytes),
     };
 }
 
@@ -297,6 +313,47 @@ test "JPEG pictures" {
     try expectLike("cmyk.jpg", "cmyk.png", 3);
 }
 
+test "BMP, PNM, XPM and XBM pictures" {
+    try expectLike("bmp24.bmp", "plain.png", 0);
+    try expectLike("bmp16.bmp", "bmp16.png", 1);
+    try expectLike("bmp32.bmp", "frames.png", 0);
+    try expectLike("bmp8_packed.bmp", "bmp8.png", 0);
+    try expectLike("bmp8_os2.bmp", "bmp8.png", 0);
+    try expectLike("ppm.ppm", "plain.png", 0);
+    try expectLike("pgm16.pgm", "gray.png", 0);
+    try expectLike("pgm_text.pgm", "gray.png", 0);
+    try expectLike("pbm.pbm", "bits.png", 0);
+    try expectLike("xpm.xpm", "frames.png", 0);
+    const gpa = testing.allocator;
+    const got = try decode(gpa, @embedFile("testdata/xbm.xbm"));
+    defer got.deinit(gpa);
+    const wanted = try decode(gpa, @embedFile("testdata/bits.png"));
+    defer wanted.deinit(gpa);
+    try testing.expectEqual(wanted.rgba.len, got.rgba.len);
+    for (0..got.rgba.len / 4) |i| try testing.expectEqual(255 - wanted.rgba[4 * i], got.rgba[4 * i + 3]);
+}
+
+test "a BMP from the top down" {
+    const gpa = testing.allocator;
+    const file = try gpa.dupe(u8, @embedFile("testdata/bmp24.bmp"));
+    defer gpa.free(file);
+    const up = try decode(gpa, file);
+    defer up.deinit(gpa);
+    const height = std.mem.readInt(i32, file[22..26], .little);
+    std.mem.writeInt(i32, file[22..26], -height, .little);
+    const down = try decode(gpa, file);
+    defer down.deinit(gpa);
+    const row = 4 * up.width;
+    for (0..up.height) |y| try testing.expectEqualSlices(u8, up.rgba[y * row ..][0..row], down.rgba[(up.height - 1 - y) * row ..][0..row]);
+}
+
+test "text is no picture" {
+    for ([_][]const u8{ "", "B", "BM", "BMW is a car, and this is a long enough text about it to be a header.", "P", "P5", "P1 is a name", "/* a program */ int x;", "/* never ends", "#include <a.h>" }) |text| {
+        try testing.expectEqual(null, sizeOf(text));
+        try testing.expectError(error.UnknownFormat, decode(testing.allocator, text));
+    }
+}
+
 test "photos are turned as the camera says" {
     const gpa = testing.allocator;
     const plain = @embedFile("testdata/444.jpg");
@@ -333,7 +390,7 @@ test "damaged pictures" {
     const gpa = testing.allocator;
     var prng: std.Random.DefaultPrng = .init(6);
     const random = prng.random();
-    inline for (.{ "interlaced.png", "gray4_interlaced.png", "alpha16_interlaced.png", "plain.gif", "frames.gif", "moving.gif", "420.jpg", "restart.jpg", "progressive.jpg", "cmyk.jpg", "plain.png" }) |name| {
+    inline for (.{ "interlaced.png", "gray4_interlaced.png", "alpha16_interlaced.png", "plain.gif", "frames.gif", "moving.gif", "420.jpg", "restart.jpg", "progressive.jpg", "cmyk.jpg", "plain.png", "bmp16.bmp", "bmp24.bmp", "bmp32.bmp", "bmp8_packed.bmp", "bmp8_os2.bmp", "ppm.ppm", "pgm16.pgm", "pgm_text.pgm", "pbm.pbm", "xpm.xpm", "xbm.xbm" }) |name| {
         const good = @embedFile("testdata/" ++ name);
         for (0..150) |round| {
             const copy = try gpa.dupe(u8, good);

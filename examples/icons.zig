@@ -166,7 +166,7 @@ pub fn main(process: std.process.Init) !void {
     const args = try process.minimal.args.toSlice(arena);
     if (1 < args.len and !std.mem.startsWith(u8, args[1], "--")) {
         directory = args[1];
-        const entries = try flitz.files.list(arena, flitz.app.io, args[1], .{ .pattern = "*.{png,gif,jpg,jpeg,PNG,GIF,JPG,JPEG}" });
+        const entries = try flitz.files.list(arena, flitz.app.io, args[1], .{ .pattern = "*.{png,gif,jpg,jpeg,bmp,pbm,pgm,ppm,xpm,xbm,PNG,GIF,JPG,JPEG,BMP}" });
         var found: std.ArrayList(Thing) = .empty;
         for (entries) |e| if (!e.is_directory) try found.append(arena, .{ .name = e.name });
         things = found.items;

@@ -39,7 +39,7 @@ last_use: u64 = 0,
 var all: std.StringHashMapUnmanaged(*SharedImage) = .empty;
 var uses: u64 = 0;
 
-/// The one that getBytes() has made under this name, or else that file. PNG, GIF or JPEG. A file that cannot be
+/// The one that getBytes() has made under this name, or else that file, of any format that image.zig reads. A file that cannot be
 /// read is tried again the next time.
 pub fn get(name: []const u8) !*SharedImage {
     if (all.get(name)) |s| if (!s.is_file) return s.use();

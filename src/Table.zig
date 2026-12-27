@@ -171,7 +171,7 @@ pub const Moving = struct {
     accepts: ?*const fn (*anyopaque, *Table, usize) bool = null,
 };
 
-/// For rows that come from another list in the same window.
+/// For rows that come from another list, also in another window.
 pub const Receiving = struct {
     context: *anyopaque,
     /// Takes the selected rows out of the other list, and puts them in front of the row that has this number, or at the end.

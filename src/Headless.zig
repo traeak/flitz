@@ -58,6 +58,10 @@ gpu_open: usize = 0,
 gpu_whole: Rectangle = .{},
 gpu_seen: Rectangle = .{},
 
+/// Like Wayland, where programs do not know where their windows are.
+hides_places: bool = false,
+/// The last one that was shown or raised. It does not get the focus from that.
+raised: ?platform.Handle = null,
 /// If FileChooser finds a dialog of the system.
 has_file_dialog: bool = false,
 /// What the open one asks. Call FileChooser.answer(), such as from a timeout.
@@ -75,7 +79,7 @@ pub fn backend(h: *Headless) platform.Backend {
         .deinit = deinit,
         .create = create,
         .destroy = destroy,
-        .show = ignore,
+        .show = show,
         .gpu = gpuOf,
         .setTitle = setTitle,
         .setLimits = setLimits,
@@ -93,6 +97,7 @@ pub fn backend(h: *Headless) platform.Backend {
         .endComposing = endComposing,
         .monitors = monitorsOf,
         .mouse = mouse,
+        .windowAt = windowAt,
         .moveMouse = moveMouse,
         .file_dialog = .{ .open = openFileDialog, .close = closeFileDialog },
         .screen = screen,
@@ -176,6 +181,12 @@ fn screen(context: *anyopaque, x: i32, y: i32) Rectangle {
 }
 fn mouse(context: *anyopaque) ?platform.Place {
     return from(context).mouse_place;
+}
+fn windowAt(context: *anyopaque, p: platform.Place) platform.Seen {
+    return if (from(context).hides_places) .unknown else .{ .window = app.lastWindowAt(p.x, p.y) };
+}
+fn show(context: *anyopaque, handle: platform.Handle) void {
+    from(context).raised = handle;
 }
 fn moveMouse(context: *anyopaque, to: platform.Place) bool {
     const h = from(context);

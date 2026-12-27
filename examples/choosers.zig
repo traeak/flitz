@@ -22,7 +22,7 @@ var color: flitz.ColorChooser.Choice = .{ .color = .rgb(80, 140, 220), .alpha = 
 var font: flitz.FontChooser.Choice = .{ .font = .helvetica };
 
 const pictures: []const flitz.FileChooser.Filter = &.{
-    .{ .label = "Pictures", .pattern = "*.{png,jpg,gif}" },
+    .{ .label = "Pictures", .pattern = "*.{png,jpg,jpeg,gif,bmp,pbm,pgm,ppm,xpm,xbm}" },
     .{ .label = "Zig", .pattern = "*.zig" },
 };
 

@@ -32,7 +32,7 @@ rounds: u32 = 0,
 /// When the next frame is due.
 due: ?i96 = null,
 
-/// Of a PNG, GIF or JPEG file, which is copied if need be.
+/// Of a file of any format that image.zig reads, which is copied if need be.
 pub fn init(bytes: []const u8) images.Error!MovingImage {
     if (images.formatOf(bytes) != .gif) return .{ .content = .{ .still = try images.decode(app.gpa, bytes) } };
     const copy = try app.gpa.dupe(u8, bytes);

@@ -28,7 +28,7 @@ directory: bool = false,
 pub var own: []const FileIcon = &.{};
 
 const known = [_]FileIcon{
-    .{ .pattern = "*.{png,jpg,jpeg,gif,bmp,xpm,xbm,webp,tif,tiff,svg,ico}", .symbol = &picture },
+    .{ .pattern = "*.{png,jpg,jpeg,gif,bmp,pbm,pgm,ppm,pnm,xpm,xbm,webp,tif,tiff,svg,ico}", .symbol = &picture },
     .{ .pattern = "*.{wav,mp3,ogg,oga,flac,opus,m4a,aac,mid}", .symbol = &sound },
     .{ .pattern = "*.{mp4,mkv,webm,avi,mov,mpg,mpeg,ogv}", .symbol = &film },
     .{ .pattern = "*.{zip,gz,tgz,xz,bz2,zst,7z,rar,tar}", .symbol = &archive },

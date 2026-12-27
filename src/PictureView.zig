@@ -118,7 +118,7 @@ fn destroy(w: *Widget) void {
     app.gpa.destroy(v);
 }
 
-/// A PNG, GIF or JPEG file, which is copied if need be. If it cannot be read the old picture stays. The new one is seen in
+/// A file of any format that image.zig reads, which is copied if need be. If it cannot be read the old picture stays. The new one is seen in
 /// the same way as the old one: all of it, or as large and at the same place. It is not turned, and nothing is marked.
 pub fn setBytes(v: *PictureView, bytes: []const u8) images.Error!void {
     v.replace(try .init(bytes));

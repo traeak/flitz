@@ -215,7 +215,7 @@ pub const Moving = struct {
     }
 };
 
-/// For rows that come from another list in the same window.
+/// For rows that come from another list, also in another window.
 pub const Receiving = struct {
     context: ?*anyopaque = null,
     /// Takes the selected rows out of the other list, and puts them where the mark is, as with Moving. Then they should be

@@ -100,7 +100,7 @@ pub const Moving = struct {
     accepts: ?*const fn (*anyopaque, *IconView, usize) bool = null,
 };
 
-/// For items that come from another view in the same window, or rows from a Table or Browser.
+/// For items that come from another view, also in another window, or rows from a Table or Browser.
 pub const Receiving = struct {
     context: *anyopaque,
     /// Takes the selected items out of the other list, and puts them in front of the item that has this number, or at the end.

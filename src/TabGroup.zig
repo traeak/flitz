@@ -45,7 +45,7 @@ pub const Closing = struct {
     accepts: ?*const fn (*anyopaque, *Widget) bool = null,
 };
 
-/// For cards of other groups in the same window.
+/// For cards of other groups, also in other windows.
 pub const Receiving = struct {
     context: *anyopaque = undefined,
     /// If this group may get the card of the other one. Null is for all. Also asked while the mouse moves, so it must not change
@@ -490,7 +490,7 @@ fn offer(t: *TabGroup, card: *Widget) Error!bool {
 /// The innermost one.
 fn below(t: *TabGroup, card: *Widget) ?*TabGroup {
     const own = &t.group.widget;
-    const window = own.topWindow() orelse return null;
+    const window = app.windowBelow(own.topWindow() orelse return null) orelse return null;
     const x = app.current.x;
     const y = app.current.y;
     defer {
@@ -595,7 +595,7 @@ fn give(t: *TabGroup, card: *Widget, to: *TabGroup, place: usize) Error!void {
     to.group.widget.relayout();
     to.group.widget.redraw();
     // It may have had the focus before it was dragged.
-    if (on_tabs) app.setFocus(&to.group.widget) else if (focused) |f| app.setFocus(f) else _ = to.group.widget.takeFocus();
+    if (g.widget.topWindow() != to.group.widget.topWindow()) app.focusMoved(g.widget.topWindow(), if (on_tabs) &to.group.widget else card) else if (on_tabs) app.setFocus(&to.group.widget) else if (focused) |f| app.setFocus(f) else _ = to.group.widget.takeFocus();
     // The first callback may destroy the other group. Then forget() clears this.
     target = to;
     t.tell(.gave);
@@ -604,12 +604,16 @@ fn give(t: *TabGroup, card: *Widget, to: *TabGroup, place: usize) Error!void {
     if (still) |other| other.tell(.received);
 }
 
-/// To the next group in the window that takes it, or the one before. False if there is none. May call back.
+/// To the next group that takes it, or the one before. Those in other windows come after all that are here. False if there is
+/// none. May call back.
 fn giveByKey(t: *TabGroup, card: *Widget, back: bool) Error!bool {
     const window = t.group.widget.topWindow() orelse return false;
     var found: std.ArrayList(*TabGroup) = .empty;
     defer found.deinit(app.gpa);
     try t.findOthers(card, window.widget(), &found);
+    for (app.windows.items) |other| {
+        if (other != window and other.kind == .normal and !app.isBlocked(other)) try t.findOthers(card, other.widget(), &found);
+    }
     const all = found.items;
     if (all.len < 2) return false;
     const i = std.mem.indexOfScalar(*TabGroup, all, t) orelse return false;
@@ -620,7 +624,7 @@ fn giveByKey(t: *TabGroup, card: *Widget, back: bool) Error!bool {
     return true;
 }
 
-/// With this one, in the order in which they are in the window.
+/// With this one if it is there, in the order in which they are in the window.
 fn findOthers(t: *TabGroup, card: *Widget, w: *Widget, found: *std.ArrayList(*TabGroup)) Error!void {
     if (w == card or !w.takesEvents()) return;
     if (fromWidget(w)) |other| if (other == t or other.takes(t, card)) try found.append(app.gpa, other);

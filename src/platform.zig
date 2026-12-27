@@ -247,6 +247,14 @@ pub const Mask = struct {
 /// In units, from the same point as the places of windows.
 pub const Place = struct { x: i32, y: i32 };
 
+/// Which window of this program is seen somewhere.
+pub const Seen = union(enum) {
+    /// Null if there is none, or something else is over it.
+    window: ?*Window,
+    /// If the system does not tell where windows are.
+    unknown,
+};
+
 pub const VTable = struct {
     /// If wait() also ends when something happens to the files of app.addFile(), and calls
     /// app.filesReady() then. Otherwise app looks for that itself, every 10 ms.
@@ -255,7 +263,7 @@ pub const VTable = struct {
     /// The window starts out hidden.
     create: *const fn (*anyopaque, Options) Error!Handle,
     destroy: *const fn (*anyopaque, Handle) void,
-    /// Also raises a window that is visible.
+    /// Also raises a window that is visible, and gives it the focus if the system lets programs do that.
     show: *const fn (*anyopaque, Handle) void,
     setTitle: *const fn (*anyopaque, Handle, []const u8) Error!void,
     setLimits: *const fn (*anyopaque, Handle, SizeLimits) void,
@@ -304,6 +312,8 @@ pub const VTable = struct {
     monitors: ?*const fn (*anyopaque, *Monitor.Buffer) usize = null,
     /// Where the mouse is, also outside of all windows. Null if the system does not tell.
     mouse: ?*const fn (*anyopaque) ?Place = null,
+    /// The ordinary window of this program that the user sees there. If this is null app takes the one that had the focus last.
+    windowAt: ?*const fn (*anyopaque, Place) Seen = null,
     /// False if the system does not let programs do that. What it moves to is told as if the user did it.
     moveMouse: ?*const fn (*anyopaque, Place) bool = null,
     /// The dialog of the system for files. There is only one at a time. Null if there is none.
