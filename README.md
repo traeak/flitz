@@ -593,6 +593,22 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   that it draws, so scrolling costs the same however many there are.
 - The callback comes for each of these, see `reason`. The names of the days are those of the `Calendar`.
 
+`RepeatInput` is for choosing how something repeats, for a `Repeat`:
+
+```zig
+const again: *flitz.RepeatInput = try .create(&window.group, .{}, "");
+try again.setFirst(start); // The first day, as the days of the week and the month depend on it.
+try again.setValue(entry.repeat); // Null for what happens only once.
+entry.repeat = again.value(); // In its callback.
+```
+
+- The user chooses every how many days, weeks, months or years, on which days of the week or if a month has "day 23" or "the
+  fourth Wednesday", and an end: a last day, a number of times, or both. Below it are the first three dates.
+- It only changes what the user changes. The days in `except` are not shown, but they stay, and the dates leave them out.
+- It is as high as what it shows, so put it in a layout. The window becomes higher if there is no room.
+- While the last day is no date yet, `value()` has the one before, and `isComplete()` is false.
+- `RepeatInput.texts` has the words for other languages. The names of the months and the first day of the week are those of the `Calendar`.
+
 See examples/planner.zig.
 
 ## Nine patch images
@@ -1596,7 +1612,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, GpuView, ProgressBar, Meter, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ZoneInput, Planner, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
+  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ZoneInput, RepeatInput, Planner, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
 - Images in other formats, such as WebP, TIFF and SVG.
 - The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

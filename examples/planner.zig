@@ -30,7 +30,7 @@ const Plan = struct {
     calendar: *flitz.Calendar,
     title: *flitz.Widget,
     about: *flitz.Input,
-    repeats: *flitz.Menu,
+    repeats: *flitz.RepeatInput,
     days: *flitz.Menu,
     zone: *flitz.ZoneInput,
 
@@ -187,35 +187,12 @@ const Plan = struct {
         p.update() catch |err| app.fail(err);
     }
 
-    const Choice = struct { []const u8, ?flitz.Repeat };
-    const choices = [_]Choice{
-        .{ "Once", null },
-        .{ "Every day", .{ .every = .day } },
-        .{ "From Monday to Friday", .{ .every = .week, .weekdays = flitz.Repeat.workdays } },
-        .{ "Every week", .{ .every = .week } },
-        .{ "Every other week", .{ .every = .week, .interval = 2 } },
-        .{ "Every month", .{ .every = .month } },
-        .{ "Same weekday each month", .{ .every = .month, .by_weekday = true } },
-        .{ "Every year", .{ .every = .year } },
-    };
-
     fn repeatChosen(_: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
         const i = p.planner.current orelse return;
-        p.list.items[i].repeat = choices[p.repeats.value() orelse return][1];
+        p.list.items[i].repeat = p.repeats.value();
         p.planner.entriesChanged();
         p.update() catch |err| app.fail(err);
-    }
-
-    /// Without what was left out, which no choice has.
-    fn choiceOf(repeat: ?flitz.Repeat) ?usize {
-        const r = repeat orelse return 0;
-        for (choices[1..], 1..) |c, i| {
-            const o = c[1].?;
-            if (o.every == r.every and o.interval == r.interval and o.by_weekday == r.by_weekday and o.weekdays.eql(r.weekdays)) return i;
-        }
-        // Such as from Tuesday to Saturday, after moving it.
-        return null;
     }
 
     /// The other widgets show the same as the planner.
@@ -237,7 +214,8 @@ const Plan = struct {
             std.fmt.bufPrint(&buffer, "{s} {d}, week {d}", .{ name, shown.first.year, shown.first.week() });
         try p.title.copyLabel(title catch unreachable);
         const i = p.planner.current orelse {
-            p.repeats.widget().deactivate();
+            try p.repeats.setValue(null);
+            p.repeats.group.widget.deactivate();
             return p.about.setText("");
         };
         var a = p.list.items[i];
@@ -249,8 +227,10 @@ const Plan = struct {
             a.start = zone.convert(a.start, p.planner.shownZone()) orelse a.start;
             a.end = zone.convert(a.end, p.planner.shownZone()) orelse a.end;
         };
-        p.repeats.widget().activate();
-        p.repeats.setValue(choiceOf(a.repeat));
+        p.repeats.group.widget.activate();
+        // The days are those of the entry itself, wherever it is shown.
+        try p.repeats.setFirst(p.list.items[i].start.date);
+        try p.repeats.setValue(a.repeat);
         var one: [23]u8 = undefined;
         if (a.all_day) {
             const last = a.end.date.addDays(-1) orelse return;
@@ -283,7 +263,7 @@ pub fn main(process: std.process.Init) !void {
         .calendar = try .create(g, .{}, ""),
         .title = try .createLabel(g, ""),
         .about = try .createOutput(g, .{}, ""),
-        .repeats = try .create(.choice, g, .{}, ""),
+        .repeats = try .create(g, .{}, ""),
         .days = try .create(.choice, g, .{}, ""),
         .zone = try .create(g, .{}, "&Time zone", &zones),
     };
@@ -305,8 +285,7 @@ pub fn main(process: std.process.Init) !void {
     plan.days.setValue(2);
     plan.days.widget().setCallback(Plan.daysChosen, &plan);
 
-    for (Plan.choices) |c| _ = try plan.repeats.add(c[0], null, null);
-    plan.repeats.widget().setCallback(Plan.repeatChosen, &plan);
+    plan.repeats.group.widget.setCallback(Plan.repeatChosen, &plan);
 
     try plan.put(0, 9, 0, 60, "Planning", 0);
     try plan.put(0, 9, 30, 90, "Call with the printer", 1);
@@ -330,7 +309,7 @@ pub fn main(process: std.process.Init) !void {
     plan.planner.setSource(.{ .context = &plan, .vtable = &Plan.vtable });
     plan.planner.group.widget.setCallback(Plan.planned, &plan);
     plan.calendar.widget.setCallback(Plan.dayChosen, &plan);
-    if (common.isPicture()) plan.planner.setCurrent(5);
+    if (common.isPicture()) plan.planner.setCurrent(4);
     try plan.update();
 
     // Room for the longest text, whatever the font is.

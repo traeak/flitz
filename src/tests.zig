@@ -1523,6 +1523,12 @@ fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool },
     const zone: *flitz.ZoneInput = try .create(g, .{}, "Zone:", &zones);
     zone.now = .{ .date = day(2026, 12, 24), .time = .{ .hour = 12 } };
     try zone.setValue("Europe/Berlin");
+    const again_each: *flitz.RepeatInput = try .create(g, .{}, "");
+    try again_each.setFirst(day(2026, 12, 23));
+    try again_each.setValue(.{ .every = .week, .times = 5 });
+    const again_monthly: *flitz.RepeatInput = try .create(g, .{}, "");
+    try again_monthly.setFirst(day(2026, 12, 23));
+    try again_monthly.setValue(.{ .every = .month, .interval = 2, .until = day(2027, 12, 1) });
     const keys: *flitz.ShortcutInput = try .create(g, .{}, "Keys:");
     keys.setValue(.{ .key = .f5 });
     const range: *flitz.RangeSlider = try .create(.horizontal, g, .{}, "");
@@ -1583,6 +1589,8 @@ fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool },
         fixed(date),
         fixed(time),
         fixed(zone),
+        fixed(again_each),
+        fixed(again_monthly),
         fixed(keys),
         fixed(finding),
         fixed(range),
@@ -19477,6 +19485,264 @@ test "suggestions while typing" {
     // The tab key goes on.
     try press(&x.s, x.window, .tab, "");
     try expect(!x.all.isOpen() and !x.i.widget.isFocused());
+}
+
+const RepeatTest = struct {
+    s: Setup,
+    window: *flitz.Window,
+    r: *flitz.RepeatInput,
+
+    fn start(x: *RepeatTest) !void {
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.window = try .create(0, 0, "test");
+        x.r = try .create(&x.window.group, .{}, "");
+        // A Wednesday.
+        try x.r.setFirst(day(2026, 12, 23));
+        const other: *flitz.Button = try .create(&x.window.group, .{}, "Other");
+        try x.window.group.setLayout(flitz.layout.column(&.{ fixed(x.r), fixed(other) }), .{});
+        calls = 0;
+        x.r.group.widget.setCallback(countCall, null);
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+    }
+    fn end(x: *RepeatTest) void {
+        x.window.destroy();
+        flitz.deinit();
+    }
+    fn click(x: *RepeatTest, w: *flitz.Widget) !void {
+        try expect(w.reallyVisible());
+        const r = flitz.Rectangle.sized(w.rect.w, w.rect.h).moved(x.r.group.widget.rect.x + w.rect.x, x.r.group.widget.rect.y + w.rect.y);
+        try x.s.headless.click(x.window, r.x + 8, r.y + @divTrunc(r.h, 2));
+        try app.check();
+    }
+    fn expectValue(x: *RepeatTest, wanted: ?flitz.Repeat, told: u32) !void {
+        try testing.expectEqualDeep(wanted, x.r.value());
+        try expectEqual(told, calls);
+    }
+    fn expectDays(x: *RepeatTest, wanted: []const u8) !void {
+        for (x.r.days, wanted) |b, c| try expectEqual(c == 'x', b.value());
+    }
+};
+
+test "a repeat editor changes only what the user does" {
+    var x: RepeatTest = undefined;
+    try x.start();
+    defer x.end();
+    const r = x.r;
+    try x.expectValue(null, 0);
+    // What it gets is what it has, also if it cannot show some of it.
+    const left_out = [_]flitz.Date{day(2026, 12, 30)};
+    for (std.enums.values(flitz.Repeat.Every)) |every| for ([_]u16{ 0, 1, 7 }) |interval| for ([_]bool{ false, true }) |both| {
+        const all = [_]flitz.Repeat{
+            .{ .every = every, .interval = interval, .by_weekday = both, .weekdays = if (both) .initMany(&.{ .monday, .friday }) else .empty },
+            .{ .every = every, .interval = interval, .until = day(2027, 3, 1), .times = if (both) 4 else null, .except = &left_out },
+            // The end is before the first day.
+            .{ .every = every, .interval = interval, .until = day(2026, 3, 1), .times = 0 },
+        };
+        for (all) |one| {
+            try r.setValue(one);
+            try app.check();
+            try x.expectValue(one, 0);
+            try r.setFirst(day(2026, 12, 24));
+            try r.setFirst(day(2026, 12, 23));
+            try x.expectValue(one, 0);
+            // Another control leaves the rest as it is.
+            var wanted = one;
+            wanted.by_weekday = !one.by_weekday;
+            if (every == .month or every == .year) {
+                r.by.setValue(@intFromBool(wanted.by_weekday));
+                r.by.widget().doCallback();
+                try x.expectValue(wanted, 1);
+            }
+            calls = 0;
+        }
+    };
+
+    // Nothing of the one before is in the next one.
+    try r.setValue(null);
+    try x.expectValue(null, 0);
+    try x.click(&r.on.widget);
+    try x.expectValue(.{ .every = .week }, 1);
+    try x.expectDays("..x....");
+    // But turning it off and on again does not lose what the user did.
+    try x.click(&r.days[0].widget);
+    try x.expectValue(.{ .every = .week, .weekdays = .initMany(&.{ .monday, .wednesday }) }, 2);
+    try x.click(&r.on.widget);
+    try x.expectValue(null, 3);
+    try expect(!r.days[0].widget.reallyVisible() and !r.dates.reallyVisible());
+    try expect(!r.interval.group.widget.reallyActive());
+    try x.click(&r.on.widget);
+    try x.expectValue(.{ .every = .week, .weekdays = .initMany(&.{ .monday, .wednesday }) }, 4);
+}
+
+test "the days of a repeat editor" {
+    var x: RepeatTest = undefined;
+    try x.start();
+    defer x.end();
+    const r = x.r;
+    try r.setValue(.{ .every = .week });
+    try app.check();
+    try expectText("On 2026-12-23, 2026-12-30, 2027-01-06, \u{2026}", r.dates.label);
+    // The last one stays.
+    try x.click(&r.days[2].widget);
+    try x.expectValue(.{ .every = .week }, 0);
+    try x.expectDays("..x....");
+    // Another one, and without that of the first day.
+    try x.click(&r.days[4].widget);
+    try x.click(&r.days[2].widget);
+    try x.expectValue(.{ .every = .week, .weekdays = .initMany(&.{.friday}) }, 2);
+    try expectText("On 2026-12-25, 2027-01-01, 2027-01-08, \u{2026}", r.dates.label);
+    // It stays too, instead of going back to that of the first day.
+    try x.click(&r.days[4].widget);
+    try x.expectValue(.{ .every = .week, .weekdays = .initMany(&.{.friday}) }, 2);
+    try x.expectDays("....x..");
+    // Only that of the first day, which then goes with it.
+    try x.click(&r.days[2].widget);
+    try x.click(&r.days[4].widget);
+    try x.expectValue(.{ .every = .week }, 4);
+    try r.setFirst(day(2026, 12, 26));
+    try x.expectDays(".....x.");
+    try x.expectValue(.{ .every = .week }, 4);
+    // The buttons begin with the first day of the week, whatever it is.
+    try expect(r.days[0].widget.rect.x < r.days[6].widget.rect.x);
+    flitz.Calendar.first_day = .sunday;
+    defer flitz.Calendar.first_day = .monday;
+    const other: *flitz.RepeatInput = try .create(&x.window.group, .init(0, 0, 300, 200), "");
+    try other.setValue(.{ .every = .week });
+    try app.check();
+    try expect(other.days[6].widget.rect.x < other.days[0].widget.rect.x);
+    try expectText("Su", other.days[6].widget.label);
+    app.setRightToLeft(true);
+    try app.check();
+    try expect(other.days[0].widget.rect.x < other.days[6].widget.rect.x);
+    app.setRightToLeft(false);
+}
+
+test "the words of a repeat editor are what it does" {
+    var x: RepeatTest = undefined;
+    try x.start();
+    defer x.end();
+    const r = x.r;
+    // For each day of some months.
+    for (0..70) |i| {
+        const first = day(2026, 1, 1).addDays(@intCast(i)).?;
+        try r.setFirst(first);
+        for ([_]flitz.Repeat{ .{ .every = .month }, .{ .every = .month, .by_weekday = true } }) |one| {
+            try r.setValue(one);
+            const next = one.next(first, first.addDays(1).?).?;
+            const text = r.by.current().?.label;
+            if (!one.by_weekday) {
+                var buffer: [20]u8 = undefined;
+                try expectText(try std.fmt.bufPrint(&buffer, "On day {d}", .{next.day}), text);
+                continue;
+            }
+            try expect(std.mem.endsWith(u8, text, flitz.RepeatInput.texts.weekdays[@backingInt(next.weekday())]));
+            const nth = if (std.mem.find(u8, text, "last") != null) last: {
+                // There is no other one after it.
+                try expect(next.addDays(7).?.month != next.month);
+                break :last (next.day - 1) / 7;
+            } else (next.day - 1) / 7;
+            if (std.mem.find(u8, text, "last") == null) try expect(std.mem.find(u8, text, ([_][]const u8{ "first", "second", "third", "fourth" })[nth]) != null);
+        }
+    }
+    try r.setFirst(day(2026, 12, 23));
+    try r.setValue(.{ .every = .year, .by_weekday = true });
+    try expectText("On the fourth Wednesday of December", r.by.current().?.label);
+    try expectText("On day 23 of December", r.by.group.children.items[0].label);
+    try expectText("year", r.every.current().?.label);
+    try r.setValue(.{ .every = .year, .interval = 2 });
+    try expectText("years", r.every.current().?.label);
+    // It becomes as high as it has to be, and shows only what belongs to it.
+    try app.check();
+    try expect(r.by.widget().reallyVisible() and !r.days[0].widget.reallyVisible());
+    const high = r.group.widget.rect.h;
+    try expectEqual((try r.group.widget.measure()).h, high);
+    try r.setValue(.{ .every = .day, .times = 2 });
+    try app.check();
+    try expect(!r.by.widget().reallyVisible() and !r.days[0].widget.reallyVisible());
+    try expect((try r.group.widget.measure()).h < high);
+    try expectText("On 2026-12-23, 2026-12-24", r.dates.label);
+    try r.setValue(.{ .every = .day, .times = 0 });
+    try expectText("Never", r.dates.label);
+    try r.setFirst(day(9999, 12, 31));
+    try r.setValue(.{ .every = .day });
+    try expectText("On 9999-12-31", r.dates.label);
+}
+
+test "how a repeat editor ends" {
+    var x: RepeatTest = undefined;
+    try x.start();
+    defer x.end();
+    const r = x.r;
+    try r.setValue(.{ .every = .week, .interval = 2 });
+    try app.check();
+    try expect(!r.until.group.widget.reallyActive() and !r.times.group.widget.reallyActive());
+    // Turned on, it begins with something useful: the tenth time.
+    try x.click(&r.has_until.widget);
+    try x.expectValue(.{ .every = .week, .interval = 2, .until = day(2027, 4, 28) }, 1);
+    try expect(r.isComplete());
+    // While it is no date it stays as it was.
+    try expect(r.until.input.widget.takeFocus());
+    r.until.input.select(0, r.until.input.text().len);
+    try typeText(&x.s, x.window, "2027-0");
+    try x.expectValue(.{ .every = .week, .interval = 2, .until = day(2027, 4, 28) }, 1);
+    try expect(!r.isComplete());
+    // The callback may set what it got, and the text stays.
+    r.group.widget.setCallback(setAgain, r);
+    try typeText(&x.s, x.window, "2-1");
+    try expectText("2027-02-1", r.until.input.text());
+    try expectEqual(day(2027, 2, 1), r.value().?.until.?);
+    try typeText(&x.s, x.window, "5");
+    try expectEqual(day(2027, 2, 15), r.value().?.until.?);
+    try expect(r.isComplete());
+    r.group.widget.setCallback(countCall, null);
+    // Not before the first day.
+    r.until.input.select(0, r.until.input.text().len);
+    try typeText(&x.s, x.window, "2026-12-22");
+    try expect(!r.isComplete());
+    try expectEqual(day(2027, 2, 15), r.value().?.until.?);
+    try r.until.setValue(day(2027, 2, 15));
+
+    // Both can be.
+    calls = 0;
+    try x.click(&r.has_times.widget);
+    try x.expectValue(.{ .every = .week, .interval = 2, .until = day(2027, 2, 15), .times = 10 }, 1);
+    try expect(r.times.input.widget.takeFocus());
+    r.times.input.select(0, r.times.input.text().len);
+    try typeText(&x.s, x.window, "0");
+    try expectEqual(1, r.value().?.times.?);
+    try typeText(&x.s, x.window, "3");
+    try expectEqual(3, r.value().?.times.?);
+    try expectText("On 2026-12-23, 2027-01-06, 2027-01-20", r.dates.label);
+    calls = 0;
+    try x.click(&r.has_until.widget);
+    try x.click(&r.has_times.widget);
+    try x.expectValue(.{ .every = .week, .interval = 2 }, 2);
+    // The number of weeks.
+    try expect(r.interval.input.widget.takeFocus());
+    r.interval.input.select(0, r.interval.input.text().len);
+    try typeText(&x.s, x.window, "99999");
+    try expectEqual(65535, r.value().?.interval);
+
+    // Only when the user is done.
+    r.group.widget.when = .{ .release = true };
+    calls = 0;
+    try x.click(&r.days[4].widget);
+    try expectEqual(0, calls);
+    try expect(x.window.group.children.items[1].takeFocus());
+    try expectEqual(1, calls);
+    // The callback destroys all of it.
+    r.group.widget.when = .{ .changed = true };
+    r.group.widget.setCallback(destroyOther, &r.group.widget);
+    try x.click(&r.days[5].widget);
+    try expectEqual(1, x.window.group.children.items.len);
+}
+
+fn setAgain(_: *flitz.Widget, data: ?*anyopaque) void {
+    const r: *flitz.RepeatInput = @ptrCast(@alignCast(data.?));
+    r.setValue(r.value()) catch unreachable;
 }
 
 const ZoneTest = struct {

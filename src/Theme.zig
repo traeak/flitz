@@ -369,7 +369,7 @@ const kinds = [_]Kind{
     .{ "TagInput", @import("TagInput.zig") },           .{ "ChoiceBar", @import("ChoiceBar.zig") },
     .{ "PictureView", @import("PictureView.zig") },     .{ "IconView", @import("IconView.zig") },
     .{ "CommandFinder", @import("CommandFinder.zig") }, .{ "Meter", @import("Meter.zig") },
-    .{ "ZoneInput", @import("ZoneInput.zig") },
+    .{ "ZoneInput", @import("ZoneInput.zig") },         .{ "RepeatInput", @import("RepeatInput.zig") },
 };
 
 /// The declarations of a type that are styles.
