@@ -93,6 +93,9 @@ pub const Time = @import("Time.zig");
 pub const Moment = @import("Moment.zig");
 /// A time zone.
 pub const Zone = @import("Zone.zig");
+/// The time zones that a user can choose from, and a field for that.
+pub const ZoneList = @import("ZoneList.zig");
+pub const ZoneInput = @import("ZoneInput.zig");
 /// On which days something happens again.
 pub const Repeat = @import("Repeat.zig");
 /// Days with their hours, and what is to happen in them.

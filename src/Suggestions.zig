@@ -34,9 +34,13 @@ from: union(enum) {
 },
 /// More are not shown. The user can type another letter instead.
 most: usize = 10,
+/// The widget that the field is a part of, if there is one. The list is below all of it.
+around: ?*const Widget = null,
 /// Which one the enter key takes. Null until the user goes to one.
 index: ?usize = null,
 texts: std.ArrayList([]u8) = .empty,
+/// One for each of the texts, see addWith().
+details: std.ArrayList([]u8) = .empty,
 /// Made when it opens for the first time.
 list: ?*List = null,
 /// The change that comes now is one of these texts.
@@ -74,21 +78,33 @@ pub fn destroy(s: *Suggestions) void {
     if (s.list) |l| l.window.widget().destroy();
     s.clear();
     s.texts.deinit(app.gpa);
+    s.details.deinit(app.gpa);
     s.input.suggestions = null;
     app.gpa.destroy(s);
 }
 
 fn clear(s: *Suggestions) void {
     for (s.texts.items) |t| app.gpa.free(t);
+    for (s.details.items) |t| app.gpa.free(t);
     s.texts.clearRetainingCapacity();
+    s.details.clearRetainingCapacity();
 }
 
 /// For a Source. Copies it. What is there already, or more than `most`, is left out.
 pub fn add(s: *Suggestions, text: []const u8) Error!void {
+    return s.addWith(text, "");
+}
+
+/// The same with something to show at the other side of the list, which does not go into the field.
+pub fn addWith(s: *Suggestions, text: []const u8, detail: []const u8) Error!void {
     if (s.isFull()) return;
     for (s.texts.items) |t| if (std.mem.eql(u8, t, text)) return;
     try s.texts.ensureUnusedCapacity(app.gpa, 1);
-    s.texts.appendAssumeCapacity(try app.gpa.dupe(u8, text));
+    try s.details.ensureUnusedCapacity(app.gpa, 1);
+    const copy = try app.gpa.dupe(u8, text);
+    errdefer app.gpa.free(copy);
+    s.details.appendAssumeCapacity(try app.gpa.dupe(u8, detail));
+    s.texts.appendAssumeCapacity(copy);
 }
 
 pub fn isFull(s: *const Suggestions) bool {
@@ -161,20 +177,29 @@ fn show(s: *Suggestions) app.Error!void {
     w.redraw();
 }
 
+fn textWidth(text: []const u8) Error!i32 {
+    const size = try label_text.measureWith(default_style.get(.text_font), default_style.get(.text_size), text, 0, .{ .raw_label = true });
+    return size.w;
+}
+
+/// What a detail needs, with the space before it.
+fn detailWidth(detail: []const u8) Error!i32 {
+    if (detail.len == 0) return 0;
+    return try textWidth(detail) + rowHeight();
+}
+
 fn rowHeight() i32 {
     return @as(i32, @intFromFloat(@ceil(default_style.get(.text_size) + default_style.get(.leading)))) + 2;
 }
 
 /// Below the field, or above it if there is no room.
 fn place(s: *const Suggestions) Error!Rectangle {
-    var field = s.input.widget.rect;
-    var parent = s.input.widget.parentWidget();
+    const all = s.around orelse &s.input.widget;
+    var field = all.rect;
+    var parent = all.parentWidget();
     while (parent) |p| : (parent = p.parentWidget()) field = field.moved(p.rect.x, p.rect.y);
     var width: i32 = 0;
-    for (s.texts.items) |t| {
-        const size = try label_text.measureWith(default_style.get(.text_font), default_style.get(.text_size), t, 0, .{ .raw_label = true });
-        width = @max(width, size.w);
-    }
+    for (s.texts.items, s.details.items) |t, detail| width = @max(width, try textWidth(t) + try detailWidth(detail));
     const inside = Popup.box.inset(.{}, .sized(1000, 1000));
     const w = @max(field.w, width + 8 + 1000 - inside.w);
     const h = @as(i32, @intCast(s.texts.items.len)) * rowHeight() + 1000 - inside.h;
@@ -338,7 +363,7 @@ const List = struct {
         c.fillRect(all);
         c.color = color;
         try Popup.box.draw(c, all);
-        for (s.texts.items, 0..) |t, i| {
+        for (s.texts.items, s.details.items, 0..) |t, detail, i| {
             const r = l.row(i);
             c.setStyle(w.style, .{});
             if (i == s.index) {
@@ -347,9 +372,21 @@ const List = struct {
                 c.fillRect(r);
                 c.color = w.style.get(.selection_text_color).contrast(background);
             }
-            try c.pushClip(r);
+            const inside: Rectangle = .init(r.x + 4, r.y, r.w - 8, r.h);
+            // On a small screen the text is more important.
+            const beside = @min(try detailWidth(detail), @max(0, inside.w - try textWidth(t)));
+            {
+                try c.pushClip(r);
+                defer c.popClip();
+                const place_of_text = Widget.placedIn(.init(inside.x, r.y, inside.w - beside, r.h), inside);
+                try label_text.drawText(c, t, place_of_text, Widget.onScreen(.{ .raw_label = true, .align_left = true }));
+            }
+            if (beside == 0) continue;
+            const other = Widget.placedIn(.init(inside.right() - beside, r.y, beside, r.h), inside);
+            try c.pushClip(other);
             defer c.popClip();
-            try label_text.drawText(c, t, .init(r.x + 4, r.y, r.w - 8, r.h), Widget.onScreen(.{ .raw_label = true, .align_left = true }));
+            if (i != s.index) c.color = c.color.lerp(c.background, 0.35);
+            try label_text.drawText(c, detail, other, Widget.onScreen(.{ .raw_label = true, .align_right = true }));
         }
     }
 };

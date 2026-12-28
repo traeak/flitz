@@ -11,6 +11,7 @@
 //!     const there = flitz.Zone.user.convert(.now(), &berlin);
 
 const std = @import("std");
+const app = @import("app.zig");
 const files = @import("files.zig");
 const Date = @import("Date.zig");
 const Moment = @import("Moment.zig");
@@ -96,18 +97,16 @@ pub fn fixed(name: []const u8, minutes: i32) Zone {
     return .{ .name = name, .source = .{ .table = .{ .first = minutes * 60 } } };
 }
 
+/// Where systems have their files.
+pub const directories = [_][]const u8{ "/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo", "/etc/zoneinfo", "/var/db/timezone/zoneinfo" };
+
 pub const LoadError = std.Io.Dir.ReadFileAllocError || error{ BadZone, NoSuchZone };
 
 /// One such as "Europe/Berlin", from the files of the system. Windows has none: there, use parse() with a file that is a part of
 /// the program, or fromRule().
 pub fn load(gpa: std.mem.Allocator, io: std.Io, name: []const u8) LoadError!Zone {
-    // Only what is in these directories.
-    var parts = std.mem.splitScalar(u8, name, '/');
-    while (parts.next()) |part| {
-        if (part.len == 0 or part[0] == '.') return error.NoSuchZone;
-        for (part) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "_-+", c) == null) return error.NoSuchZone;
-    }
-    for ([_][]const u8{ "/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo", "/etc/zoneinfo", "/var/db/timezone/zoneinfo" }) |directory| {
+    if (!isName(name)) return error.NoSuchZone;
+    for (directories) |directory| {
         const path = try std.fs.path.join(gpa, &.{ directory, name });
         defer gpa.free(path);
         const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 20)) catch |err| switch (err) {
@@ -118,6 +117,16 @@ pub fn load(gpa: std.mem.Allocator, io: std.Io, name: []const u8) LoadError!Zone
         return parse(gpa, name, bytes);
     }
     return error.NoSuchZone;
+}
+
+/// If there may be a file for it. Nothing outside of the directories has such a name.
+pub fn isName(name: []const u8) bool {
+    var parts = std.mem.splitScalar(u8, name, '/');
+    while (parts.next()) |part| {
+        if (part.len == 0 or part[0] == '.') return false;
+        for (part) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "_-+", c) == null) return false;
+    }
+    return true;
 }
 
 /// The content of such a file, see RFC 8536.
@@ -304,6 +313,13 @@ fn userOffset(at: i64) i32 {
     const date = Date.init(@intCast(@min(t.year, 9999)), @intCast(t.month), @intCast(t.day)) orelse return 0;
     const here = @as(i64, date.number()) * Time.day + @as(i64, t.hour) * 3600 + @as(i64, t.minute) * 60 + @min(t.second, 59);
     return std.math.cast(i32, here - at) orelse 0;
+}
+
+/// What its clocks show now.
+pub fn now(z: *const Zone) Moment {
+    const seconds: i64 = @intCast(@divFloor(std.Io.Clock.real.now(app.io).nanoseconds, std.time.ns_per_s));
+    const m = Moment.fromNumber(epoch + seconds) orelse return .now();
+    return z.fromUtc(m) orelse m;
 }
 
 /// From UTC to this zone. Null outside of the years from 1 to 9999.

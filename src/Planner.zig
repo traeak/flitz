@@ -414,9 +414,7 @@ pub fn shownZone(p: *const Planner) *const Zone {
 }
 
 fn momentNow(p: *const Planner) Moment {
-    if (p.now) |m| return m;
-    const m: Moment = .now();
-    return Zone.user.convert(m, p.shownZone()) orelse m;
+    return p.now orelse p.shownZone().now();
 }
 
 /// The current one.

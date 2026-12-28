@@ -503,6 +503,30 @@ if (t.value()) |time| ...; // Null while the text is no time, or not within the 
 
 See examples/dates.zig.
 
+`ZoneInput` is a field for a time zone. The user types a part of a city or a country, and a list shows what fits, with the time there:
+
+```zig
+var zones: flitz.ZoneList = .init(gpa, io); // It has to stay longer than the window. Several fields can have the same.
+defer zones.deinit();
+if (!try zones.addSystem()) try zones.add("Europe/Berlin", "Germany", "CET-1CEST,M3.5.0,M10.5.0/3");
+const zone: *flitz.ZoneInput = try .create(&window.group, .{}, "&Zone:", &zones);
+try zone.setValue("Europe/Berlin");
+if (zone.value()) |z| ...; // A *const flitz.Zone, such as for a Planner. Store its name.
+```
+
+- `addSystem` takes the list of the system, with more than 400 places, and returns false where there is none, as on Windows. There,
+  `add` those that the program needs. A zone is only read when it is shown or chosen.
+- All words have to fit, so "us pacific" finds Los Angeles. Accents, as in "São Paulo", and large and small letters make no difference. As with other
+  `Suggestions` at most ten are shown.
+- The field shows the city, and behind it what time it is there, with the day if that is not the one of the user. `shows_time`
+  turns this off.
+- If nothing is typed yet, or a zone is complete, the down key shows places with the same clocks as those of the user, now and in half a year.
+- `value()` is null for an empty field, too. `isEmpty` tells it from a text that is no zone.
+- `setValue` also takes names that are not in the list but that the system knows, such as "US/Eastern", and adds them to it.
+- The names of the countries are in English, as the system has them.
+
+See examples/planner.zig.
+
 ## Appointments
 
 A `Planner` shows one or more days beside each other with the hours down the side, a month, or a list, and what is to happen in them. FLTK 2 has
@@ -1303,7 +1327,7 @@ An `Input` can show below it what the user may want to type. FLTK 2 has nothing 
 ```zig
 const city: *flitz.Input = try .create(&window.group, .{}, "&City:");
 _ = try flitz.Suggestions.create(city, &cities); // []const []const u8, which has to stay.
-_ = try flitz.Suggestions.createFrom(mail, find, null); // find() calls add() for each one.
+_ = try flitz.Suggestions.createFrom(mail, find, null); // find() calls add() for each one, or addWith().
 ```
 
 - Words that begin with the text come first, then those that contain it. Large and small letters are the same if they are
@@ -1311,7 +1335,8 @@ _ = try flitz.Suggestions.createFrom(mail, find, null); // find() calls add() fo
 - The keyboard stays with the field. The up and down keys go to one of the list, and enter or a click takes it. Without one
   selected enter does what it always does. Escape closes the list, and alt with the down key opens it.
 - Taking one replaces the whole text, as if the user had typed it: the field calls back and it can be undone.
-- A function that finds something only later can call `open` then, which asks it again.
+- A function that finds something only later can call `open` then, which asks it again. `addWith` has a second text for the other
+  side of the list, such as a price, which does not go into the field.
 - It also works for the `input` of a `ComboBox`, but not for fields with several lines or for passwords. The field destroys it.
 
 See examples/suggest.zig.
@@ -1571,7 +1596,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, GpuView, ProgressBar, Meter, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, Planner, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
+  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ZoneInput, Planner, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
 - Images in other formats, such as WebP, TIFF and SVG.
 - The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

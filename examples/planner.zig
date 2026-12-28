@@ -32,9 +32,7 @@ const Plan = struct {
     about: *flitz.Input,
     repeats: *flitz.Menu,
     days: *flitz.Menu,
-    zones: *flitz.Menu,
-    /// After the one of the user.
-    places: [3]flitz.Zone,
+    zone: *flitz.ZoneInput,
 
     fn from(context: *anyopaque) *Plan {
         return @ptrCast(@alignCast(context));
@@ -181,8 +179,10 @@ const Plan = struct {
 
     fn zoneChosen(_: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
-        const i = p.zones.value() orelse 0;
-        p.planner.zone = if (i == 0) null else &p.places[i - 1];
+        // Not while the user is still typing.
+        const zone = p.zone.value();
+        if (zone == null and !p.zone.isEmpty()) return;
+        p.planner.zone = zone;
         p.planner.entriesChanged();
         p.update() catch |err| app.fail(err);
     }
@@ -264,14 +264,16 @@ const Plan = struct {
     }
 };
 
-/// From the system, or by the rule of today if it does not have it.
-fn place(process: std.process.Init, name: []const u8, rule: []const u8) flitz.Zone {
-    return flitz.Zone.load(process.arena.allocator(), process.io, name) catch flitz.Zone.fromRule(name, rule).?;
-}
-
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
     defer flitz.deinit();
+    var zones: flitz.ZoneList = .init(process.gpa, process.io);
+    defer zones.deinit();
+    if (!common.isPicture()) _ = try zones.addSystem();
+    // For systems without a list. Those that are there already stay as they are.
+    try zones.add("Europe/Berlin", "Germany", "CET-1CEST,M3.5.0,M10.5.0/3");
+    try zones.add("America/New_York", "United States", "EST5EDT,M3.2.0,M11.1.0");
+    try zones.add("Asia/Tokyo", "Japan", "JST-9");
     const window: *flitz.Window = try .create(0, 0, "planner");
     defer window.destroy();
     const g = &window.group;
@@ -283,22 +285,17 @@ pub fn main(process: std.process.Init) !void {
         .about = try .createOutput(g, .{}, ""),
         .repeats = try .create(.choice, g, .{}, ""),
         .days = try .create(.choice, g, .{}, ""),
-        .zones = try .create(.choice, g, .{}, ""),
-        .places = .{
-            place(process, "Europe/Berlin", "CET-1CEST,M3.5.0,M10.5.0/3"),
-            place(process, "America/New_York", "EST5EDT,M3.2.0,M11.1.0"),
-            place(process, "Asia/Tokyo", "JST-9"),
-        },
+        .zone = try .create(g, .{}, "&Time zone", &zones),
     };
-    _ = try plan.zones.add("My time zone", null, null);
-    // A slash would make a submenu.
-    for ([_][]const u8{ "Berlin", "New York", "Tokyo" }) |name| _ = try plan.zones.add(name, null, null);
-    plan.zones.setValue(0);
-    plan.zones.widget().setCallback(Plan.zoneChosen, &plan);
+    plan.zone.group.widget.flags = .{ .align_top = true, .align_left = true, .tab_to_focus = true };
+    plan.zone.group.widget.tooltip = "Type a city or a country. If this is empty it is your own time zone.";
+    plan.zone.group.widget.setCallback(Plan.zoneChosen, &plan);
     // Always the same picture.
     if (common.isPicture()) {
-        plan.zones.setValue(1);
-        plan.planner.zone = &plan.places[0];
+        try plan.zone.setValue("Europe/Berlin");
+        plan.planner.zone = plan.zone.value();
+        plan.zone.here = plan.planner.zone.?;
+        plan.zone.now = .{ .date = Date.init(2026, 12, 23).?, .time = .{ .hour = 10, .minute = 20 } };
         const time: Moment = .{ .date = Date.init(2026, 12, 23).?, .time = .{ .hour = 11, .minute = 20 } };
         plan.planner.now = time;
         plan.calendar.today = time.date;
@@ -323,7 +320,7 @@ pub fn main(process: std.process.Init) !void {
     try plan.put(3, 14, 45, 60, "Questions", 0);
     // At this time in Tokyo, wherever the user is.
     try plan.put(4, 18, 0, 45, "Call with Tokyo", 1);
-    plan.list.items[plan.list.items.len - 1].zone = &plan.places[2];
+    plan.list.items[plan.list.items.len - 1].zone = zones.get(zones.indexOf("Asia/Tokyo").?);
     // It goes on in the next day.
     try plan.put(4, 15, 0, 11 * 60, "Night shift", 3);
     try plan.putDays(-2, 4, "Kim is away", 2);
@@ -339,7 +336,7 @@ pub fn main(process: std.process.Init) !void {
     // Room for the longest text, whatever the font is.
     plan.about.columns = 24;
     try g.setLayout(row(&.{
-        fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(plan.days), fixed(plan.zones), fixed(plan.about), fixed(plan.repeats), grow(flitz.layout.space) })),
+        fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(plan.days), fixed(plan.zone), fixed(plan.about), fixed(plan.repeats), grow(flitz.layout.space) })),
         grow(plan.planner),
     }), .{});
     try common.run(window);

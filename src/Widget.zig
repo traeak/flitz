@@ -754,6 +754,9 @@ pub fn addTimeout(w: *Widget, seconds: f64) Error!void {
 pub fn repeatTimeout(w: *Widget, seconds: f64) Error!void {
     try app.repeatTimeout(seconds, .{ .function = timedOut, .data = w });
 }
+pub fn hasTimeout(w: *Widget) bool {
+    return app.hasTimeout(.{ .function = timedOut, .data = w });
+}
 pub fn removeTimeout(w: *Widget) void {
     app.removeTimeout(.{ .function = timedOut, .data = w });
 }

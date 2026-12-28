@@ -1431,6 +1431,9 @@ test "layout: every kind of widget gets the size it measures" {
 
 /// Returns the pixels. A theme is used while the window is open, and taken away again without "true". Or the text gets another size.
 fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool }, text_scale: f32 }) ![]u32 {
+    var zones: flitz.ZoneList = .init(testing.allocator, testing.io);
+    defer zones.deinit();
+    try zones.add("Europe/Berlin", "Germany", "CET-1CEST,M3.5.0,M10.5.0/3");
     const window: *flitz.Window = try .create(0, 0, "test");
     defer window.destroy();
     const g = &window.group;
@@ -1517,6 +1520,9 @@ fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool },
     agenda.now = planner.now;
     agenda.kind = .agenda;
     const time: *flitz.TimeInput = try .create(g, .{}, "Time:");
+    const zone: *flitz.ZoneInput = try .create(g, .{}, "Zone:", &zones);
+    zone.now = .{ .date = day(2026, 12, 24), .time = .{ .hour = 12 } };
+    try zone.setValue("Europe/Berlin");
     const keys: *flitz.ShortcutInput = try .create(g, .{}, "Keys:");
     keys.setValue(.{ .key = .f5 });
     const range: *flitz.RangeSlider = try .create(.horizontal, g, .{}, "");
@@ -1576,6 +1582,7 @@ fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool },
         fixed(font_list),
         fixed(date),
         fixed(time),
+        fixed(zone),
         fixed(keys),
         fixed(finding),
         fixed(range),
@@ -19470,6 +19477,230 @@ test "suggestions while typing" {
     // The tab key goes on.
     try press(&x.s, x.window, .tab, "");
     try expect(!x.all.isOpen() and !x.i.widget.isFocused());
+}
+
+const ZoneTest = struct {
+    s: Setup,
+    zones: flitz.ZoneList,
+    berlin: *const flitz.Zone,
+    window: *flitz.Window,
+    z: *flitz.ZoneInput,
+
+    fn start(x: *ZoneTest) !void {
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.zones = .init(testing.allocator, testing.io);
+        errdefer x.zones.deinit();
+        for ([_][3][]const u8{
+            .{ "Europe/Berlin", "Germany", "CET-1CEST,M3.5.0,M10.5.0/3" },
+            .{ "Africa/Algiers", "Algeria", "CET-1" },
+            .{ "Europe/Vienna", "Austria", "CET-1CEST,M3.5.0,M10.5.0/3" },
+            .{ "America/New_York", "United States", "EST5EDT,M3.2.0,M11.1.0" },
+            .{ "Asia/Tokyo", "Japan", "JST-9" },
+        }) |p| try x.zones.add(p[0], p[1], p[2]);
+        x.berlin = x.zones.get(0).?;
+        x.window = try .create(400, 200, "test");
+        x.z = try .create(&x.window.group, .init(50, 10, 200, 24), "Zone", &x.zones);
+        x.z.now = .{ .date = day(2026, 12, 24), .time = .{ .hour = 15, .minute = 20 } };
+        x.z.here = x.berlin;
+        calls = 0;
+        x.z.group.widget.setCallback(countCall, null);
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+        try expect(x.z.input.widget.takeFocus());
+    }
+    fn end(x: *ZoneTest) void {
+        x.window.destroy();
+        x.zones.deinit();
+        flitz.deinit();
+    }
+    /// The texts, and what is beside them.
+    fn expectList(x: *ZoneTest, wanted: []const [2][]const u8) !void {
+        const all = x.z.input.suggestions.?;
+        try expect(all.isOpen());
+        try expectEqual(wanted.len, all.texts.items.len);
+        try expectEqual(wanted.len, all.details.items.len);
+        for (wanted, all.texts.items, all.details.items) |w, text, detail| {
+            try expectText(w[0], text);
+            try expectText(w[1], detail);
+        }
+    }
+};
+
+test "a field for a time zone" {
+    var x: ZoneTest = undefined;
+    try x.start();
+    defer x.end();
+    const z = x.z;
+    try expect(z.isEmpty() and z.value() == null);
+    try typeText(&x.s, x.window, "n");
+    try x.expectList(&.{ .{ "New York", "United States  10:20" }, .{ "Berlin", "Germany  16:20" }, .{ "Vienna", "Austria  16:20" }, .{ "Tokyo", "Japan  Fr 00:20" } });
+    try typeText(&x.s, x.window, "ew");
+    try x.expectList(&.{.{ "New York", "United States  10:20" }});
+    try expectEqual(null, z.value());
+    try expectEqual(0, calls);
+    try press(&x.s, x.window, .down, "");
+    try press(&x.s, x.window, .enter, "");
+    try expectText("New York", z.input.text());
+    try expectText("America/New_York", z.value().?.name);
+    try expectEqual(1, calls);
+    // Typing all of it is as good, in small letters too.
+    try press(&x.s, x.window, .backspace, "");
+    try expectEqual(null, z.value());
+    try expectEqual(2, calls);
+    z.input.select(0, z.input.text().len);
+    try typeText(&x.s, x.window, "tokyo");
+    try expectEqual(x.zones.get(4).?, z.value().?);
+    try expectEqual(3, calls);
+    try press(&x.s, x.window, .escape, "");
+
+    // The down key shows those with the same clocks, also in summer, if there is nothing to look for.
+    try press(&x.s, x.window, .down, "");
+    try x.expectList(&.{ .{ "Berlin", "Germany  16:20" }, .{ "Vienna", "Austria  16:20" } });
+    try press(&x.s, x.window, .down, "");
+    try press(&x.s, x.window, .down, "");
+    try press(&x.s, x.window, .enter, "");
+    try expectText("Europe/Vienna", z.value().?.name);
+    try expectEqual(4, calls);
+    try z.input.setText("");
+    try press(&x.s, x.window, .down, "");
+    try x.expectList(&.{ .{ "Berlin", "Germany  16:20" }, .{ "Vienna", "Austria  16:20" } });
+    try press(&x.s, x.window, .escape, "");
+    // And else what fits.
+    try z.input.setText("alg");
+    try press(&x.s, x.window, .down, "");
+    try x.expectList(&.{.{ "Algiers", "Algeria  16:20" }});
+    try press(&x.s, x.window, .escape, "");
+    z.here = x.zones.get(4).?;
+    try z.input.setText("alg");
+    try press(&x.s, x.window, .down, "");
+    try x.expectList(&.{.{ "Algiers", "Algeria  Th 16:20" }});
+    try press(&x.s, x.window, .escape, "");
+
+    // By the program, which is not told about it.
+    calls = 0;
+    try z.setValue("Asia/Tokyo");
+    try expectText("Tokyo", z.input.text());
+    try expectEqual(x.zones.get(4).?, z.value().?);
+    try z.setValue("");
+    try expect(z.isEmpty() and z.value() == null);
+    try z.setValue("Nowhere/Nothing");
+    try expectText("Nowhere/Nothing", z.input.text());
+    try expect(!z.isEmpty() and z.value() == null);
+    try expectEqual(5, x.zones.places.items.len);
+    try expectEqual(0, calls);
+
+    // Only when the user is done.
+    const other: *flitz.Input = try .create(&x.window.group, .init(50, 50, 120, 24), "");
+    z.group.widget.when = .{ .release = true };
+    try z.input.setText("");
+    try typeText(&x.s, x.window, "Berlin");
+    try expectEqual(0, calls);
+    try expect(other.widget.takeFocus());
+    try expectEqual(1, calls);
+    z.group.widget.when = .{ .enter_key = true };
+    try expect(z.input.widget.takeFocus());
+    try typeText(&x.s, x.window, "x");
+    try z.input.setText("");
+    try typeText(&x.s, x.window, "Vienna");
+    try expectEqual(1, calls);
+    try press(&x.s, x.window, .enter, "");
+    try expectEqual(2, calls);
+    try expectText("Vienna", z.input.selected());
+}
+
+test "the time in a field for a zone" {
+    var x: ZoneTest = undefined;
+    try x.start();
+    defer x.end();
+    const z = x.z;
+    const w = &z.group.widget;
+    try z.setValue("Asia/Tokyo");
+    app.setFocus(null);
+    try app.check();
+    const r = w.rect;
+    const field = z.input.widget.rect;
+    const from_x: u32 = @intCast(r.x + field.right());
+    const top: u32 = @intCast(r.y + 3);
+    const bottom: u32 = @intCast(r.bottom() - 3);
+    // It is there for a zone, and only then.
+    try expect(firstInk(x.window, from_x, @intCast(r.right() - 3), top, bottom) != null);
+    try z.setValue("");
+    try app.check();
+    try expectEqual(null, firstInk(x.window, from_x, @intCast(r.right() - 3), top, bottom));
+    // A click there is for the field.
+    try x.s.headless.click(x.window, r.right() - 6, r.y + 10);
+    try app.check();
+    try expect(z.input.widget.isFocused());
+    // The other way round.
+    app.setRightToLeft(true);
+    try z.setValue("Asia/Tokyo");
+    app.setFocus(null);
+    try app.check();
+    try expectEqual(field.w, z.input.widget.rect.w);
+    try expect(field.x < z.input.widget.rect.x);
+    try expect(firstInk(x.window, @intCast(r.x + 3), @intCast(r.x + z.input.widget.rect.x), top, bottom) != null);
+    app.setRightToLeft(false);
+    // It goes on each minute, unless the time is given.
+    try app.check();
+    try expect(!w.hasTimeout());
+    z.now = null;
+    w.redraw();
+    try app.check();
+    try expect(w.hasTimeout());
+    try expect(w.handle(.timeout));
+    try expect(w.damage.any());
+    // Without it the text has all of the room.
+    const wide = try w.measure();
+    z.shows_time = false;
+    try expect((try w.measure()).w < wide.w);
+    w.relayout();
+    try app.check();
+    try expect(field.w < z.input.widget.rect.w);
+    try expect(!w.hasTimeout());
+}
+
+fn hasDimInk(window: *flitz.Window, from: u32, to: u32, top: u32, bottom: u32) bool {
+    for (from..to) |x| for (top..bottom) |y| {
+        if (window.surface.at(@intCast(x), @intCast(y)) & 0xff < 0xa0) return true;
+    };
+    return false;
+}
+
+test "the list of a field for a zone" {
+    var x: ZoneTest = undefined;
+    try x.start();
+    defer x.end();
+    const z = x.z;
+    try typeText(&x.s, x.window, "n");
+    const list = &z.input.suggestions.?.list.?.window;
+    const r = list.widget().rect;
+    const height = @divTrunc(r.h, 4);
+    // The time is at the other side, whichever that is.
+    const row: u32 = @intCast(height + 4);
+    const end: u32 = @intCast(2 * height - 1);
+    try expect(hasDimInk(list, @intCast(r.w - 30), @intCast(r.w - 3), row, end));
+    try expect(hasDimInk(list, 3, 20, row, end));
+    // It is below all of the field, not only below the text.
+    const whole = z.group.widget.rect.moved(x.window.widget().rect.x, x.window.widget().rect.y);
+    try expectEqual(whole.x, r.x);
+    try expectEqual(whole.bottom(), r.y);
+    try expect(whole.w <= r.w);
+    const lit = try testing.allocator.dupe(u32, list.surface.pixels);
+    defer testing.allocator.free(lit);
+    app.setRightToLeft(true);
+    try app.check();
+    try typeText(&x.s, x.window, " ");
+    try expect(!std.mem.eql(u32, lit, list.surface.pixels));
+    try expect(hasDimInk(list, @intCast(r.w - 20), @intCast(r.w - 3), row, end));
+    app.setRightToLeft(false);
+    // The callback destroys the field while its list has the mouse.
+    z.group.widget.setCallback(destroyOther, &z.group.widget);
+    try x.s.headless.click(list, 22, height + 5);
+    try app.check();
+    try expectEqual(0, x.window.group.children.items.len);
+    try expectEqual(1, app.windows.items.len);
 }
 
 test "suggestions without room do not cover the field" {
