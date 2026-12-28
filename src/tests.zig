@@ -7565,7 +7565,7 @@ fn momentOf(d: i32, text: []const u8) flitz.Moment {
 
 const PlannerTest = struct {
     const Planner = flitz.Planner;
-    const Kept = struct { start: flitz.Moment, end: flitz.Moment, name: []const u8 = "", read_only: bool = false, all_day: bool = false, repeat: ?flitz.Repeat = null };
+    const Kept = struct { start: flitz.Moment, end: flitz.Moment, name: []const u8 = "", read_only: bool = false, all_day: bool = false, repeat: ?flitz.Repeat = null, zone: ?*const flitz.Zone = null };
 
     s: Setup,
     window: *flitz.Window,
@@ -7591,7 +7591,7 @@ const PlannerTest = struct {
         const x = from(context);
         x.asked += 1;
         const k = x.list.items[i];
-        return .{ .start = k.start, .end = k.end, .name = k.name, .read_only = k.read_only, .all_day = k.all_day, .repeat = k.repeat };
+        return .{ .start = k.start, .end = k.end, .name = k.name, .read_only = k.read_only, .all_day = k.all_day, .repeat = k.repeat, .zone = k.zone };
     }
     fn add(context: *anyopaque, when: Planner.When) error{OutOfMemory}!?usize {
         const x = from(context);
@@ -7603,6 +7603,7 @@ const PlannerTest = struct {
     fn change(context: *anyopaque, i: usize, when: Planner.When) error{OutOfMemory}!?usize {
         const x = from(context);
         x.told_day = when.occurrence;
+        if (x.list.items[i].zone != when.zone) return error.OutOfMemory;
         if (x.refuses) return null;
         if (x.list.items[i].repeat) |r| {
             // All of them, or only this one.
@@ -8639,6 +8640,111 @@ test "an agenda in a planner" {
     p.showDay(day(2026, 12, 23));
     try app.check();
     try expectEqual(top, p.area.y);
+}
+
+test "time zones in a planner" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    const berlin = flitz.Zone.fromRule("Berlin", "CET-1CEST,M3.5.0,M10.5.0/3").?;
+    const tokyo = flitz.Zone.fromRule("Tokyo", "JST-9").?;
+    const new_york = flitz.Zone.fromRule("New York", "EST5EDT,M3.2.0,M11.1.0").?;
+    p.zone = &berlin;
+    // On Thursday there, and on Wednesday here.
+    try x.list.append(testing.allocator, .{ .start = momentOf(24, "02:00"), .end = momentOf(24, "03:00"), .name = "a", .zone = &tokyo });
+    p.entriesChanged();
+    p.showTime(timeOf("14:00"));
+    try app.check();
+    const a = p.entryRect(0).?;
+    try expect(p.columnRect(2).x < a.x and a.right() < p.columnRect(2).right());
+    try expectEqual(p.yOf(timeOf("18:00").number()), a.y);
+    // The program gets it as it is there.
+    try x.drag(x.at(23, "18:30"), x.at(23, "20:30"));
+    try x.expectTimes(0, momentOf(24, "04:00"), momentOf(24, "05:00"));
+    const low = x.at(23, "21:00");
+    try x.drag(.{ low[0], low[1] - 3 }, x.at(23, "21:30"));
+    try x.expectTimes(0, momentOf(24, "04:00"), momentOf(24, "05:30"));
+    // It is shown elsewhere.
+    p.zone = &tokyo;
+    p.entriesChanged();
+    p.showTime(.{});
+    try app.check();
+    try expectEqual(x.at(24, "04:00")[1], p.entryRect(0).?.y);
+    try expect(p.columnRect(3).x < p.entryRect(0).?.x);
+    p.zone = &berlin;
+
+    // The days on which it repeats are those there, and so is the one that the program is told.
+    x.list.items[0].repeat = .{ .every = .week, .weekdays = .initMany(&.{ .thursday, .monday }) };
+    p.entriesChanged();
+    p.showTime(timeOf("14:00"));
+    try app.check();
+    // Monday there is Sunday here, which for the last day of this week is in the next one.
+    try expectEqual(2, p.pieces.items.len);
+    try expectEqual([2]i32{ 2, 6 }, [2]i32{ p.pieces.items[0].column, p.pieces.items[1].column });
+    try expectEqual(day(2026, 12, 28), p.pieces.items[1].occurrence.?);
+    try x.drag(x.at(23, "20:30"), x.at(24, "20:30"));
+    try expectEqual(day(2026, 12, 24), x.told_day.?);
+    try x.expectTimes(0, momentOf(25, "04:00"), momentOf(25, "05:30"));
+    try expectEqual(day(2026, 12, 25), p.occurrence.?);
+    try expectEqual(3, p.pieces.items[p.pieces.items.len - 1].column);
+
+    // For three weeks in March it is an hour earlier, as the clocks are not put forward on the same day.
+    x.list.items[0] = .{ .start = .{ .date = day(2027, 3, 8), .time = timeOf("09:00") }, .end = .{ .date = day(2027, 3, 8), .time = timeOf("10:00") }, .repeat = .{ .every = .week }, .zone = &new_york };
+    for ([_]i32{ 8, 15, 22, 29 }, [_][]const u8{ "15:00", "14:00", "14:00", "15:00" }) |d, text| {
+        p.showDay(day(2027, 3, d));
+        p.entriesChanged();
+        try app.check();
+        try expectEqual(1, p.pieces.items.len);
+        try expectEqual(timeOf(text).number(), p.pieces.items[0].top);
+    }
+
+    // In this night there are two times a quarter past two in Berlin. The start stays the second one if only the end is moved.
+    x.list.items[0] = .{ .start = .{ .date = day(2026, 10, 25), .time = timeOf("01:15") }, .end = .{ .date = day(2026, 10, 25), .time = timeOf("01:45") }, .zone = &flitz.Zone.utc };
+    p.showDay(day(2026, 10, 25));
+    p.entriesChanged();
+    p.setCurrent(0);
+    _ = p.group.widget.takeFocus();
+    try x.key(.down, .{ .alt = true, .shift = true });
+    try x.expectTimes(0, .{ .date = day(2026, 10, 25), .time = timeOf("01:15") }, .{ .date = day(2026, 10, 25), .time = timeOf("02:00") });
+
+    // Whole days are the same everywhere.
+    x.list.items[0] = .{ .start = momentOf(24, "00:00"), .end = momentOf(25, "00:00"), .all_day = true, .zone = &tokyo };
+    p.showDay(day(2026, 12, 23));
+    p.entriesChanged();
+    try app.check();
+    try expectEqual([2]i32{ 3, 3 }, [2]i32{ p.pieces.items[0].column, p.pieces.items[0].last });
+    try x.key(.right, .{ .alt = true });
+    try x.expectTimes(0, momentOf(25, "00:00"), momentOf(26, "00:00"));
+    // Down at the hours it has a time, which is that there.
+    p.all_day_row = true;
+    p.entriesChanged();
+    p.showTime(timeOf("08:00"));
+    try app.check();
+    const whole = p.entryRect(0).?;
+    try x.drag(.{ whole.centerX(), whole.centerY() }, x.at(24, "10:00"));
+    try x.expectTimes(0, momentOf(24, "18:00"), momentOf(24, "19:00"));
+
+    // Today is what it is there. No place is that far away, but like this it is another day at any time.
+    const far = flitz.Zone.fixed("", 3 * 24 * 60);
+    p.zone = &far;
+    p.now = null;
+    p.kind = .agenda;
+    p.all_day_row = false;
+    p.setCurrent(null);
+    const now = struct {
+        fn now(z: *const flitz.Zone) flitz.Date {
+            return flitz.Zone.user.convert(.now(), z).?.date;
+        }
+    }.now;
+    const one = now(&far);
+    p.showDay(one.addDays(-5).?);
+    p.entriesChanged();
+    try x.key(.insert, .{});
+    // Midnight may be just now.
+    const got = x.list.items[0].start.date;
+    try expect(got.eql(one) or got.eql(now(&far)));
+    try expect(!got.eql(.today()));
 }
 
 test "a planner whose source cannot do much" {

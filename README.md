@@ -554,6 +554,13 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   the keys work as elsewhere, so they also move, add, rename and remove. It asks once for all entries, and then for those that
   it draws.
 - Call `entriesChanged` and `showDay` after changing `kind`.
+- An entry with a `zone` is meant at that time there, and shown at the time that it is in the `zone` of the planner, or where the
+  user is if that is null. `change` and `remove` get the times and days of the zone of the entry. If it repeats, then on the days
+  there, also when only one of the two places has put its clocks forward. The tooltip has both times. Without a zone it is at the
+  same time everywhere, as are those for whole days.
+- `Zone.load(gpa, io, "Europe/Berlin")` reads one from the files of the system. Windows has none, so there use `Zone.parse` with such
+  a file that is a part of the program, or `Zone.fromRule("Berlin", "CET-1CEST,M3.5.0,M10.5.0/3")`. `Zone.user` is where the user
+  is, on all systems. `convert` also works without a planner.
 - `days` is how many are shown. With 7 it is a week that begins with `Calendar.first_day`. `showDay`, `turn`, `showTime` and `show`
   go to a day, a time or an entry.
 - `work_start` and `work_end` are for the lighter part of the day, where it begins. `hour_height` follows the font, unless it is
@@ -1565,7 +1572,6 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, Planner, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
-- In a `Planner`: time zones.
 - Images in other formats, such as WebP, TIFF and SVG.
 - The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

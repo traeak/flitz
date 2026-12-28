@@ -10,6 +10,8 @@
 //! An entry may go over midnight, and is then seen in both days. Those at the same time are beside each other. Entries for whole
 //! days are in rows of their own above the hours. One that repeats is seen on all days on which it happens.
 //!
+//! An entry can have a time zone of its own, and is shown at the time that it is in the one of the planner then.
+//!
 //! It can also show a month, with the weeks below each other and each entry as one line, or a list of what is to happen from a
 //! day on, without the days that have nothing.
 
@@ -30,6 +32,7 @@ const Style = @import("Style.zig");
 const Time = @import("Time.zig");
 const Tooltip = @import("Tooltip.zig");
 const Widget = @import("Widget.zig");
+const Zone = @import("Zone.zig");
 const boxes = @import("boxes.zig");
 const label_text = @import("label.zig");
 const platform = @import("platform.zig");
@@ -53,6 +56,8 @@ pub const When = struct {
     /// For an entry that repeats: the user has moved the one that began on this day before. The program can move all of them,
     /// see Repeat.shifted(), or add this day to "except" and make a new entry for it, or ask.
     occurrence: ?Date = null,
+    /// For an entry with a zone: it is the same one, and the start, end and occurrence are in it.
+    zone: ?*const Zone = null,
 };
 
 pub const Entry = struct {
@@ -63,6 +68,9 @@ pub const Entry = struct {
     all_day: bool = false,
     /// If it happens again. The start is that of the first time.
     repeat: ?Repeat = null,
+    /// Where the start and end are meant, and the days on which it repeats. If null it is at these times wherever the user is.
+    /// Not for whole days.
+    zone: ?*const Zone = null,
     /// Only has to be valid until the next entry is asked for. There are no @ codes in it.
     name: []const u8 = "",
     color: ?Color = null,
@@ -86,7 +94,7 @@ pub const Source = struct {
         /// The entry should be at another time. Returns its number, which may be another one than before, or null if it stays
         /// where it was.
         change: ?*const fn (*anyopaque, entry: usize, When) Error!?usize = null,
-        /// If it repeats this is for the one that begins on this day; then the program can add that to "except". False if it
+        /// If it repeats this is for the one that begins on this day, in its own zone if it has one; then the program can add that to "except". False if it
         /// stays.
         remove: ?*const fn (*anyopaque, entry: usize, occurrence: ?Date) Error!bool = null,
         /// Keep the name, or return false if it cannot be used; then the field stays open. The text is gone afterwards.
@@ -156,7 +164,7 @@ fn dayOf(seconds: i64) i64 {
 /// What is seen of an entry in one day, or in all of its days if it is for whole days.
 const Piece = struct {
     entry: usize,
-    /// If it repeats: the day on which this one begins.
+    /// If it repeats: the day on which this one begins, in the zone of the entry.
     occurrence: ?Date,
     all_day: bool = false,
     /// Counted from where one begins to read.
@@ -257,6 +265,8 @@ all_day_row: bool = false,
 most_rows: u8 = 3,
 /// How long one is that is added with the keyboard or a double click, in minutes.
 usual_length: u16 = 60,
+/// The time zone in which entries are shown that have one. Null for that of the user. Call entriesChanged() after setting it.
+zone: ?*const Zone = null,
 /// For the line that shows what time it is. Null for the time that it is.
 now: ?Moment = null,
 /// How many hours, and digits in the name of an entry, it should have room for, see Widget.measure. An agenda has room for two
@@ -270,7 +280,7 @@ reason: Reason = .selected,
 chosen_day: ?Date = null,
 /// The entry with the focus, which may be in a day that is not shown.
 current: ?usize = null,
-/// If the current one repeats: the day on which the one that was chosen begins. After setCurrent() the next layout finds it.
+/// If the current one repeats: the day on which the one that was chosen begins, in the zone of the entry. After setCurrent() the next layout finds it.
 occurrence: ?Date = null,
 sizes: Sizes = .{},
 /// Those in the days that are shown, in the order of days and times.
@@ -366,15 +376,47 @@ fn entryAt(p: *const Planner, i: usize) Error!?Entry {
     return if (i < s.vtable.count(s.context)) try s.vtable.entry(s.context, i) else null;
 }
 
-/// The same, but if it repeats with the times of the one that begins on this day.
+/// The same as it is shown, and if it repeats with the times of the one that begins on this day.
 fn entryOn(p: *const Planner, i: usize, occurrence: ?Date) Error!?Entry {
-    var e = try p.entryAt(i) orelse return null;
-    const day = occurrence orelse return e;
+    return p.converted(try p.ownEntryOn(i, occurrence) orelse return null);
+}
+
+/// The same in its own zone.
+fn ownEntryOn(p: *const Planner, i: usize, occurrence: ?Date) Error!?Entry {
+    const e = try p.entryAt(i) orelse return null;
+    return if (occurrence) |day| onDay(e, day) else e;
+}
+
+fn onDay(entry: Entry, day: Date) Entry {
+    var e = entry;
     if (e.repeat == null) return e;
     const by = day.number() - e.start.date.number();
     e.end.date = e.end.date.addDays(by) orelse e.end.date;
     e.start.date = day;
     return e;
+}
+
+/// From its zone to the one in which it is shown.
+fn converted(p: *const Planner, entry: Entry) Entry {
+    var e = entry;
+    if (e.all_day) return e;
+    const zone = e.zone orelse return e;
+    // At the ends of time it stays as it is.
+    const start = zone.convert(e.start, p.shownZone()) orelse return e;
+    e.end = zone.convert(e.end, p.shownZone()) orelse return e;
+    e.start = start;
+    return e;
+}
+
+/// See "zone".
+pub fn shownZone(p: *const Planner) *const Zone {
+    return p.zone orelse &Zone.user;
+}
+
+fn momentNow(p: *const Planner) Moment {
+    if (p.now) |m| return m;
+    const m: Moment = .now();
+    return Zone.user.convert(m, p.shownZone()) orelse m;
 }
 
 /// The current one.
@@ -447,7 +489,18 @@ fn add(p: *Planner, span: Span) Error!void {
 fn changeTo(p: *Planner, entry: usize, span: Span) Error!void {
     const s = p.source orelse return;
     const call = s.vtable.change orelse return;
-    const when = span.when(p.occurrence) orelse return;
+    var when = span.when(p.occurrence) orelse return;
+    const own = try p.ownEntryOn(entry, p.occurrence) orelse return;
+    when.zone = own.zone;
+    if (own.zone) |zone| if (!span.all_day) {
+        const shown: Span = .of(p.converted(own));
+        // If the clocks are put back a time may be there twice, so what was not moved stays what it was.
+        const same = !own.all_day;
+        when.start = if (same and shown.start == span.start) own.start else p.shownZone().convert(when.start, zone) orelse return;
+        when.end = if (same and shown.end == span.end) own.end else p.shownZone().convert(when.end, zone) orelse return;
+        // What does not exist when they are put forward may turn this around.
+        if (when.end.before(when.start)) when.end = when.start;
+    };
     const i = try call(s.context, entry, when);
     p.entriesChanged();
     p.current = i orelse return;
@@ -569,18 +622,17 @@ fn place(p: *Planner) Error!void {
     for (0..n) |i| {
         const e = try p.entryAt(i) orelse break;
         const r = e.repeat orelse {
-            try p.placeOne(&whole, i, null, .of(e), shortest);
+            try p.placeOne(&whole, i, null, .of(p.converted(e)), shortest);
             continue;
         };
         const span: Span = .of(e);
-        // One that began before the days that are shown may still go on.
-        const length = @divFloor(span.end - span.start, Time.day) + 2;
+        // One that began before the days that are shown may still go on. In another zone it may be on another day.
+        const length = @divFloor(span.end - span.start, Time.day) + 3;
         const start = @max(e.start.date.number(), p.first.number() - length);
         var from_day = Date.fromNumber(@intCast(start)) orelse continue;
         while (r.next(e.start.date, from_day)) |day| {
-            if (p.first.number() + p.columnCount() <= day.number()) break;
-            const by = @as(i64, day.number() - e.start.date.number()) * Time.day;
-            try p.placeOne(&whole, i, day, .{ .start = span.start + by, .end = span.end + by, .all_day = span.all_day }, shortest);
+            if (p.first.number() + p.columnCount() + 2 <= day.number()) break;
+            try p.placeOne(&whole, i, day, .of(p.converted(onDay(e, day))), shortest);
             from_day = day.addDays(1) orelse break;
         }
     }
@@ -1526,7 +1578,14 @@ fn showTooltip(p: *Planner) Error!void {
         const area = p.rectOf(piece).intersect(if (piece.all_day and p.kind == .days) p.rowsRect() else p.area.view);
         if (0 < e.tooltip.len) return Tooltip.enter(w, area, e.tooltip);
         var buffer: [30]u8 = undefined;
-        const text = try std.fmt.allocPrint(app.gpa, "{s}\n{s}", .{ e.name, timesText(&buffer, .of(e)) });
+        var other: [30]u8 = undefined;
+        // Also as it is where it was meant.
+        const own = try p.ownEntryOn(piece.entry, piece.occurrence) orelse e;
+        const there = if (own.zone) |z| z.name else "";
+        const text = if (there.len == 0 or own.all_day or own.start.eql(e.start))
+            try std.fmt.allocPrint(app.gpa, "{s}\n{s}", .{ e.name, timesText(&buffer, .of(e)) })
+        else
+            try std.fmt.allocPrint(app.gpa, "{s}\n{s}\n{s} {s}", .{ e.name, timesText(&buffer, .of(e)), timesText(&other, .of(own)), there });
         defer app.gpa.free(text);
         return Tooltip.enter(w, area, std.mem.trimStart(u8, text, "\n"));
     };
@@ -1652,7 +1711,7 @@ fn handleKey(p: *Planner) Error!bool {
 /// For adding one with the keyboard.
 fn usualDay(p: *const Planner) Date {
     if (p.kind == .days) return p.first;
-    const today = (p.now orelse Moment.now()).date;
+    const today = p.momentNow().date;
     if (p.kind == .agenda) return if (p.shownDays().contains(today)) today else p.first;
     const start = p.shownMonth();
     return if (today.year == start.year and today.month == start.month) today else start;
@@ -1742,7 +1801,7 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
     w.flags.highlight = false;
     if (own) {
         try w.drawBox(c);
-        const moment = p.now orelse Moment.now();
+        const moment = p.momentNow();
         try p.drawHeader(c, moment);
         {
             try c.pushClip(p.area.view);

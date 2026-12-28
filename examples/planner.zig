@@ -19,7 +19,7 @@ const column = flitz.layout.column;
 const fixed = flitz.layout.fixed;
 const grow = flitz.layout.grow;
 
-const Appointment = struct { start: Moment, end: Moment, name: []const u8, color: flitz.Color, all_day: bool = false, repeat: ?flitz.Repeat = null };
+const Appointment = struct { start: Moment, end: Moment, name: []const u8, color: flitz.Color, all_day: bool = false, repeat: ?flitz.Repeat = null, zone: ?*const flitz.Zone = null };
 const colors = [_]flitz.Color{ .rgb(0x3b, 0x74, 0xc4), .rgb(0x4a, 0x9a, 0x55), .rgb(0xc4, 0x8a, 0x2a), .rgb(0xa8, 0x4a, 0x8c) };
 
 /// All that is planned, and the widgets that show it.
@@ -32,6 +32,9 @@ const Plan = struct {
     about: *flitz.Input,
     repeats: *flitz.Menu,
     days: *flitz.Menu,
+    zones: *flitz.Menu,
+    /// After the one of the user.
+    places: [3]flitz.Zone,
 
     fn from(context: *anyopaque) *Plan {
         return @ptrCast(@alignCast(context));
@@ -41,7 +44,7 @@ const Plan = struct {
     }
     fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!Planner.Entry {
         const a = from(context).list.items[i];
-        return .{ .start = a.start, .end = a.end, .name = a.name, .color = a.color, .all_day = a.all_day, .repeat = a.repeat };
+        return .{ .start = a.start, .end = a.end, .name = a.name, .color = a.color, .all_day = a.all_day, .repeat = a.repeat, .zone = a.zone };
     }
     fn add(context: *anyopaque, when: Planner.When) error{OutOfMemory}!?usize {
         const p = from(context);
@@ -51,6 +54,7 @@ const Plan = struct {
             .all_day = when.all_day,
             .name = "New",
             .color = colors[p.list.items.len % colors.len],
+            .zone = p.planner.zone,
         });
         return p.list.items.len - 1;
     }
@@ -175,6 +179,14 @@ const Plan = struct {
         p.calendar.setDate(day);
     }
 
+    fn zoneChosen(_: *flitz.Widget, data: ?*anyopaque) void {
+        const p = from(data.?);
+        const i = p.zones.value() orelse 0;
+        p.planner.zone = if (i == 0) null else &p.places[i - 1];
+        p.planner.entriesChanged();
+        p.update() catch |err| app.fail(err);
+    }
+
     const Choice = struct { []const u8, ?flitz.Repeat };
     const choices = [_]Choice{
         .{ "Once", null },
@@ -233,6 +245,10 @@ const Plan = struct {
             a.end.date = a.end.date.addDays(day.number() - a.start.date.number()) orelse return;
             a.start.date = day;
         }
+        if (a.zone) |zone| if (!a.all_day) {
+            a.start = zone.convert(a.start, p.planner.shownZone()) orelse a.start;
+            a.end = zone.convert(a.end, p.planner.shownZone()) orelse a.end;
+        };
         p.repeats.widget().activate();
         p.repeats.setValue(choiceOf(a.repeat));
         var one: [23]u8 = undefined;
@@ -248,6 +264,11 @@ const Plan = struct {
     }
 };
 
+/// From the system, or by the rule of today if it does not have it.
+fn place(process: std.process.Init, name: []const u8, rule: []const u8) flitz.Zone {
+    return flitz.Zone.load(process.arena.allocator(), process.io, name) catch flitz.Zone.fromRule(name, rule).?;
+}
+
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
     defer flitz.deinit();
@@ -262,9 +283,22 @@ pub fn main(process: std.process.Init) !void {
         .about = try .createOutput(g, .{}, ""),
         .repeats = try .create(.choice, g, .{}, ""),
         .days = try .create(.choice, g, .{}, ""),
+        .zones = try .create(.choice, g, .{}, ""),
+        .places = .{
+            place(process, "Europe/Berlin", "CET-1CEST,M3.5.0,M10.5.0/3"),
+            place(process, "America/New_York", "EST5EDT,M3.2.0,M11.1.0"),
+            place(process, "Asia/Tokyo", "JST-9"),
+        },
     };
+    _ = try plan.zones.add("My time zone", null, null);
+    // A slash would make a submenu.
+    for ([_][]const u8{ "Berlin", "New York", "Tokyo" }) |name| _ = try plan.zones.add(name, null, null);
+    plan.zones.setValue(0);
+    plan.zones.widget().setCallback(Plan.zoneChosen, &plan);
     // Always the same picture.
     if (common.isPicture()) {
+        plan.zones.setValue(1);
+        plan.planner.zone = &plan.places[0];
         const time: Moment = .{ .date = Date.init(2026, 12, 23).?, .time = .{ .hour = 11, .minute = 20 } };
         plan.planner.now = time;
         plan.calendar.today = time.date;
@@ -287,6 +321,9 @@ pub fn main(process: std.process.Init) !void {
     try plan.put(3, 14, 0, 90, "Review", 1);
     try plan.put(3, 14, 0, 30, "Backup", 3);
     try plan.put(3, 14, 45, 60, "Questions", 0);
+    // At this time in Tokyo, wherever the user is.
+    try plan.put(4, 18, 0, 45, "Call with Tokyo", 1);
+    plan.list.items[plan.list.items.len - 1].zone = &plan.places[2];
     // It goes on in the next day.
     try plan.put(4, 15, 0, 11 * 60, "Night shift", 3);
     try plan.putDays(-2, 4, "Kim is away", 2);
@@ -302,7 +339,7 @@ pub fn main(process: std.process.Init) !void {
     // Room for the longest text, whatever the font is.
     plan.about.columns = 24;
     try g.setLayout(row(&.{
-        fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(plan.days), fixed(plan.about), fixed(plan.repeats), grow(flitz.layout.space) })),
+        fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(plan.days), fixed(plan.zones), fixed(plan.about), fixed(plan.repeats), grow(flitz.layout.space) })),
         grow(plan.planner),
     }), .{});
     try common.run(window);
