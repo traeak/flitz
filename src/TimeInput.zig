@@ -16,6 +16,7 @@ const Time = @import("Time.zig");
 const Valuator = @import("Valuator.zig");
 const ValueInput = @import("ValueInput.zig");
 const Widget = @import("Widget.zig");
+const fields = @import("fields.zig");
 const boxes = @import("boxes.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const TimeInput = @This();
@@ -40,6 +41,10 @@ previous: ?Time = null,
 pushed: ValueInput.Part = .nothing,
 below_mouse: ValueInput.Part = .nothing,
 
+const Base = fields.Of(TimeInput);
+const from = Base.from;
+const destroy = Base.destroy;
+
 const vtable: Widget.VTable = .{
     .draw = draw,
     .handle = handle,
@@ -52,29 +57,9 @@ const vtable: Widget.VTable = .{
 /// The label goes to the left of it. This calls back when value() is another one, also when it becomes null; with
 /// when.release only when the user is done with it.
 pub fn create(parent: *Group, rect: Rectangle, label: []const u8) Error!*TimeInput {
-    const t = try app.gpa.create(TimeInput);
-    t.* = .{ .group = .init(&vtable, rect, label), .input = undefined };
-    const w = &t.group.widget;
-    w.style = &default_style;
-    w.flags = .{ .align_left = true, .tab_to_focus = true };
-    w.when = .{ .changed = true };
-    errdefer w.destroy();
-    t.input = try .create(&t.group, .{}, "");
+    const t = try Base.create(parent, rect, label, &vtable, &default_style, typed, .{ .group = undefined, .input = undefined });
     t.input.accepts = .time;
-    t.input.widget.when = .{ .changed = true };
-    t.input.widget.setCallback(typed, t);
-    try parent.add(w);
     return t;
-}
-
-fn from(w: *Widget) *TimeInput {
-    return @alignCast(@fieldParentPtr("group", w.asGroup().?));
-}
-
-fn destroy(w: *Widget) void {
-    const t = from(w);
-    t.group.deinit();
-    app.gpa.destroy(t);
 }
 
 /// Null if the text is no time, or none that is allowed.
@@ -97,8 +82,7 @@ fn show(t: *TimeInput, time: ?Time) Error!void {
     try t.input.setText(if (time) |v| v.write(&buffer, t.shows_seconds) else "");
 }
 
-fn typed(_: *Widget, data: ?*anyopaque) void {
-    const t: *TimeInput = @ptrCast(@alignCast(data.?));
+fn typed(t: *TimeInput) void {
     t.notify(false);
 }
 
@@ -249,10 +233,6 @@ fn handle(w: *Widget, e: Event) bool {
             t.below_mouse = part;
             if (part != .nothing) return Widget.handleDefault(w, e);
         },
-        .shortcut => if (w.reallyVisible() and w.testShortcut() and t.input.widget.takeFocus()) {
-            t.input.select(t.input.text().len, 0);
-            return true;
-        },
         .push => if (part != .nothing) {
             if (!w.isPushed()) t.previous = t.told;
             t.press(part);
@@ -292,11 +272,6 @@ fn handle(w: *Widget, e: Event) bool {
                 t.step(if (key == .up) 1 else -1);
                 return true;
             },
-            .enter, .keypad_enter => if (w.when.enter_key) {
-                t.input.select(t.input.text().len, 0);
-                if (app.cancelPendingCallback(w) or w.when.not_changed) w.doCallback();
-                return true;
-            },
             else => {},
         },
         // Scrolling past it should not change it.
@@ -306,5 +281,5 @@ fn handle(w: *Widget, e: Event) bool {
         },
         else => {},
     }
-    return Group.handleWidget(w, e);
+    return fields.handle(w, t.input, e);
 }

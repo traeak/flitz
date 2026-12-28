@@ -16,6 +16,7 @@ const Group = @import("Group.zig");
 const Input = @import("Input.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
+const fields = @import("fields.zig");
 const boxes = @import("boxes.zig");
 const items = @import("items.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
@@ -37,8 +38,9 @@ crosses: bool = true,
 /// What the program was told last.
 told: ?Date.Period = null,
 
-/// Whose calendar is open. Cleared if that one is destroyed meanwhile.
-var open_one: ?*DateInput = null;
+const Base = fields.Of(DateInput);
+const from = Base.from;
+const destroy = Base.destroy;
 
 const vtable: Widget.VTable = .{
     .draw = draw,
@@ -52,20 +54,10 @@ const vtable: Widget.VTable = .{
 /// The label goes to the left of it. This calls back when value() is another one, also when it becomes null; with
 /// when.release only when the user is done with it.
 pub fn create(parent: *Group, rect: Rectangle, label: []const u8) Error!*DateInput {
-    const d = try app.gpa.create(DateInput);
-    d.* = .{ .group = .init(&vtable, rect, label), .input = undefined };
-    const w = &d.group.widget;
-    w.style = &default_style;
-    w.flags = .{ .align_left = true, .tab_to_focus = true };
-    w.when = .{ .changed = true };
-    errdefer w.destroy();
-    d.input = try .create(&d.group, .{}, "");
+    const d = try Base.create(parent, rect, label, &vtable, &default_style, notify, .{ .group = undefined, .input = undefined });
     d.input.columns = 10;
     d.input.accepts = .date;
     d.input.widget.style = &input_style;
-    d.input.widget.when = .{ .changed = true };
-    d.input.widget.setCallback(typed, d);
-    try parent.add(w);
     return d;
 }
 
@@ -75,17 +67,6 @@ pub fn createPeriod(parent: *Group, rect: Rectangle, label: []const u8) Error!*D
     d.is_period = true;
     d.input.columns = 23;
     return d;
-}
-
-fn from(w: *Widget) *DateInput {
-    return @alignCast(@fieldParentPtr("group", w.asGroup().?));
-}
-
-fn destroy(w: *Widget) void {
-    const d = from(w);
-    if (open_one == d) open_one = null;
-    d.group.deinit();
-    app.gpa.destroy(d);
 }
 
 /// Null if the text is no date, or none that the limits allow. Of a period it is the first day.
@@ -125,41 +106,18 @@ fn write(d: *DateInput, to: ?Date.Period) Error!void {
     try d.input.setText(if (d.is_period) p.write(&buffer) else p.first.write(buffer[0..10]));
 }
 
-fn typed(_: *Widget, data: ?*anyopaque) void {
-    const d: *DateInput = @ptrCast(@alignCast(data.?));
-    d.notify();
-}
-
 /// This may call back, so do nothing after it.
 fn notify(d: *DateInput) void {
     const now = d.period();
     if (std.meta.eql(now, d.told)) return;
     d.told = now;
     const w = &d.group.widget;
-    if (w.when.changed) return w.doCallback();
-    w.flags.changed = true;
-    if (w.when.release or w.when.enter_key) app.setPendingCallback(w);
+    w.tellChange();
 }
 
 /// Waits until it is chosen. This may call back, so do nothing after it.
 fn open(d: *DateInput) void {
-    const w = &d.group.widget;
-    if (d.input.read_only or open_one != null) return;
-    _ = d.input.widget.takeFocus();
-    // Leaving another field may have called back.
-    if (!d.input.widget.isFocused()) return;
-    open_one = d;
-    w.redraw();
-    const chosen = d.ask() catch |err| failed: {
-        app.fail(err);
-        break :failed null;
-    };
-    if (open_one != d) return;
-    open_one = null;
-    w.redraw();
-    d.write(chosen orelse return) catch |err| return app.fail(err);
-    d.input.select(d.input.text().len, 0);
-    d.notify();
+    if (Base.open(d, Date.Period, ask, write)) d.notify();
 }
 
 fn ask(d: *DateInput) app.Error!?Date.Period {
@@ -171,13 +129,6 @@ fn ask(d: *DateInput) app.Error!?Date.Period {
     return .init(date, date);
 }
 
-fn button(d: *const DateInput) Rectangle {
-    const w = &d.group.widget;
-    const r = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
-    const side = @max(0, @min(r.h, r.w));
-    return Widget.placedIn(.init(r.right() - side, r.y, side, side), r);
-}
-
 fn measure(w: *const Widget) Error!Widget.Size {
     const d = from(@constCast(w));
     // Its padding is enough for the box around it, too.
@@ -186,41 +137,25 @@ fn measure(w: *const Widget) Error!Widget.Size {
 }
 
 fn layout(w: *Widget) Error!void {
-    const d = from(w);
-    try Widget.layoutDefault(w);
-    const r = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
-    d.input.widget.resize(Widget.placedIn(.init(r.x, r.y, r.w - d.button().w, r.h), r));
-    try d.group.layoutChildren();
+    try fields.layout(w, from(w).input, fields.inside(w).h);
 }
 
 fn draw(w: *Widget, c: *Canvas) Error!void {
     const d = from(w);
-    const flags = w.flags;
     w.flags.highlight = false;
     const all = w.damage.own();
     if (all) {
         try w.drawBox(c);
-        const r = d.button();
-        const own = flags.without(.{ .focused = true, .highlight = true }).with(.{ .output = true, .pushed = open_one == d });
-        c.setStyle(w.style, own);
-        const box = w.style.get(.button_box);
-        try box.draw(c, r);
-        try items.drawArrow(c, box.inset(own, r), .down);
+        try items.drawArrow(c, try fields.drawButton(w, c, fields.behind(w, fields.inside(w).h), Base.opened == d), .down);
     }
-    const field = &d.input.widget;
-    if (all) field.damage = .{ .all = true, .expose = true };
-    if (field.damage.any()) try Group.drawChild(field, c);
+    try fields.drawChild(&d.input.widget, c, all);
 }
 
 fn handle(w: *Widget, e: Event) bool {
     const d = from(w);
     switch (e) {
-        .push => if (Widget.eventInside(d.button())) {
+        .push => if (Widget.eventInside(fields.behind(w, fields.inside(w).h))) {
             d.open();
-            return true;
-        },
-        .shortcut => if (w.reallyVisible() and w.testShortcut() and d.input.widget.takeFocus()) {
-            d.input.select(d.input.text().len, 0);
             return true;
         },
         .key => switch (app.current.key) {
@@ -228,14 +163,9 @@ fn handle(w: *Widget, e: Event) bool {
                 d.open();
                 return true;
             },
-            .enter, .keypad_enter => if (w.when.enter_key) {
-                d.input.select(d.input.text().len, 0);
-                if (app.cancelPendingCallback(w) or w.when.not_changed) w.doCallback();
-                return true;
-            },
             else => {},
         },
         else => {},
     }
-    return Group.handleWidget(w, e);
+    return fields.handle(w, d.input, e);
 }

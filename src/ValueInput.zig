@@ -14,6 +14,7 @@ const Input = @import("Input.zig");
 const Style = @import("Style.zig");
 const Valuator = @import("Valuator.zig");
 const Widget = @import("Widget.zig");
+const fields = @import("fields.zig");
 const boxes = @import("boxes.zig");
 const items = @import("items.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
@@ -32,6 +33,10 @@ input: *Input,
 pushed: Part = .nothing,
 below_mouse: Part = .nothing,
 
+const Base = fields.Of(ValueInput);
+const from = Base.from;
+const destroy = Base.destroy;
+
 const vtable: Widget.VTable = .{
     .draw = draw,
     .handle = handle,
@@ -44,31 +49,12 @@ const vtable: Widget.VTable = .{
 /// The label goes to the left of it. This calls back for every change of the
 /// text; with when.release only when the user is done with it.
 pub fn create(parent: *Group, rect: Rectangle, label: []const u8) Error!*ValueInput {
-    const v = try app.gpa.create(ValueInput);
-    v.* = .{ .group = .init(&vtable, rect, label), .input = undefined };
-    const w = &v.group.widget;
-    w.style = &default_style;
-    w.flags = .{ .align_left = true, .tab_to_focus = true };
-    w.when = .{ .changed = true };
-    errdefer w.destroy();
-    v.input = try .create(&v.group, .{}, "");
+    const v = try Base.create(parent, rect, label, &vtable, &default_style, typed, .{ .group = undefined, .input = undefined });
+    errdefer v.group.widget.destroy();
     v.input.columns = 8;
     v.input.accepts = .number;
-    v.input.widget.when = .{ .changed = true };
-    v.input.widget.setCallback(typed, v);
     try v.input.setText("0");
-    try parent.add(w);
     return v;
-}
-
-fn from(w: *Widget) *ValueInput {
-    return @alignCast(@fieldParentPtr("group", w.asGroup().?));
-}
-
-fn destroy(w: *Widget) void {
-    const v = from(w);
-    v.group.deinit();
-    app.gpa.destroy(v);
 }
 
 pub fn value(v: *const ValueInput) f64 {
@@ -123,13 +109,10 @@ fn takeText(v: *ValueInput) bool {
     return v.number.set(&v.group.widget, n);
 }
 
-fn typed(_: *Widget, data: ?*anyopaque) void {
-    const v: *ValueInput = @ptrCast(@alignCast(data.?));
+fn typed(v: *ValueInput) void {
     const w = &v.group.widget;
     if (!v.takeText() and !w.when.not_changed) return;
-    if (w.when.changed) return w.doCallback();
-    w.flags.changed = true;
-    if (w.when.release or w.when.enter_key) app.setPendingCallback(w);
+    w.tellChange();
 }
 
 /// What the buttons and keys do. This may call back, so do nothing after it.
@@ -193,10 +176,6 @@ fn handle(w: *Widget, e: Event) bool {
             v.below_mouse = part;
             if (part != .nothing) return Widget.handleDefault(w, e);
         },
-        .shortcut => if (w.reallyVisible() and w.testShortcut() and v.input.widget.takeFocus()) {
-            v.input.select(v.input.text().len, 0);
-            return true;
-        },
         .push => if (part != .nothing) {
             v.press(part);
             return true;
@@ -236,11 +215,6 @@ fn handle(w: *Widget, e: Event) bool {
                 v.advance(if (key == .up) 1 else -1);
                 return true;
             },
-            .enter, .keypad_enter => if (w.when.enter_key) {
-                v.input.select(v.input.text().len, 0);
-                if (app.cancelPendingCallback(w) or w.when.not_changed) w.doCallback();
-                return true;
-            },
             else => {},
         },
         // Scrolling past it should not change it.
@@ -251,7 +225,7 @@ fn handle(w: *Widget, e: Event) bool {
         },
         else => {},
     }
-    return Group.handleWidget(w, e);
+    return fields.handle(w, v.input, e);
 }
 
 /// The text may be newer than the value.
@@ -309,9 +283,7 @@ pub fn drawWith(w: *Widget, c: *Canvas, input: *Input, pushed: Part, below_mouse
             try items.drawArrow(c, box.inset(flags, r), if (part == .up) .up else .down);
         }
     }
-    const field = &input.widget;
-    if (all) field.damage = .{ .all = true, .expose = true };
-    if (field.damage.any()) try Group.drawChild(field, c);
+    try fields.drawChild(&input.widget, c, all);
 }
 
 test parse {

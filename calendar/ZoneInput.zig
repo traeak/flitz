@@ -9,7 +9,6 @@
 const std = @import("std");
 const flitz = @import("flitz");
 const app = flitz.app;
-const boxes = flitz.boxes;
 const label_text = flitz.label;
 const Calendar = flitz.Calendar;
 const Canvas = flitz.Canvas;
@@ -22,6 +21,7 @@ const Style = flitz.Style;
 const Suggestions = flitz.Suggestions;
 const Time = flitz.Time;
 const Widget = flitz.Widget;
+const fields = flitz.fields;
 const Zone = @import("Zone.zig");
 const ZoneList = @import("ZoneList.zig");
 const Rectangle = flitz.Rectangle;
@@ -45,6 +45,10 @@ told: ?*const Zone = null,
 /// The list is for those with the clocks of the user.
 offers_near: bool = false,
 
+const Base = fields.Of(ZoneInput);
+const from = Base.from;
+const destroy = Base.destroy;
+
 const vtable: Widget.VTable = .{
     .draw = draw,
     .handle = handle,
@@ -57,32 +61,13 @@ const vtable: Widget.VTable = .{
 /// The label goes to the left of it. The list has to stay longer than the field, and several fields can have the same. This
 /// calls back when value() is another one, also when it becomes null; with when.release only when the user is done with it.
 pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneList) Error!*ZoneInput {
-    const z = try app.gpa.create(ZoneInput);
-    z.* = .{ .group = .init(&vtable, rect, label), .input = undefined, .zones = zones };
-    const w = &z.group.widget;
-    w.style = &default_style;
-    w.flags = .{ .align_left = true, .tab_to_focus = true };
-    w.when = .{ .changed = true };
-    errdefer w.destroy();
-    z.input = try .create(&z.group, .{}, "");
+    const z = try Base.create(parent, rect, label, &vtable, &default_style, notify, .{ .group = undefined, .input = undefined, .zones = zones });
+    errdefer z.group.widget.destroy();
     z.input.columns = 16;
     z.input.widget.style = &DateInput.input_style;
-    z.input.widget.when = .{ .changed = true };
-    z.input.widget.setCallback(typed, z);
     const s: *Suggestions = try .createFrom(z.input, find, z);
-    s.around = w;
-    try parent.add(w);
+    s.around = &z.group.widget;
     return z;
-}
-
-fn from(w: *Widget) *ZoneInput {
-    return @alignCast(@fieldParentPtr("group", w.asGroup().?));
-}
-
-fn destroy(w: *Widget) void {
-    const z = from(w);
-    z.group.deinit();
-    app.gpa.destroy(z);
 }
 
 /// Null if the field is empty or the text is no zone of the list, see isEmpty(). It stays valid as long as the list, and its
@@ -105,11 +90,6 @@ pub fn setValue(z: *ZoneInput, name: []const u8) Error!void {
     z.group.widget.redraw();
 }
 
-fn typed(_: *Widget, data: ?*anyopaque) void {
-    const z: *ZoneInput = @ptrCast(@alignCast(data.?));
-    z.notify();
-}
-
 /// This may call back, so do nothing after it.
 fn notify(z: *ZoneInput) void {
     const zone = z.value();
@@ -117,9 +97,7 @@ fn notify(z: *ZoneInput) void {
     z.told = zone;
     const w = &z.group.widget;
     w.redraw();
-    if (w.when.changed) return w.doCallback();
-    w.flags.changed = true;
-    if (w.when.release or w.when.enter_key) app.setPendingCallback(w);
+    w.tellChange();
 }
 
 fn momentNow(z: *const ZoneInput) Moment {
@@ -186,13 +164,14 @@ fn width(w: *const Widget, text: []const u8) Error!i32 {
     return size.w;
 }
 
+/// How much of it the time gets. The text is more important.
+fn timeRoom(z: *const ZoneInput) Error!i32 {
+    return @min(try z.timeWidth(), @max(0, @divTrunc(fields.inside(&z.group.widget).w, 2)));
+}
+
 /// Where the time is.
 fn timePlace(z: *const ZoneInput) Error!Rectangle {
-    const w = &z.group.widget;
-    const r = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
-    // The text is more important.
-    const room = std.math.clamp(try z.timeWidth(), 0, @max(0, @divTrunc(r.w, 2)));
-    return Widget.placedIn(.init(r.right() - room, r.y, room, r.h), r);
+    return fields.behind(&z.group.widget, try z.timeRoom());
 }
 
 fn measure(w: *const Widget) Error!Widget.Size {
@@ -204,11 +183,7 @@ fn measure(w: *const Widget) Error!Widget.Size {
 
 fn layout(w: *Widget) Error!void {
     const z = from(w);
-    try Widget.layoutDefault(w);
-    const r = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
-    const beside = try z.timePlace();
-    z.input.widget.resize(Widget.placedIn(.init(r.x, r.y, r.w - beside.w, r.h), r));
-    try z.group.layoutChildren();
+    try fields.layout(w, z.input, try z.timeRoom());
 }
 
 fn draw(w: *Widget, c: *Canvas) Error!void {
@@ -219,9 +194,7 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
         try w.drawBox(c);
         try z.drawTime(c);
     }
-    const field = &z.input.widget;
-    if (all) field.damage = .{ .all = true, .expose = true };
-    if (field.damage.any()) try Group.drawChild(field, c);
+    try fields.drawChild(&z.input.widget, c, all);
 }
 
 fn drawTime(z: *ZoneInput, c: *Canvas) Error!void {
@@ -261,10 +234,6 @@ fn handle(w: *Widget, e: Event) bool {
             _ = z.input.widget.takeFocus();
             return true;
         },
-        .shortcut => if (w.reallyVisible() and w.testShortcut() and z.input.widget.takeFocus()) {
-            z.input.select(z.input.text().len, 0);
-            return true;
-        },
         .timeout => {
             w.redraw();
             return true;
@@ -274,14 +243,9 @@ fn handle(w: *Widget, e: Event) bool {
                 z.open();
                 return true;
             },
-            .enter, .keypad_enter => if (w.when.enter_key) {
-                z.input.select(z.input.text().len, 0);
-                if (app.cancelPendingCallback(w) or w.when.not_changed) w.doCallback();
-                return true;
-            },
             else => {},
         },
         else => {},
     }
-    return Group.handleWidget(w, e);
+    return fields.handle(w, z.input, e);
 }

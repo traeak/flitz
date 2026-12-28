@@ -23485,3 +23485,103 @@ test "a field scrolls back when all of its text fits again" {
     try app.check();
     try expectEqual(0, i.scroll_x);
 }
+
+test "what widgets with a field have in common" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 400, "test");
+    defer window.destroy();
+    const g = &window.group;
+    const color: *flitz.ColorInput = try .create(g, .init(100, 0, 150, 24), "&Color:");
+    try color.setValue(.red);
+    const date: *flitz.DateInput = try .create(g, .init(100, 30, 150, 24), "&Date:");
+    try date.setValue(day(2026, 12, 24));
+    const time: *flitz.TimeInput = try .create(g, .init(100, 60, 150, 24), "&Time:");
+    try time.setValue(timeOf("12:00"));
+    const combo: *flitz.ComboBox = try .create(g, .init(100, 90, 150, 24), "C&ombo:");
+    try combo.setText("text");
+    const name: *flitz.FileInput = try .create(g, .init(100, 120, 150, 50), "&File:");
+    try name.setText("/some/file");
+    const number: *flitz.ValueInput = try .create(g, .init(100, 180, 150, 24), "&Number:");
+    const both: *flitz.ValueSlider = try .create(.horizontal, g, .init(100, 210, 150, 24), "&Slider:");
+    const upright: *flitz.ValueSlider = try .create(.vertical, g, .init(100, 240, 50, 100), "&Upright:");
+    const inputs = [_]*flitz.Input{ color.input, date.input, time.input, combo.input, name.input, number.input, both.input, upright.input };
+    try window.show();
+    try app.check();
+    for (inputs, "cdtofnsu", 0..) |i, key, n| {
+        const w = i.widget.parentWidget().?;
+        // Above an upright slider there is no room for it.
+        try expectEqual(i != upright.input, w.flags.align_left);
+        // Only a combo box tells what is typed when the user is done, as an Input.
+        try expectEqual(i != combo.input, w.when.changed);
+        try expectEqual(i == combo.input, w.when.release);
+        // The shortcut goes there and selects all of it.
+        try s.headless.post(window, .{ .key = .{ .key = .char(key), .down = true, .modifiers = .{ .alt = true } } });
+        try app.check();
+        try expect(i.widget.isFocused());
+        try expectText(i.text(), i.selected());
+        // The enter key only calls back if it should, and then also for what was typed.
+        calls = 0;
+        w.setCallback(countCall, null);
+        w.when = .{ .enter_key = true };
+        try press(&s, window, .enter, "");
+        try expectEqual(0, calls);
+        i.select(0, 0);
+        try typeText(&s, window, "1");
+        try expectEqual(0, calls);
+        try press(&s, window, .enter, "");
+        try expectEqual(1, calls);
+        try expectText(i.text(), i.selected());
+        // What was typed is told when the user goes elsewhere, too.
+        i.select(0, 0);
+        try typeText(&s, window, "2");
+        try expect(inputs[(n + 1) % inputs.len].widget.takeFocus());
+        try app.check();
+        // For these it is still no value, so there is nothing new.
+        const is_same = i == color.input or i == date.input or i == time.input;
+        try expectEqual(@as(u32, if (is_same) 1 else 2), calls);
+    }
+    // The bar with the directories is in front of the name.
+    try expect(name.group.children.items[0] == &name.bar.widget);
+
+    // The button stays down while something is chosen.
+    const w = &date.group.widget;
+    const Look = struct {
+        s: *Setup,
+        window: *flitz.Window,
+        edge: [2]u32,
+        seen: u32 = 0,
+        fn look(data: ?*anyopaque) void {
+            const l: *@This() = @ptrCast(@alignCast(data.?));
+            app.check() catch unreachable;
+            l.seen = l.window.surface.at(l.edge[0], l.edge[1]);
+            l.s.headless.post(app.windows.items[0], .{ .key = .{ .key = .escape, .down = true } }) catch unreachable;
+        }
+    };
+    const at = w.rect;
+    var look: Look = .{ .s = &s, .window = window, .edge = .{ @intCast(at.right() - 12), @intCast(at.y + 2) } };
+    const up = window.surface.at(look.edge[0], look.edge[1]);
+    try app.addTimeout(0, .{ .function = Look.look, .data = &look });
+    try mouse(&s, window, at.right() - 10, at.centerY(), true);
+    try mouse(&s, window, at.right() - 10, at.centerY(), false);
+    // The upper edge of what is up is in the light.
+    try expect(look.seen != 0 and look.seen < up);
+    try app.check();
+    try expectEqual(up, window.surface.at(look.edge[0], look.edge[1]));
+    // It does not open if the callback of the field that is left goes elsewhere.
+    const Elsewhere = struct {
+        fn go(_: *flitz.Widget, data: ?*anyopaque) void {
+            const i: *flitz.Input = @ptrCast(@alignCast(data.?));
+            _ = i.widget.takeFocus();
+        }
+    };
+    const first: *flitz.Input = try .create(g, .init(100, 350, 100, 24), "");
+    first.widget.setCallback(Elsewhere.go, number.input);
+    try expect(first.widget.takeFocus());
+    try typeText(&s, window, "a");
+    try mouse(&s, window, at.right() - 10, at.centerY(), true);
+    try mouse(&s, window, at.right() - 10, at.centerY(), false);
+    try expect(number.input.widget.isFocused());
+    try expectEqual(1, app.windows.items.len);
+}

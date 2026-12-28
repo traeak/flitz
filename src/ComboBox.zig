@@ -16,6 +16,7 @@ const Item = @import("items.zig").Item;
 const Menu = @import("Menu.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
+const fields = @import("fields.zig");
 const boxes = @import("boxes.zig");
 const items = @import("items.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
@@ -32,6 +33,10 @@ input: *Input,
 /// The label of an item is the text that it puts into the field.
 menu: *Menu,
 
+const Base = fields.Of(ComboBox);
+const from = Base.from;
+const destroy = Base.destroy;
+
 const vtable: Widget.VTable = .{
     .draw = draw,
     .handle = handle,
@@ -44,32 +49,16 @@ const vtable: Widget.VTable = .{
 /// The label goes to the left of it. This calls back when something was chosen,
 /// and for what is typed as an Input does.
 pub fn create(parent: *Group, rect: Rectangle, label: []const u8) Error!*ComboBox {
-    const b = try app.gpa.create(ComboBox);
-    b.* = .{ .group = .init(&vtable, rect, label), .input = undefined, .menu = undefined };
-    const w = &b.group.widget;
-    w.style = &default_style;
-    w.flags = .{ .align_left = true, .tab_to_focus = true };
-    errdefer w.destroy();
-    b.input = try .create(&b.group, .{}, "");
+    const b = try Base.create(parent, rect, label, &vtable, &default_style, notify, .{ .group = undefined, .input = undefined, .menu = undefined });
+    errdefer b.group.widget.destroy();
+    // As an Input does.
+    b.group.widget.when = .{ .release = true };
     b.input.widget.style = &input_style;
-    b.input.widget.when = .{ .changed = true };
-    b.input.widget.setCallback(typed, b);
     b.menu = try .create(.button, &b.group, .{}, "");
     b.menu.drops_down = true;
     b.menu.widget().flags = .{};
     b.menu.widget().setCallback(picked, b);
-    try parent.add(w);
     return b;
-}
-
-fn from(w: *Widget) *ComboBox {
-    return @alignCast(@fieldParentPtr("group", w.asGroup().?));
-}
-
-fn destroy(w: *Widget) void {
-    const b = from(w);
-    b.group.deinit();
-    app.gpa.destroy(b);
 }
 
 /// Adds a text to the end of the list. Copies it.
@@ -114,11 +103,6 @@ pub fn setValue(b: *ComboBox, index: ?usize) Error!void {
     try b.setText(if (index) |i| if (i < all.len) all[i].label else "" else "");
 }
 
-fn typed(_: *Widget, data: ?*anyopaque) void {
-    const b: *ComboBox = @ptrCast(@alignCast(data.?));
-    b.notify();
-}
-
 fn picked(_: *Widget, data: ?*anyopaque) void {
     const b: *ComboBox = @ptrCast(@alignCast(data.?));
     const item = b.menu.item orelse return;
@@ -133,8 +117,7 @@ fn picked(_: *Widget, data: ?*anyopaque) void {
 fn notify(b: *ComboBox) void {
     const w = &b.group.widget;
     w.flags.changed = true;
-    if (w.when.changed) return w.doCallback();
-    if (w.when.release or w.when.enter_key) app.setPendingCallback(w);
+    w.tellChange();
 }
 
 /// Waits until something is chosen. This may call back, so do nothing after it.
@@ -163,12 +146,9 @@ fn measure(w: *const Widget) Error!Widget.Size {
 
 fn layout(w: *Widget) Error!void {
     const b = from(w);
-    try Widget.layoutDefault(w);
-    const r = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
-    const side = @max(0, @min(r.h, r.w));
-    b.input.widget.resize(Widget.placedIn(.init(r.x, r.y, r.w - side, r.h), r));
-    b.menu.widget().resize(Widget.placedIn(.init(r.right() - side, r.y, side, side), r));
-    try b.group.layoutChildren();
+    const side = fields.inside(w).h;
+    b.menu.widget().resize(fields.behind(w, side));
+    try fields.layout(w, b.input, side);
 }
 
 fn draw(w: *Widget, c: *Canvas) Error!void {
@@ -176,10 +156,7 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
     w.flags.highlight = false;
     const all = w.damage.own();
     if (all) try w.drawBox(c);
-    for (b.group.children.items) |child| {
-        if (all) child.damage = .{ .all = true, .expose = true };
-        if (child.damage.any()) try Group.drawChild(child, c);
-    }
+    for (b.group.children.items) |child| try fields.drawChild(child, c, all);
 }
 
 fn handle(w: *Widget, e: Event) bool {
@@ -189,24 +166,16 @@ fn handle(w: *Widget, e: Event) bool {
             b.openList(false);
             return true;
         },
-        .shortcut => if (w.reallyVisible() and w.testShortcut() and b.input.widget.takeFocus()) {
-            b.input.select(b.text().len, 0);
-            return true;
-        },
         .key => switch (app.current.key) {
             .up, .down => |key| {
-                if (b.menu.group.children.items.len == 0) return Group.handleWidget(w, e);
-                b.openList(key == .up);
-                return true;
-            },
-            .enter, .keypad_enter => if (w.when.enter_key) {
-                b.input.select(b.text().len, 0);
-                if (app.cancelPendingCallback(w) or w.when.not_changed) w.doCallback();
-                return true;
+                if (0 < b.menu.group.children.items.len) {
+                    b.openList(key == .up);
+                    return true;
+                }
             },
             else => {},
         },
         else => {},
     }
-    return Group.handleWidget(w, e);
+    return fields.handle(w, b.input, e);
 }

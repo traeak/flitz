@@ -15,6 +15,7 @@ const Group = @import("Group.zig");
 const Input = @import("Input.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
+const fields = @import("fields.zig");
 const boxes = @import("boxes.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const ColorInput = @This();
@@ -34,8 +35,9 @@ allows_none: bool = false,
 /// What the program was told last.
 told: ?Color = null,
 
-/// Whose window is open. Cleared if that one is destroyed meanwhile.
-var open_one: ?*ColorInput = null;
+const Base = fields.Of(ColorInput);
+const from = Base.from;
+const destroy = Base.destroy;
 
 const vtable: Widget.VTable = .{
     .draw = draw,
@@ -49,31 +51,10 @@ const vtable: Widget.VTable = .{
 /// The label goes to the left of it. This calls back when value() is another one, also when it becomes null; with
 /// when.release only when the user is done with it.
 pub fn create(parent: *Group, rect: Rectangle, label: []const u8) Error!*ColorInput {
-    const i = try app.gpa.create(ColorInput);
-    i.* = .{ .group = .init(&vtable, rect, label), .input = undefined };
-    const w = &i.group.widget;
-    w.style = &default_style;
-    w.flags = .{ .align_left = true, .tab_to_focus = true };
-    w.when = .{ .changed = true };
-    errdefer w.destroy();
-    i.input = try .create(&i.group, .{}, "");
+    const i = try Base.create(parent, rect, label, &vtable, &default_style, notify, .{ .group = undefined, .input = undefined });
     i.input.columns = 9;
     i.input.widget.style = &input_style;
-    i.input.widget.when = .{ .changed = true };
-    i.input.widget.setCallback(typed, i);
-    try parent.add(w);
     return i;
-}
-
-fn from(w: *Widget) *ColorInput {
-    return @alignCast(@fieldParentPtr("group", w.asGroup().?));
-}
-
-fn destroy(w: *Widget) void {
-    const i = from(w);
-    if (open_one == i) open_one = null;
-    i.group.deinit();
-    app.gpa.destroy(i);
 }
 
 /// Null if the field is empty, or the text is no color.
@@ -111,11 +92,6 @@ fn show(i: *ColorInput, color: ?Color) Error!void {
     try i.input.setText(if (color) |c| std.fmt.bufPrint(&buffer, "#{x:0>6}", .{c.pixel()}) catch unreachable else "");
 }
 
-fn typed(_: *Widget, data: ?*anyopaque) void {
-    const i: *ColorInput = @ptrCast(@alignCast(data.?));
-    i.notify();
-}
-
 /// This may call back, so do nothing after it.
 fn notify(i: *ColorInput) void {
     const now = i.value();
@@ -123,38 +99,23 @@ fn notify(i: *ColorInput) void {
     if (now == i.told) return;
     i.told = now;
     const w = &i.group.widget;
-    if (w.when.changed) return w.doCallback();
-    w.flags.changed = true;
-    if (w.when.release or w.when.enter_key) app.setPendingCallback(w);
+    w.tellChange();
 }
 
 /// Waits until a color is chosen. This may call back, so do nothing after it.
 fn open(i: *ColorInput) void {
-    if (i.input.read_only or open_one != null) return;
-    _ = i.input.widget.takeFocus();
-    // Leaving another field may have called back.
-    if (!i.input.widget.isFocused()) return;
-    open_one = i;
-    i.group.widget.redraw();
-    const chosen = ColorChooser.ask(title, .{ .color = i.value() }, .{ .none = i.allows_none }) catch |err| failed: {
-        app.fail(err);
-        break :failed null;
-    };
-    if (open_one != i) return;
-    open_one = null;
-    i.group.widget.redraw();
-    const choice = chosen orelse return;
-    i.show(choice.color) catch |err| return app.fail(err);
-    i.input.select(i.input.text().len, 0);
-    i.notify();
+    if (Base.open(i, ?Color, ask, show)) i.notify();
 }
 
-/// The sample.
-fn button(i: *const ColorInput) Rectangle {
-    const w = &i.group.widget;
-    const r = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
-    const side = @max(0, @min(@divTrunc(r.h * 3, 2), r.w));
-    return Widget.placedIn(.init(r.right() - side, r.y, side, r.h), r);
+/// Null in it is for no color.
+fn ask(i: *ColorInput) app.Error!??Color {
+    const choice = try ColorChooser.ask(title, .{ .color = i.value() }, .{ .none = i.allows_none }) orelse return null;
+    return choice.color;
+}
+
+/// The sample is wider than it is high.
+fn sampleWidth(w: *const Widget) i32 {
+    return @divTrunc(fields.inside(w).h * 3, 2);
 }
 
 fn measure(w: *const Widget) Error!Widget.Size {
@@ -165,41 +126,26 @@ fn measure(w: *const Widget) Error!Widget.Size {
 }
 
 fn layout(w: *Widget) Error!void {
-    const i = from(w);
-    try Widget.layoutDefault(w);
-    const r = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
-    i.input.widget.resize(Widget.placedIn(.init(r.x, r.y, r.w - i.button().w, r.h), r));
-    try i.group.layoutChildren();
+    try fields.layout(w, from(w).input, sampleWidth(w));
 }
 
 fn draw(w: *Widget, c: *Canvas) Error!void {
     const i = from(w);
-    const flags = w.flags;
     w.flags.highlight = false;
     const all = w.damage.own();
     if (all) {
         try w.drawBox(c);
-        const r = i.button();
-        const own = flags.without(.{ .focused = true, .highlight = true }).with(.{ .output = true, .pushed = open_one == i });
-        c.setStyle(w.style, own);
-        const box = w.style.get(.button_box);
-        try box.draw(c, r);
-        try ColorChooser.drawSample(w, c, box.inset(own, r).inset(1), &boxes.thin_down.symbol, i.value());
+        const r = try fields.drawButton(w, c, fields.behind(w, sampleWidth(w)), Base.opened == i);
+        try ColorChooser.drawSample(w, c, r.inset(1), &boxes.thin_down.symbol, i.value());
     }
-    const field = &i.input.widget;
-    if (all) field.damage = .{ .all = true, .expose = true };
-    if (field.damage.any()) try Group.drawChild(field, c);
+    try fields.drawChild(&i.input.widget, c, all);
 }
 
 fn handle(w: *Widget, e: Event) bool {
     const i = from(w);
     switch (e) {
-        .push => if (Widget.eventInside(i.button())) {
+        .push => if (Widget.eventInside(fields.behind(w, sampleWidth(w)))) {
             i.open();
-            return true;
-        },
-        .shortcut => if (w.reallyVisible() and w.testShortcut() and i.input.widget.takeFocus()) {
-            i.input.select(i.input.text().len, 0);
             return true;
         },
         .key => switch (app.current.key) {
@@ -208,16 +154,11 @@ fn handle(w: *Widget, e: Event) bool {
                 i.open();
                 return true;
             },
-            .enter, .keypad_enter => if (w.when.enter_key) {
-                i.input.select(i.input.text().len, 0);
-                if (app.cancelPendingCallback(w) or w.when.not_changed) w.doCallback();
-                return true;
-            },
             else => {},
         },
         else => {},
     }
-    return Group.handleWidget(w, e);
+    return fields.handle(w, i.input, e);
 }
 
 test parse {

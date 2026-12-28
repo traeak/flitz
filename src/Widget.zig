@@ -289,6 +289,12 @@ pub fn setCallback(w: *Widget, function: *const fn (*Widget, ?*anyopaque) void, 
 pub fn doCallback(w: *Widget) void {
     w.callback.function(w, w.callback.data);
 }
+/// After the user has changed something, at once or later as `when` says. This may call back, so do nothing after it.
+pub fn tellChange(w: *Widget) void {
+    if (w.when.changed) return w.doCallback();
+    w.flags.changed = true;
+    if (w.when.release or w.when.enter_key) app.setPendingCallback(w);
+}
 fn setChanged(w: *Widget, _: ?*anyopaque) void {
     w.flags.changed = true;
 }

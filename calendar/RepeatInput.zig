@@ -363,7 +363,5 @@ fn notify(r: *RepeatInput) void {
     r.told = now;
     r.told_complete = r.isComplete();
     const w = &r.group.widget;
-    if (w.when.changed) return w.doCallback();
-    w.flags.changed = true;
-    if (w.when.release or w.when.enter_key) app.setPendingCallback(w);
+    w.tellChange();
 }

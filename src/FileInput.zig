@@ -15,6 +15,7 @@ const Input = @import("Input.zig");
 const PathBar = @import("PathBar.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
+const fields = @import("fields.zig");
 const boxes = @import("boxes.zig");
 const files = @import("files.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
@@ -28,6 +29,10 @@ group: Group,
 bar: *PathBar,
 input: *Input,
 
+const Base = fields.Of(FileInput);
+const from = Base.from;
+const destroy = Base.destroy;
+
 const vtable: Widget.VTable = .{
     .draw = Group.drawWidget,
     .handle = handle,
@@ -40,32 +45,14 @@ const vtable: Widget.VTable = .{
 /// The label goes to the left of it. This calls back for every change of the
 /// text; with when.release only when the user is done with it.
 pub fn create(parent: *Group, rect: Rectangle, label: []const u8) Error!*FileInput {
-    const f = try app.gpa.create(FileInput);
-    f.* = .{ .group = .init(&vtable, rect, label), .bar = undefined, .input = undefined };
-    const w = &f.group.widget;
-    w.style = &default_style;
-    w.flags = .{ .align_left = true, .tab_to_focus = true };
-    w.when = .{ .changed = true };
-    errdefer w.destroy();
+    const f = try Base.create(parent, rect, label, &vtable, &default_style, typed, .{ .group = undefined, .bar = undefined, .input = undefined });
+    errdefer f.group.widget.destroy();
+    f.input.columns = 30;
     f.bar = try .create(&f.group, .{});
+    try f.group.insert(&f.bar.widget, 0);
     f.bar.widget.setCallback(directoryClicked, f);
     try f.bar.widget.setStyle(.label_size, 10);
-    f.input = try .create(&f.group, .{}, "");
-    f.input.columns = 30;
-    f.input.widget.when = .{ .changed = true };
-    f.input.widget.setCallback(typed, f);
-    try parent.add(w);
     return f;
-}
-
-fn from(w: *Widget) *FileInput {
-    return @alignCast(@fieldParentPtr("group", w.asGroup().?));
-}
-
-fn destroy(w: *Widget) void {
-    const f = from(w);
-    f.group.deinit();
-    app.gpa.destroy(f);
 }
 
 /// Valid until it changes.
@@ -100,13 +87,11 @@ fn goTo(f: *FileInput, directory: []const u8) Error!void {
     if (!std.mem.eql(u8, new, old)) try f.input.replace(0, old.len, new);
 }
 
-fn typed(_: *Widget, data: ?*anyopaque) void {
-    const f: *FileInput = @ptrCast(@alignCast(data.?));
+/// This may call back, so do nothing after it.
+fn typed(f: *FileInput) void {
     f.showDirectories() catch |err| app.fail(err);
     const w = &f.group.widget;
-    if (w.when.changed) return w.doCallback();
-    w.flags.changed = true;
-    if (w.when.release or w.when.enter_key) app.setPendingCallback(w);
+    w.tellChange();
 }
 
 fn measure(w: *const Widget) Error!Widget.Size {
@@ -129,11 +114,6 @@ fn layout(w: *Widget) Error!void {
 
 fn handle(w: *Widget, e: Event) bool {
     const f = from(w);
-    if (e == .key and w.when.enter_key and (app.current.key == .enter or app.current.key == .keypad_enter)) {
-        f.input.select(f.text().len, 0);
-        if (app.cancelPendingCallback(w) or w.when.not_changed) w.doCallback();
-        return true;
-    }
     switch (e) {
         // Text goes to the field, as in any other.
         .dnd_drag => if (app.current.dragged != .text) return !f.input.read_only,
@@ -147,5 +127,5 @@ fn handle(w: *Widget, e: Event) bool {
         },
         else => {},
     }
-    return Group.handleWidget(w, e);
+    return fields.handle(w, f.input, e);
 }

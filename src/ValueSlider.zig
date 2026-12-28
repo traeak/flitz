@@ -6,14 +6,13 @@
 //! A slider with a field to type the number into. The number, the scale and so on
 //! are those of the slider inside.
 
-const std = @import("std");
 const app = @import("app.zig");
 const Event = @import("event.zig").Event;
-const Canvas = @import("Canvas.zig");
 const Group = @import("Group.zig");
 const Style = @import("Style.zig");
 const Valuator = @import("Valuator.zig");
 const Widget = @import("Widget.zig");
+const fields = @import("fields.zig");
 const boxes = @import("boxes.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const Input = @import("Input.zig");
@@ -32,6 +31,10 @@ slider: *Slider,
 /// value or because it was let go.
 seen: f64 = 0,
 
+const Base = fields.Of(ValueSlider);
+const from = Base.from;
+const destroy = Base.destroy;
+
 const vtable: Widget.VTable = .{
     .draw = Group.drawWidget,
     .handle = handle,
@@ -46,37 +49,19 @@ const spacing = 3;
 /// The field is left of the slider, or below an upright one. This calls back for
 /// every change; with when.release only when the user is done.
 pub fn create(direction: Slider.Direction, parent: *Group, rect: Rectangle, label: []const u8) Error!*ValueSlider {
-    const v = try app.gpa.create(ValueSlider);
-    v.* = .{ .group = .init(&vtable, rect, label), .input = undefined, .slider = undefined };
-    const w = &v.group.widget;
+    const v = try Base.create(parent, rect, label, &vtable, &default_style, typed, .{ .group = undefined, .input = undefined, .slider = undefined });
+    errdefer v.group.widget.destroy();
     v.group.resizable = .none;
-    w.style = &default_style;
-    w.flags = if (direction == .vertical) .{ .align_bottom = true, .tab_to_focus = true } else .{ .align_left = true, .tab_to_focus = true };
-    w.when = .{ .changed = true };
-    errdefer w.destroy();
-    v.input = try .create(&v.group, .{}, "");
+    if (direction == .vertical) v.group.widget.flags = .{ .align_bottom = true, .tab_to_focus = true };
     v.input.columns = 6;
     v.input.accepts = .number;
-    v.input.widget.when = .{ .changed = true };
-    v.input.widget.setCallback(typed, v);
     try v.input.setText("0");
     v.slider = try .create(direction, &v.group, .{}, "");
     // The keys work in the field.
     v.slider.widget.flags.tab_to_focus = false;
     v.slider.widget.when = .{ .changed = true, .release = true };
     v.slider.widget.setCallback(slid, v);
-    try parent.add(w);
     return v;
-}
-
-fn from(w: *Widget) *ValueSlider {
-    return @alignCast(@fieldParentPtr("group", w.asGroup().?));
-}
-
-fn destroy(w: *Widget) void {
-    const v = from(w);
-    v.group.deinit();
-    app.gpa.destroy(v);
 }
 
 pub fn value(v: *const ValueSlider) f64 {
@@ -97,13 +82,10 @@ pub fn setRange(v: *ValueSlider, minimum: f64, maximum: f64, step: f64) Error!vo
     try ValueInput.showIn(&v.slider.number, v.input);
 }
 
-fn typed(_: *Widget, data: ?*anyopaque) void {
-    const v: *ValueSlider = @ptrCast(@alignCast(data.?));
+fn typed(v: *ValueSlider) void {
     const w = &v.group.widget;
     if (!v.takeText() and !w.when.not_changed) return;
-    if (w.when.changed) return w.doCallback();
-    w.flags.changed = true;
-    if (w.when.release or w.when.enter_key) app.setPendingCallback(w);
+    w.tellChange();
 }
 
 /// True if this is another value.
@@ -137,26 +119,17 @@ fn slid(_: *Widget, data: ?*anyopaque) void {
 fn handle(w: *Widget, e: Event) bool {
     const v = from(w);
     switch (e) {
-        .shortcut => if (w.reallyVisible() and w.testShortcut() and v.input.widget.takeFocus()) {
-            v.input.select(v.input.text().len, 0);
-            return true;
-        },
         .key => switch (app.current.key) {
             .up, .down => {
                 // The text may be newer than the value.
                 _ = v.takeText();
                 return v.slider.number.handle(&v.slider.widget, e);
             },
-            .enter, .keypad_enter => if (w.when.enter_key) {
-                v.input.select(v.input.text().len, 0);
-                if (app.cancelPendingCallback(w) or w.when.not_changed) w.doCallback();
-                return true;
-            },
             else => {},
         },
         else => {},
     }
-    return Group.handleWidget(w, e);
+    return fields.handle(w, v.input, e);
 }
 
 fn measure(w: *const Widget) Error!Widget.Size {
