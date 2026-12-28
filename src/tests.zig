@@ -1509,6 +1509,10 @@ fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool },
     const planner: *flitz.Planner = try .create(g, .{}, "");
     // Else the line for it may move meanwhile.
     planner.now = .{ .date = planner.first, .time = .{ .hour = 10 } };
+    const months: *flitz.Planner = try .create(g, .{}, "");
+    months.now = planner.now;
+    months.month = true;
+    months.showDay(day(2026, 12, 23));
     const time: *flitz.TimeInput = try .create(g, .{}, "Time:");
     const keys: *flitz.ShortcutInput = try .create(g, .{}, "Keys:");
     keys.setValue(.{ .key = .f5 });
@@ -8262,6 +8266,202 @@ test "entries of a planner that repeat" {
     try setRepeat(&x, 0, .{ .every = .day, .times = 0 });
     try expectEqual(null, p.current);
     try expectEqual(null, p.occurrence);
+}
+
+test "a month in a planner" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    const top = p.area.y;
+    p.month = true;
+    p.entriesChanged();
+    p.showDay(day(2026, 12, 23));
+    try app.check();
+    const middle = struct {
+        /// The lower end of a day in December, where nothing is.
+        fn low(planner: *const flitz.Planner, d: i32) [2]i32 {
+            const r = planner.columnRect(d);
+            return .{ r.centerX(), r.bottom() - 2 };
+        }
+        fn of(r: flitz.Rectangle) [2]i32 {
+            return .{ r.centerX(), r.centerY() };
+        }
+    };
+    // From Monday, the 30th of November, to Sunday, the 3rd of January.
+    try expectEqual(day(2026, 12, 1), p.shownMonth());
+    try expectEqual(day(2026, 11, 30), p.first);
+    try expectEqual(day(2027, 1, 3), p.shownDays().last);
+    const view = p.area.view;
+    var area: i32 = 0;
+    for (0..35) |i| {
+        const r = p.columnRect(@intCast(i));
+        try expect(view.intersect(r).eql(r));
+        area += r.w * r.h;
+    }
+    try expectEqual(view.w * view.h, area);
+    try expect(2 < p.shown_rows);
+
+    try x.put(8, "09:00", 8, "10:00", "a");
+    try x.put(8, "08:00", 8, "08:30", "b");
+    // From Thursday to Tuesday, so it is in two weeks.
+    try x.put(10, "22:00", 15, "02:00", "c");
+    // Not in the day that begins when it ends.
+    try x.put(16, "20:00", 17, "00:00", "d");
+    try expectEqual(5, p.pieces.items.len);
+    try expect(p.pieces.items[4].entry == 3 and !p.pieces.items[4].all_day);
+    const a = p.entryRect(0).?;
+    const b = p.entryRect(1).?;
+    try expect(b.y < a.y and p.columnRect(8).intersect(a).eql(a) and p.columnRect(8).intersect(b).eql(b));
+    const c = p.pieces.items[2..4];
+    try expect(c[0].entry == 2 and c[0].starts and !c[0].ends and c[1].entry == 2 and !c[1].starts and c[1].ends);
+    try expectEqual([4]i32{ 10, 13, 14, 15 }, [4]i32{ c[0].column, c[0].last, c[1].column, c[1].last });
+    const long = p.entryRect(2).?;
+    try expect(p.columnRect(10).x < long.x and p.columnRect(13).x < long.right() and long.right() < p.columnRect(13).right());
+
+    // To another day at the same time.
+    try x.drag(middle.of(a), middle.low(p, 22));
+    try x.expectReasons(&.{ .selected, .changed });
+    try x.expectTimes(3, momentOf(22, "09:00"), momentOf(22, "10:00"));
+    // From its second week, and as there are no hours also at its end. Now this is number 1.
+    try x.drag(middle.low(p, 14), middle.low(p, 15));
+    try x.expectTimes(1, momentOf(10, "22:00"), momentOf(15, "02:00"));
+    const line = long.centerY() - p.columnRect(10).y;
+    const end = p.columnRect(15);
+    try x.drag(.{ end.right() - p.sizes.pad - 2, end.y + line }, .{ end.right() + 20, end.y + line });
+    try x.expectTimes(3, momentOf(11, "22:00"), momentOf(16, "02:00"));
+    // Those for whole days have ends that can be dragged, into another week, too.
+    try x.list.append(testing.allocator, .{ .start = momentOf(26, "00:00"), .end = momentOf(27, "00:00"), .name = "e", .all_day = true });
+    p.entriesChanged();
+    try app.check();
+    const e = p.entryRect(4).?;
+    try x.drag(.{ e.right() - 1, e.centerY() }, middle.low(p, 30));
+    try x.expectTimes(4, momentOf(26, "00:00"), momentOf(31, "00:00"));
+    // The escape key ends it.
+    try holdTo(&x.s, x.window, middle.of(p.entryRect(4).?), middle.low(p, 2));
+    try press(&x.s, x.window, .escape, "");
+    try mouse(&x.s, x.window, middle.low(p, 2)[0], middle.low(p, 2)[1], false);
+    try x.expectTimes(4, momentOf(26, "00:00"), momentOf(31, "00:00"));
+
+    // Up and down are the other weeks.
+    _ = p.group.widget.takeFocus();
+    try x.key(.up, .{ .alt = true });
+    try x.expectTimes(4, momentOf(19, "00:00"), momentOf(24, "00:00"));
+    try x.key(.right, .{ .alt = true });
+    try x.expectTimes(4, momentOf(20, "00:00"), momentOf(25, "00:00"));
+    p.setCurrent(0);
+    try x.key(.down, .{ .alt = true });
+    try x.expectTimes(4, momentOf(15, "08:00"), momentOf(15, "08:30"));
+    try x.key(.home, .{});
+    try expectEqual(2, p.current.?);
+
+    // A new one begins with the work, or is for whole days.
+    x.list.clearRetainingCapacity();
+    p.entriesChanged();
+    p.setCurrent(null);
+    try app.check();
+    const free = middle.low(p, 2);
+    try x.drag(free, middle.low(p, 4));
+    try expectEqual(0, x.list.items.len);
+    for (0..2) |_| {
+        try mouse(&x.s, x.window, free[0], free[1], true);
+        try mouse(&x.s, x.window, free[0], free[1], false);
+    }
+    try expectEqual(1, x.list.items.len);
+    try x.expectTimes(0, momentOf(2, "08:00"), momentOf(2, "09:00"));
+    try expect(p.renaming != null and !p.columnRect(2).intersect(p.editor.?.widget.rect).isEmpty());
+    try press(&x.s, x.window, .escape, "");
+    p.all_day_row = true;
+    try x.drag(middle.low(p, 9), middle.low(p, 5));
+    try press(&x.s, x.window, .escape, "");
+    try x.expectTimes(0, momentOf(5, "00:00"), momentOf(10, "00:00"));
+    try expect(x.list.items[0].all_day);
+    // With the keyboard it is today.
+    p.setCurrent(null);
+    try x.key(.insert, .{});
+    try press(&x.s, x.window, .escape, "");
+    try x.expectTimes(0, momentOf(23, "08:00"), momentOf(23, "09:00"));
+
+    // The number of a day, once for each click.
+    x.reasons.clearRetainingCapacity();
+    const corner = p.columnRect(17);
+    try single(&x.s, x.window, corner.x + 5, corner.y + 5, .{});
+    try mouse(&x.s, x.window, corner.x + 5, corner.y + 5, true);
+    // Else it would be a double click on what the program shows now.
+    try expectEqual(0, app.current.clicks);
+    try mouse(&x.s, x.window, corner.x + 5, corner.y + 5, false);
+    try x.expectReasons(&.{ .day, .day });
+    try expectEqual(day(2026, 12, 17), p.chosen_day.?);
+
+    // What has no room is only counted, in all of its days.
+    x.list.clearRetainingCapacity();
+    p.entriesChanged();
+    const room: usize = @intCast(p.shown_rows);
+    for (0..room) |_| try x.put(28, "10:00", 29, "10:00", "f");
+    try expect(p.entryRect(room - 1) != null);
+    try x.put(29, "09:00", 29, "10:00", "g");
+    try expect(p.entryRect(room - 2) != null and p.entryRect(room - 1) == null and p.entryRect(room) == null);
+    const last = p.entryRect(room - 2).?;
+    const counts = [2]i32{ p.columnRect(28).centerX(), last.centerY() + p.sizes.row };
+    try expectEqual(null, p.entryAtPlace(counts[0], counts[1]));
+    x.reasons.clearRetainingCapacity();
+    try single(&x.s, x.window, counts[0], counts[1], .{});
+    try x.expectReasons(&.{.day});
+    try expectEqual(day(2026, 12, 28), p.chosen_day.?);
+    // The keys go there, and then it is marked.
+    const before = x.window.surface.at(@intCast(p.columnRect(29).right() - 20), @intCast(counts[1]));
+    try x.key(.end, .{});
+    try expectEqual(room, p.current.?);
+    try expect(!std.meta.eql(before, x.window.surface.at(@intCast(p.columnRect(29).right() - 20), @intCast(counts[1]))));
+
+    // One that repeats, and other months.
+    x.list.clearRetainingCapacity();
+    try x.put(1, "09:00", 1, "10:00", "h");
+    x.list.items[0].repeat = .{ .every = .day };
+    p.entriesChanged();
+    try app.check();
+    try expectEqual(34, p.pieces.items.len);
+    x.reasons.clearRetainingCapacity();
+    try x.key(.page_down, .{});
+    try x.expectReasons(&.{.turned});
+    try expectEqual(day(2027, 1, 1), p.shownMonth());
+    try expectEqual(day(2026, 12, 28), p.first);
+    // This one has just four weeks.
+    try wheel(&x.s, x.window, 100, 100, 1);
+    try expectEqual(day(2027, 2, 1), p.first);
+    try expectEqual(28, p.pieces.items.len);
+    try wheel(&x.s, x.window, 100, 100, -1);
+    try expectEqual(day(2027, 1, 1), p.shownMonth());
+    p.turn(4);
+    try expectEqual(day(2027, 5, 1), p.shownMonth());
+    try app.check();
+    try expectEqual(day(2027, 6, 6), p.shownDays().last);
+    for ([_]flitz.Date{ day(9999, 12, 31), day(1, 1, 1) }) |d| {
+        p.showDay(d);
+        p.turn(if (d.year == 1) -1 else 1);
+        try app.check();
+        try expectEqual(d.month, p.shownMonth().month);
+        try expect(p.shownDays().contains(d));
+    }
+
+    // From right to left.
+    app.right_to_left = true;
+    defer app.right_to_left = false;
+    x.list.items[0].repeat = null;
+    p.entriesChanged();
+    p.showDay(day(2026, 12, 1));
+    try app.check();
+    try expect(p.columnRect(2).x < p.columnRect(1).x);
+    try x.drag(middle.of(p.entryRect(0).?), middle.low(p, 10));
+    try x.expectTimes(0, momentOf(10, "09:00"), momentOf(10, "10:00"));
+
+    // The hours are where they were before.
+    p.month = false;
+    p.entriesChanged();
+    p.showDay(day(2026, 12, 23));
+    try app.check();
+    try expectEqual(day(2026, 12, 21), p.first);
+    try expectEqual(top, p.area.y);
 }
 
 test "a planner whose source cannot do much" {

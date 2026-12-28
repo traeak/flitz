@@ -4,7 +4,8 @@
 // see COPYING at the top of the repository.
 
 //! A week with appointments. Drag over an empty place to add one, drag one to move it, and drag its edges to make it longer
-//! or shorter. The row above the hours is for whole days, and things can be dragged there and back. F2 or a double click changes the name, and Delete removes it.
+//! or shorter. The row above the hours is for whole days, and things can be dragged there and back. F2 or a double click
+//! changes the name, and Delete removes it. In a month a click on the number of a day shows only that day.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -30,6 +31,7 @@ const Plan = struct {
     title: *flitz.Widget,
     about: *flitz.Input,
     repeats: *flitz.Menu,
+    days: *flitz.Menu,
 
     fn from(context: *anyopaque) *Plan {
         return @ptrCast(@alignCast(context));
@@ -146,6 +148,10 @@ const Plan = struct {
         if (p.planner.reason == .activated) if (p.planner.current) |i| {
             _ = p.planner.startRename(i) catch |err| app.fail(err);
         };
+        if (p.planner.reason == .day) {
+            p.days.setValue(0);
+            p.showDays(p.planner.chosen_day.?);
+        }
         p.update() catch |err| app.fail(err);
     }
     fn dayChosen(_: *flitz.Widget, data: ?*anyopaque) void {
@@ -153,14 +159,20 @@ const Plan = struct {
         p.planner.showDay(p.calendar.date orelse return);
         p.update() catch |err| app.fail(err);
     }
-    fn daysChosen(w: *flitz.Widget, data: ?*anyopaque) void {
+    fn daysChosen(_: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
-        const m: *flitz.Menu = @alignCast(@fieldParentPtr("group", w.asGroup().?));
-        const day = p.calendar.date orelse p.planner.first;
-        p.planner.days = ([_]u8{ 1, 3, 7 })[m.value() orelse 2];
+        p.showDays(p.calendar.date orelse p.planner.first);
+        p.update() catch |err| app.fail(err);
+    }
+
+    /// As many as the menu says, with this one.
+    fn showDays(p: *Plan, day: Date) void {
+        const i = p.days.value() orelse 2;
+        p.planner.month = i == 3;
+        if (i < 3) p.planner.days = ([_]u8{ 1, 3, 7 })[i];
         p.planner.entriesChanged();
         p.planner.showDay(day);
-        p.update() catch |err| app.fail(err);
+        p.calendar.setDate(day);
     }
 
     const Choice = struct { []const u8, ?flitz.Repeat };
@@ -196,12 +208,22 @@ const Plan = struct {
 
     /// The other widgets show the same as the planner.
     fn update(p: *Plan) !void {
-        const shown = p.planner.shownDays();
+        var shown = p.planner.shownDays();
+        // Without the days of other months around it.
+        if (p.planner.month) {
+            const start = p.planner.shownMonth();
+            shown = .init(start, start.addDays(Date.daysIn(start.year, start.month) - 1).?);
+        }
         const date = p.calendar.date orelse shown.first;
         if (!shown.contains(date)) p.calendar.setDate(shown.first);
         var buffer: [100]u8 = undefined;
         const month = shown.first.month;
-        try p.title.copyLabel(std.fmt.bufPrint(&buffer, "{s} {d}, week {d}", .{ flitz.Calendar.month_names[month - 1], shown.first.year, shown.first.week() }) catch unreachable);
+        const name = flitz.Calendar.month_names[month - 1];
+        const title = if (p.planner.month)
+            std.fmt.bufPrint(&buffer, "{s} {d}", .{ name, shown.first.year })
+        else
+            std.fmt.bufPrint(&buffer, "{s} {d}, week {d}", .{ name, shown.first.year, shown.first.week() });
+        try p.title.copyLabel(title catch unreachable);
         const i = p.planner.current orelse {
             p.repeats.widget().deactivate();
             return p.about.setText("");
@@ -239,6 +261,7 @@ pub fn main(process: std.process.Init) !void {
         .title = try .createLabel(g, ""),
         .about = try .createOutput(g, .{}, ""),
         .repeats = try .create(.choice, g, .{}, ""),
+        .days = try .create(.choice, g, .{}, ""),
     };
     // Always the same picture.
     if (common.isPicture()) {
@@ -247,10 +270,9 @@ pub fn main(process: std.process.Init) !void {
         plan.calendar.today = time.date;
         plan.planner.showDay(time.date);
     }
-    const days: *flitz.Menu = try .create(.choice, g, .{}, "");
-    for ([_][]const u8{ "One day", "Three days", "A week" }) |name| _ = try days.add(name, null, null);
-    days.setValue(2);
-    days.widget().setCallback(Plan.daysChosen, &plan);
+    for ([_][]const u8{ "One day", "Three days", "A week", "A month" }) |name| _ = try plan.days.add(name, null, null);
+    plan.days.setValue(2);
+    plan.days.widget().setCallback(Plan.daysChosen, &plan);
 
     for (Plan.choices) |c| _ = try plan.repeats.add(c[0], null, null);
     plan.repeats.widget().setCallback(Plan.repeatChosen, &plan);
@@ -280,7 +302,7 @@ pub fn main(process: std.process.Init) !void {
     // Room for the longest text, whatever the font is.
     plan.about.columns = 24;
     try g.setLayout(row(&.{
-        fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(days), fixed(plan.about), fixed(plan.repeats), grow(flitz.layout.space) })),
+        fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(plan.days), fixed(plan.about), fixed(plan.repeats), grow(flitz.layout.space) })),
         grow(plan.planner),
     }), .{});
     try common.run(window);
