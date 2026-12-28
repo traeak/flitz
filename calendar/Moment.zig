@@ -6,10 +6,11 @@
 //! A day and a time of it, without a time zone.
 
 const std = @import("std");
-const app = @import("app.zig");
-const files = @import("files.zig");
-const Date = @import("Date.zig");
-const Time = @import("Time.zig");
+const flitz = @import("flitz");
+const app = flitz.app;
+const files = flitz.files;
+const Date = flitz.Date;
+const Time = flitz.Time;
 const Moment = @This();
 
 date: Date,

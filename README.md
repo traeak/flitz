@@ -503,48 +503,38 @@ if (t.value()) |time| ...; // Null while the text is no time, or not within the 
 
 See examples/dates.zig.
 
-`ZoneInput` is a field for a time zone. The user types a part of a city or a country, and a list shows what fits, with the time there:
+## Appointments
+
+These widgets are in a module of their own, `flitz_calendar`, which is in the directory `calendar`. A program that has appointments adds it in its build.zig
+beside flitz, and all others do not need to know about it:
 
 ```zig
-var zones: flitz.ZoneList = .init(gpa, io); // It has to stay longer than the window. Several fields can have the same.
-defer zones.deinit();
-if (!try zones.addSystem()) try zones.add("Europe/Berlin", "Germany", "CET-1CEST,M3.5.0,M10.5.0/3");
-const zone: *flitz.ZoneInput = try .create(&window.group, .{}, "&Zone:", &zones);
-try zone.setValue("Europe/Berlin");
-if (zone.value()) |z| ...; // A *const flitz.Zone, such as for a Planner. Store its name.
+const flitz = b.dependency("flitz", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("flitz", flitz.module("flitz"));
+exe.root_module.addImport("flitz_calendar", flitz.module("flitz_calendar"));
 ```
 
-- `addSystem` takes the list of the system, with more than 400 places, and returns false where there is none, as on Windows. There,
-  `add` those that the program needs. A zone is only read when it is shown or chosen.
-- All words have to fit, so "us pacific" finds Los Angeles. Accents, as in "São Paulo", and large and small letters make no difference. As with other
-  `Suggestions` at most ten are shown.
-- The field shows the city, and behind it what time it is there, with the day if that is not the one of the user. `shows_time`
-  turns this off.
-- If nothing is typed yet, or a zone is complete, the down key shows places with the same clocks as those of the user, now and in half a year.
-- `value()` is null for an empty field, too. `isEmpty` tells it from a text that is no zone.
-- `setValue` also takes names that are not in the list but that the system knows, such as "US/Eastern", and adds them to it.
-- The names of the countries are in English, as the system has them.
-
-See examples/planner.zig.
-
-## Appointments
+```zig
+const calendar = @import("flitz_calendar");
+flitz.Theme.more_styles = calendar.styles; // Only if there are themes with sections for these widgets.
+```
 
 A `Planner` shows one or more days beside each other with the hours down the side, a month, or a list, and what is to happen in them. FLTK 2 has
 nothing like it. The program keeps the entries, in any order, and the planner asks for them:
 
 ```zig
 fn count(context: *anyopaque) usize { ... }
-fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!flitz.Planner.Entry {
+fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!calendar.Planner.Entry {
     return .{ .start = list[i].start, .end = list[i].end, .all_day = list[i].all_day, .name = list[i].name, .color = list[i].color };
 }
-fn change(context: *anyopaque, i: usize, when: flitz.Planner.When) error{OutOfMemory}!?usize {
+fn change(context: *anyopaque, i: usize, when: calendar.Planner.When) error{OutOfMemory}!?usize {
     list[i].start = when.start;
     list[i].end = when.end;
     list[i].all_day = when.all_day;
     return i; // Its number now, or null if it has to stay where it was.
 }
 ...
-const p: *flitz.Planner = try .create(&window.group, .{}, "");
+const p: *calendar.Planner = try .create(&window.group, .{}, "");
 p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .change = change } });
 ```
 
@@ -595,13 +585,13 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
 - The `place` and the text (`about`) of an entry are in its tooltip, below the name and the times. Of a long text it is the beginning.
 - The callback comes for each of these, see `reason`. The names of the days are those of the `Calendar`.
 
-Calendar files, such as those that other programs export and send with invitations (.ics, RFC 5545), are read and written by `flitz.ics`:
+Calendar files, such as those that other programs export and send with invitations (.ics, RFC 5545), are read and written by `calendar.ics`:
 
 ```zig
-var file = try flitz.ics.parse(gpa, bytes, &zones); // A flitz.ZoneList, which gets the zones that are in the file.
+var file = try calendar.ics.parse(gpa, bytes, &zones); // A calendar.ZoneList, which gets the zones that are in the file.
 defer file.deinit();
 for (file.events) |e| ...; // start, end, all_day, zone, repeat and name are as in an entry of a planner.
-try flitz.ics.write(gpa, io, writer, events, .{ .name = "Work" });
+try calendar.ics.write(gpa, io, writer, events, .{ .name = "Work" });
 ```
 
 - An event also has a text (`about`), a `place` and a `uid`, by which another program knows it again. Keep that, and get one from
@@ -620,10 +610,32 @@ try flitz.ics.write(gpa, io, writer, events, .{ .name = "Work" });
   zone that others elsewhere should see at the right time.
 - Tasks, free times and colors are not read. It needs no window, so it also works in programs without one.
 
+`ZoneInput` is a field for a time zone. The user types a part of a city or a country, and a list shows what fits, with the time there:
+
+```zig
+var zones: calendar.ZoneList = .init(gpa, io); // It has to stay longer than the window. Several fields can have the same.
+defer zones.deinit();
+if (!try zones.addSystem()) try zones.add("Europe/Berlin", "Germany", "CET-1CEST,M3.5.0,M10.5.0/3");
+const zone: *calendar.ZoneInput = try .create(&window.group, .{}, "&Zone:", &zones);
+try zone.setValue("Europe/Berlin");
+if (zone.value()) |z| ...; // A *const calendar.Zone, such as for a Planner. Store its name.
+```
+
+- `addSystem` takes the list of the system, with more than 400 places, and returns false where there is none, as on Windows. There,
+  `add` those that the program needs. A zone is only read when it is shown or chosen.
+- All words have to fit, so "us pacific" finds Los Angeles. Accents, as in "São Paulo", and large and small letters make no difference. As with other
+  `Suggestions` at most ten are shown.
+- The field shows the city, and behind it what time it is there, with the day if that is not the one of the user. `shows_time`
+  turns this off.
+- If nothing is typed yet, or a zone is complete, the down key shows places with the same clocks as those of the user, now and in half a year.
+- `value()` is null for an empty field, too. `isEmpty` tells it from a text that is no zone.
+- `setValue` also takes names that are not in the list but that the system knows, such as "US/Eastern", and adds them to it.
+- The names of the countries are in English, as the system has them.
+
 `RepeatInput` is for choosing how something repeats, for a `Repeat`:
 
 ```zig
-const again: *flitz.RepeatInput = try .create(&window.group, .{}, "");
+const again: *calendar.RepeatInput = try .create(&window.group, .{}, "");
 try again.setFirst(start); // The first day, as the days of the week and the month depend on it.
 try again.setValue(entry.repeat); // Null for what happens only once.
 entry.repeat = again.value(); // In its callback.
@@ -640,14 +652,14 @@ entry.repeat = again.value(); // In its callback.
 its own:
 
 ```zig
-switch (try flitz.AppointmentForm.ask(gpa, "Appointment", event, &zones, .{ .can_remove = true })) {
+switch (try calendar.AppointmentForm.ask(gpa, "Appointment", event, &zones, .{ .can_remove = true })) {
     .canceled => {},
     .remove => ..., // The user wants to delete it.
     .done => |new| ..., // The new event. Its name, place and about are from gpa, and all else is as it was given.
 }
 ```
 
-- It is for a `flitz.ics.Event`, and changes only what the user changes, so alarms and guests from a calendar file stay.
+- It is for a `calendar.ics.Event`, and changes only what the user changes, so alarms and guests from a calendar file stay.
 - The end moves with the start, so that it is as long as before. For whole days the end is the last day. If the user turns
   "All day" off again the times are back.
 - If something is not complete, or it ends before it begins, a line below says so, and OK is gray.
@@ -698,7 +710,8 @@ from before. A theme with a mistake changes nothing, and `problem` tells the lin
 
 - The sections are `default`, which is for everything that has nothing of its own, and the kinds of widgets:
   `Button` is `Button.default_style`, `Button.check` is `Button.check_style`, and `Item` is what is in
-  menus. `Theme.styles` has all of them. Many kinds set a box or color of their own, which has to
+  menus. `Theme.styles` has all of them. A program adds those of other widgets with `Theme.more_styles`,
+  for which `Theme.stylesOf` makes a list. Many kinds set a box or color of their own, which has to
   be changed in their section.
 - A box is an image or the name of one in `boxes`, such as `flat` or `none`. For `button.png` the files
   `button-pushed.png`, `button-highlight.png`, `button-inactive.png` and `button-focus.png` are used, too, if
@@ -1658,7 +1671,8 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, GpuView, ProgressBar, Meter, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ZoneInput, RepeatInput, AppointmentForm, Planner, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
+  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
+  Planner, AppointmentForm, ZoneInput and RepeatInput.
 - Images in other formats, such as WebP, TIFF and SVG.
 - The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

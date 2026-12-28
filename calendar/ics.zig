@@ -5,18 +5,19 @@
 
 //! Appointments from other programs and for them, in files that end in ".ics", see RFC 5545.
 //!
-//!     var file = try flitz.ics.parse(gpa, bytes, &zones);
+//!     var file = try calendar.ics.parse(gpa, bytes, &zones);
 //!     defer file.deinit();
 //!     for (file.events) |event| ...;
-//!     try flitz.ics.write(gpa, io, writer, events, .{});
+//!     try calendar.ics.write(gpa, io, writer, events, .{});
 //!
 //! What is not understood here is kept as it is, so that a file can be written again without losing it.
 
 const std = @import("std");
-const Date = @import("Date.zig");
+const flitz = @import("flitz");
+const Date = flitz.Date;
 const Moment = @import("Moment.zig");
 const Repeat = @import("Repeat.zig");
-const Time = @import("Time.zig");
+const Time = flitz.Time;
 const Zone = @import("Zone.zig");
 const ZoneList = @import("ZoneList.zig");
 const Allocator = std.mem.Allocator;

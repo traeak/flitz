@@ -43,6 +43,14 @@ pub fn build(b: *std.Build) void {
         .none => {},
     }
 
+    // Only for programs that have appointments. See calendar/root.zig.
+    const calendar = b.addModule("flitz_calendar", .{
+        .root_source_file = b.path("calendar/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "flitz", .module = flitz }},
+    });
+
     for ([_][]const u8{ "hello", "button", "nine_patch", "theme", "widgets", "controls", "browser", "table", "tiles", "choosers", "bars", "editor", "dials", "help", "terminal", "shape", "window", "settings", "loop", "pictures", "moving", "drop", "right_to_left", "gpu", "two_lists", "dates", "sections", "lines", "monitors", "keys", "pointer", "pen", "suggest", "metrics", "chart", "tags", "viewer", "icons", "documents", "filter", "commands", "meters", "flow", "scale", "planner" }) |name| {
         const exe = b.addExecutable(.{
             .name = name,
@@ -50,7 +58,7 @@ pub fn build(b: *std.Build) void {
                 .root_source_file = b.path(b.fmt("examples/{s}.zig", .{name})),
                 .target = target,
                 .optimize = optimize,
-                .imports = &.{.{ .name = "flitz", .module = flitz }},
+                .imports = &.{ .{ .name = "flitz", .module = flitz }, .{ .name = "flitz_calendar", .module = calendar } },
             }),
         });
         b.installArtifact(exe);
@@ -87,6 +95,6 @@ pub fn build(b: *std.Build) void {
         b.step("run-cube", "Run the cube example").dependOn(&run.step);
     }
 
-    const tests = b.addTest(.{ .root_module = flitz });
-    b.step("test", "Run the tests; they need no display").dependOn(&b.addRunArtifact(tests).step);
+    const tests = b.step("test", "Run the tests; they need no display");
+    for ([_]*std.Build.Module{ flitz, calendar }) |module| tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module })).step);
 }

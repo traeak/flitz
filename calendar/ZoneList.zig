@@ -6,11 +6,12 @@
 //! The time zones that a user can choose from, for a ZoneInput. A zone is only read when somebody needs it, and then stays
 //! until deinit().
 //!
-//!     var zones: flitz.ZoneList = .init(gpa, io);
+//!     var zones: calendar.ZoneList = .init(gpa, io);
 //!     defer zones.deinit();
 //!     if (!try zones.addSystem()) try zones.add("Europe/Berlin", "Germany", "CET-1CEST,M3.5.0,M10.5.0/3");
 
 const std = @import("std");
+const flitz = @import("flitz");
 const Zone = @import("Zone.zig");
 const ZoneList = @This();
 

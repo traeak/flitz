@@ -7,20 +7,21 @@
 //! days of the week, and until when. It shows the first dates of that.
 
 const std = @import("std");
-const app = @import("app.zig");
-const layouts = @import("Layout.zig");
-const boxes = @import("boxes.zig");
-const Button = @import("Button.zig");
-const Calendar = @import("Calendar.zig");
-const Date = @import("Date.zig");
-const DateInput = @import("DateInput.zig");
-const Group = @import("Group.zig");
-const Menu = @import("Menu.zig");
+const flitz = @import("flitz");
+const app = flitz.app;
+const layouts = flitz.layout;
+const boxes = flitz.boxes;
+const Button = flitz.Button;
+const Calendar = flitz.Calendar;
+const Date = flitz.Date;
+const DateInput = flitz.DateInput;
+const Group = flitz.Group;
+const Menu = flitz.Menu;
 const Repeat = @import("Repeat.zig");
-const Style = @import("Style.zig");
-const ValueInput = @import("ValueInput.zig");
-const Widget = @import("Widget.zig");
-const Rectangle = @import("geometry.zig").Rectangle;
+const Style = flitz.Style;
+const ValueInput = flitz.ValueInput;
+const Widget = flitz.Widget;
+const Rectangle = flitz.Rectangle;
 const RepeatInput = @This();
 
 const Error = Widget.Error;

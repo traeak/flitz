@@ -6,16 +6,17 @@
 //! A time zone: how far its clocks are from those of UTC, and when this changes. Times before 1970 are only as good as the data
 //! of the system.
 //!
-//!     var berlin: flitz.Zone = try .load(gpa, io, "Europe/Berlin");
+//!     var berlin: calendar.Zone = try .load(gpa, io, "Europe/Berlin");
 //!     defer berlin.deinit(gpa);
-//!     const there = flitz.Zone.user.convert(.now(), &berlin);
+//!     const there = calendar.Zone.user.convert(.now(), &berlin);
 
 const std = @import("std");
-const app = @import("app.zig");
-const files = @import("files.zig");
-const Date = @import("Date.zig");
+const flitz = @import("flitz");
+const app = flitz.app;
+const files = flitz.files;
+const Date = flitz.Date;
 const Moment = @import("Moment.zig");
-const Time = @import("Time.zig");
+const Time = flitz.Time;
 const Zone = @This();
 
 /// For showing it. It has to stay valid as long as the zone.

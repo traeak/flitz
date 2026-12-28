@@ -10,18 +10,19 @@
 
 const std = @import("std");
 const flitz = @import("flitz");
+const calendar = @import("flitz_calendar");
 const common = @import("common.zig");
 const app = flitz.app;
 const Date = flitz.Date;
-const Moment = flitz.Moment;
-const Planner = flitz.Planner;
+const Moment = calendar.Moment;
+const Planner = calendar.Planner;
 const row = flitz.layout.row;
 const column = flitz.layout.column;
 const fixed = flitz.layout.fixed;
 const grow = flitz.layout.grow;
 
 /// As it is in a calendar file, so that nothing is lost there.
-const Appointment = struct { event: flitz.ics.Event, color: flitz.Color };
+const Appointment = struct { event: calendar.ics.Event, color: flitz.Color };
 const colors = [_]flitz.Color{ .rgb(0x3b, 0x74, 0xc4), .rgb(0x4a, 0x9a, 0x55), .rgb(0xc4, 0x8a, 0x2a), .rgb(0xa8, 0x4a, 0x8c) };
 
 /// All that is planned, and the widgets that show it.
@@ -32,10 +33,10 @@ const Plan = struct {
     calendar: *flitz.Calendar,
     title: *flitz.Widget,
     about: *flitz.Input,
-    repeats: *flitz.RepeatInput,
+    repeats: *calendar.RepeatInput,
     days: *flitz.Menu,
-    zone: *flitz.ZoneInput,
-    zones: *flitz.ZoneList,
+    zone: *calendar.ZoneInput,
+    zones: *calendar.ZoneList,
 
     fn from(context: *anyopaque) *Plan {
         return @ptrCast(@alignCast(context));
@@ -54,10 +55,10 @@ const Plan = struct {
         return p.list.items.len - 1;
     }
 
-    fn append(p: *Plan, event: flitz.ics.Event, color: usize) error{OutOfMemory}!void {
+    fn append(p: *Plan, event: calendar.ics.Event, color: usize) error{OutOfMemory}!void {
         var e = event;
         // By this other programs know it again.
-        if (e.uid.len == 0) e.uid = try p.arena.dupe(u8, &flitz.ics.newUid(app.io));
+        if (e.uid.len == 0) e.uid = try p.arena.dupe(u8, &calendar.ics.newUid(app.io));
         try p.list.append(p.arena, .{ .event = e, .color = colors[color % colors.len] });
     }
     fn change(context: *anyopaque, i: usize, when: Planner.When) error{OutOfMemory}!?usize {
@@ -109,7 +110,7 @@ const Plan = struct {
         return true;
     }
 
-    fn leaveOut(p: *Plan, a: *flitz.ics.Event, day: Date) !void {
+    fn leaveOut(p: *Plan, a: *calendar.ics.Event, day: Date) !void {
         a.repeat.?.except = try std.mem.concat(p.arena, Date, &.{ a.repeat.?.except, &.{day} });
     }
 
@@ -149,7 +150,7 @@ const Plan = struct {
         try p.append(.{ .start = .{ .date = start }, .end = .{ .date = end }, .name = name, .all_day = true }, color);
     }
 
-    fn newest(p: *Plan) *flitz.ics.Event {
+    fn newest(p: *Plan) *calendar.ics.Event {
         return &p.list.items[p.list.items.len - 1].event;
     }
 
@@ -165,7 +166,7 @@ const Plan = struct {
             return flitz.dialog.alert("{s} cannot be read: {s}", .{ result.path(), @errorName(err) });
         defer app.gpa.free(bytes);
         // It stays in the arena.
-        const file = flitz.ics.parse(p.arena, bytes, p.zones) catch |err| switch (err) {
+        const file = calendar.ics.parse(p.arena, bytes, p.zones) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.NotACalendar => return flitz.dialog.alert("{s} is no calendar.", .{result.path()}),
         };
@@ -202,12 +203,12 @@ const Plan = struct {
     fn save(p: *Plan) !void {
         const result = try flitz.FileChooser.ask("Save the calendar", .{ .kind = .save, .name = "planner.ics", .filters = filters }) orelse return;
         defer result.deinit();
-        const events = try app.gpa.alloc(flitz.ics.Event, p.list.items.len);
+        const events = try app.gpa.alloc(calendar.ics.Event, p.list.items.len);
         defer app.gpa.free(events);
         for (events, p.list.items) |*e, a| e.* = a.event;
         var out: std.Io.Writer.Allocating = .init(app.gpa);
         defer out.deinit();
-        flitz.ics.write(app.gpa, app.io, &out.writer, events, .{ .name = "Planner" }) catch return error.OutOfMemory;
+        calendar.ics.write(app.gpa, app.io, &out.writer, events, .{ .name = "Planner" }) catch return error.OutOfMemory;
         std.Io.Dir.cwd().writeFile(app.io, .{ .sub_path = result.path(), .data = out.written() }) catch |err|
             return flitz.dialog.alert("{s} cannot be written: {s}", .{ result.path(), @errorName(err) });
     }
@@ -236,7 +237,7 @@ const Plan = struct {
             e.start.date = day;
         }
         var now: ?usize = i;
-        switch (try flitz.AppointmentForm.ask(p.arena, "Appointment", e, p.zones, .{ .can_remove = true })) {
+        switch (try calendar.AppointmentForm.ask(p.arena, "Appointment", e, p.zones, .{ .can_remove = true })) {
             .canceled => return,
             .remove => {
                 if (only) |day| try p.leaveOut(&p.list.items[i].event, day) else _ = p.list.orderedRemove(i);
@@ -254,7 +255,7 @@ const Plan = struct {
         p.planner.setCurrent(now);
     }
     /// Instead of the one of this day. It has the same uid, and says which one it was.
-    fn single(e: flitz.ics.Event, day: Date) flitz.ics.Event {
+    fn single(e: calendar.ics.Event, day: Date) calendar.ics.Event {
         var one = e;
         one.occurrence = .{ .date = day, .time = e.start.time };
         one.repeat = null;
@@ -354,7 +355,7 @@ const Plan = struct {
 pub fn main(process: std.process.Init) !void {
     try common.init(process);
     defer flitz.deinit();
-    var zones: flitz.ZoneList = .init(process.gpa, process.io);
+    var zones: calendar.ZoneList = .init(process.gpa, process.io);
     defer zones.deinit();
     if (!common.isPicture()) _ = try zones.addSystem();
     // For systems without a list. Those that are there already stay as they are.
@@ -405,7 +406,7 @@ pub fn main(process: std.process.Init) !void {
     try plan.put(0, 13, 0, 45, "Lunch with Kim", 2);
     try plan.put(1, 10, 0, 150, "Workshop on layouts and the metrics of fonts", 0);
     try plan.put(0, 8, 30, 15, "Stand-up", 3);
-    plan.newest().repeat = .{ .every = .week, .weekdays = flitz.Repeat.workdays };
+    plan.newest().repeat = .{ .every = .week, .weekdays = calendar.Repeat.workdays };
     try plan.put(2, 11, 0, 120, "Dentist", 2);
     try plan.put(3, 14, 0, 90, "Review", 1);
     try plan.put(3, 14, 0, 30, "Backup", 3);

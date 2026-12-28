@@ -218,9 +218,12 @@ fn create(text: []const u8, source: Source, p: *Problem) Error!*Theme {
 
 fn findSection(t: *Theme, name: []const u8, p: *Problem) Error!Section {
     if (std.mem.eql(u8, name, "Popup")) return .popup;
-    const style = for (styles) |s| {
-        if (std.mem.eql(u8, s.name, name)) break s.style;
-    } else return fail(p, "there are no widgets called {s}", .{name});
+    const style = search: {
+        for ([_][]const Named{ styles, more_styles }) |list| for (list) |s| {
+            if (std.mem.eql(u8, s.name, name)) break :search s.style;
+        };
+        return fail(p, "there are no widgets called {s}", .{name});
+    };
     for (t.changes.items, 0..) |c, i| if (c.style == style) return .{ .style = i };
     try t.changes.append(t.arena.allocator(), .{ .style = style, .new = .{} });
     return .{ .style = t.changes.items.len - 1 };
@@ -324,53 +327,60 @@ const built_in = .{
 
 // The styles
 
-const Named = struct { name: []const u8, style: *Style };
+pub const Named = struct { name: []const u8, style: *Style };
+
+/// Those of widgets that are not in flitz itself. Set it before reading a theme. For more than one list:
+/// flitz_calendar.styles ++ own_styles.
+pub var more_styles: []const Named = &.{};
 
 /// Has a style called "default", which is for all, and those that belong to a kind of widget, such as
 /// "Button" for Button.default_style and "Button.check" for Button.check_style.
-pub const styles: []const Named = list: {
-    var out: []const Named = &.{.{ .name = "default", .style = &Style.default }};
-    for (kinds) |k| {
-        for (styleNames(k[1])) |decl| {
-            const what = decl[0 .. decl.len - "_style".len];
-            out = out ++ .{Named{ .name = if (std.mem.eql(u8, what, "default")) k[0] else k[0] ++ "." ++ what, .style = &@field(k[1], decl) }};
-        }
-    }
-    break :list out;
-};
+pub const styles: []const Named = [_]Named{.{ .name = "default", .style = &Style.default }} ++ stylesOf(&kinds);
 
-const Kind = struct { []const u8, type };
+/// The same for other widgets, with a name for each, such as .{ "Planner", Planner }. For more_styles.
+pub fn stylesOf(comptime all: []const Kind) []const Named {
+    comptime {
+        var out: []const Named = &.{};
+        for (all) |k| {
+            for (styleNames(k[1])) |decl| {
+                const what = decl[0 .. decl.len - "_style".len];
+                out = out ++ .{Named{ .name = if (std.mem.eql(u8, what, "default")) k[0] else k[0] ++ "." ++ what, .style = &@field(k[1], decl) }};
+            }
+        }
+        return out;
+    }
+}
+
+pub const Kind = struct { []const u8, type };
 const kinds = [_]Kind{
-    .{ "AnsiWidget", @import("AnsiWidget.zig") },           .{ "BarGroup", @import("BarGroup.zig") },
-    .{ "Browser", @import("Browser.zig") },                 .{ "Button", @import("Button.zig") },
-    .{ "Calendar", @import("Calendar.zig") },               .{ "DateInput", @import("DateInput.zig") },
-    .{ "Clock", @import("Clock.zig") },                     .{ "ColorChooser", @import("ColorChooser.zig") },
-    .{ "ColorInput", @import("ColorInput.zig") },           .{ "RangeSlider", @import("RangeSlider.zig") },
-    .{ "ColorMap", @import("ColorMap.zig") },               .{ "ComboBox", @import("ComboBox.zig") },
-    .{ "Dial", @import("Dial.zig") },                       .{ "dialog", @import("dialog.zig") },
-    .{ "ToolBar", @import("ToolBar.zig") },                 .{ "MessageBar", @import("MessageBar.zig") },
-    .{ "FindBar", @import("FindBar.zig") },                 .{ "ShortcutInput", @import("ShortcutInput.zig") },
-    .{ "FileInput", @import("FileInput.zig") },             .{ "FilePreview", @import("FilePreview.zig") },
-    .{ "GpuView", @import("GpuView.zig") },                 .{ "Group", @import("Group.zig") },
-    .{ "HelpView", @import("HelpView.zig") },               .{ "Input", @import("Input.zig") },
-    .{ "Item", @import("items.zig") },                      .{ "Label", @import("Label.zig") },
-    .{ "Menu", @import("Menu.zig") },                       .{ "PathBar", @import("PathBar.zig") },
-    .{ "Planner", @import("Planner.zig") },                 .{ "Popover", @import("Popover.zig") },
-    .{ "Picture", @import("Picture.zig") },                 .{ "ProgressBar", @import("ProgressBar.zig") },
-    .{ "Scrollbar", @import("Scrollbar.zig") },             .{ "SectionGroup", @import("SectionGroup.zig") },
-    .{ "Slider", @import("Slider.zig") },                   .{ "StatusBar", @import("StatusBar.zig") },
-    .{ "TabGroup", @import("TabGroup.zig") },               .{ "Table", @import("Table.zig") },
-    .{ "Suggestions", @import("Suggestions.zig") },         .{ "TextDisplay", @import("TextDisplay.zig") },
-    .{ "ThumbWheel", @import("ThumbWheel.zig") },           .{ "TimeInput", @import("TimeInput.zig") },
-    .{ "Tooltip", @import("Tooltip.zig") },                 .{ "ValueInput", @import("ValueInput.zig") },
-    .{ "ValueOutput", @import("ValueOutput.zig") },         .{ "ValueSlider", @import("ValueSlider.zig") },
-    .{ "Window", @import("Window.zig") },                   .{ "Chart", @import("Chart.zig") },
-    .{ "PropertyList", @import("PropertyList.zig") },       .{ "SplitButton", @import("SplitButton.zig") },
-    .{ "TagInput", @import("TagInput.zig") },               .{ "ChoiceBar", @import("ChoiceBar.zig") },
-    .{ "PictureView", @import("PictureView.zig") },         .{ "IconView", @import("IconView.zig") },
-    .{ "CommandFinder", @import("CommandFinder.zig") },     .{ "Meter", @import("Meter.zig") },
-    .{ "ZoneInput", @import("ZoneInput.zig") },             .{ "RepeatInput", @import("RepeatInput.zig") },
-    .{ "AppointmentForm", @import("AppointmentForm.zig") },
+    .{ "AnsiWidget", @import("AnsiWidget.zig") },     .{ "BarGroup", @import("BarGroup.zig") },
+    .{ "Browser", @import("Browser.zig") },           .{ "Button", @import("Button.zig") },
+    .{ "Calendar", @import("Calendar.zig") },         .{ "DateInput", @import("DateInput.zig") },
+    .{ "Clock", @import("Clock.zig") },               .{ "ColorChooser", @import("ColorChooser.zig") },
+    .{ "ColorInput", @import("ColorInput.zig") },     .{ "RangeSlider", @import("RangeSlider.zig") },
+    .{ "ColorMap", @import("ColorMap.zig") },         .{ "ComboBox", @import("ComboBox.zig") },
+    .{ "Dial", @import("Dial.zig") },                 .{ "dialog", @import("dialog.zig") },
+    .{ "ToolBar", @import("ToolBar.zig") },           .{ "MessageBar", @import("MessageBar.zig") },
+    .{ "FindBar", @import("FindBar.zig") },           .{ "ShortcutInput", @import("ShortcutInput.zig") },
+    .{ "FileInput", @import("FileInput.zig") },       .{ "FilePreview", @import("FilePreview.zig") },
+    .{ "GpuView", @import("GpuView.zig") },           .{ "Group", @import("Group.zig") },
+    .{ "HelpView", @import("HelpView.zig") },         .{ "Input", @import("Input.zig") },
+    .{ "Item", @import("items.zig") },                .{ "Label", @import("Label.zig") },
+    .{ "Menu", @import("Menu.zig") },                 .{ "PathBar", @import("PathBar.zig") },
+    .{ "Popover", @import("Popover.zig") },           .{ "Picture", @import("Picture.zig") },
+    .{ "ProgressBar", @import("ProgressBar.zig") },   .{ "Scrollbar", @import("Scrollbar.zig") },
+    .{ "SectionGroup", @import("SectionGroup.zig") }, .{ "Slider", @import("Slider.zig") },
+    .{ "StatusBar", @import("StatusBar.zig") },       .{ "TabGroup", @import("TabGroup.zig") },
+    .{ "Table", @import("Table.zig") },               .{ "Suggestions", @import("Suggestions.zig") },
+    .{ "TextDisplay", @import("TextDisplay.zig") },   .{ "ThumbWheel", @import("ThumbWheel.zig") },
+    .{ "TimeInput", @import("TimeInput.zig") },       .{ "Tooltip", @import("Tooltip.zig") },
+    .{ "ValueInput", @import("ValueInput.zig") },     .{ "ValueOutput", @import("ValueOutput.zig") },
+    .{ "ValueSlider", @import("ValueSlider.zig") },   .{ "Window", @import("Window.zig") },
+    .{ "Chart", @import("Chart.zig") },               .{ "PropertyList", @import("PropertyList.zig") },
+    .{ "SplitButton", @import("SplitButton.zig") },   .{ "TagInput", @import("TagInput.zig") },
+    .{ "ChoiceBar", @import("ChoiceBar.zig") },       .{ "PictureView", @import("PictureView.zig") },
+    .{ "IconView", @import("IconView.zig") },         .{ "CommandFinder", @import("CommandFinder.zig") },
+    .{ "Meter", @import("Meter.zig") },
 };
 
 /// The declarations of a type that are styles.

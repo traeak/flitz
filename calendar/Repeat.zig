@@ -7,7 +7,8 @@
 //! here, as it is that of whatever happens.
 
 const std = @import("std");
-const Date = @import("Date.zig");
+const flitz = @import("flitz");
+const Date = flitz.Date;
 const Repeat = @This();
 
 pub const Every = enum { day, week, month, year };

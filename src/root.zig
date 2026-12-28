@@ -89,19 +89,6 @@ pub const Date = @import("Date.zig");
 pub const Calendar = @import("Calendar.zig");
 pub const DateInput = @import("DateInput.zig");
 pub const Time = @import("Time.zig");
-/// A date and a time.
-pub const Moment = @import("Moment.zig");
-/// A time zone.
-pub const Zone = @import("Zone.zig");
-/// The time zones that a user can choose from, and a field for that.
-pub const ZoneList = @import("ZoneList.zig");
-pub const ZoneInput = @import("ZoneInput.zig");
-/// On which days something happens again.
-pub const Repeat = @import("Repeat.zig");
-pub const RepeatInput = @import("RepeatInput.zig");
-pub const AppointmentForm = @import("AppointmentForm.zig");
-/// Days with their hours, and what is to happen in them.
-pub const Planner = @import("Planner.zig");
 pub const TimeInput = @import("TimeInput.zig");
 /// A list below an Input that changes while the user types.
 pub const Suggestions = @import("Suggestions.zig");
@@ -127,6 +114,7 @@ pub const Tooltip = @import("Tooltip.zig");
 pub const Item = @import("items.zig").Item;
 pub const Submenu = @import("items.zig").Submenu;
 pub const Divider = @import("items.zig").Divider;
+pub const drawArrow = @import("items.zig").drawArrow;
 
 pub const Style = @import("Style.zig");
 pub const Theme = @import("Theme.zig");
@@ -153,8 +141,6 @@ pub const Canvas = @import("Canvas.zig");
 pub const Line = Canvas.Line;
 pub const Surface = @import("Surface.zig");
 pub const png = @import("png.zig");
-/// Calendar files.
-pub const ics = @import("ics.zig");
 /// For the frames of a GIF.
 pub const gif = @import("gif.zig");
 /// Reads PNG, GIF, JPEG, BMP, PNM, XPM and XBM.
@@ -167,6 +153,8 @@ pub const Cursor = platform.Cursor;
 /// For a mouse pointer of the program's own.
 pub const CursorPicture = platform.CursorPicture;
 pub const Headless = @import("Headless.zig");
+/// Only in tests, also those of modules that use flitz.
+pub const testing = if (@import("builtin").is_test) @import("test_helpers.zig") else struct {};
 
 test {
     @import("std").testing.refAllDecls(@This());

@@ -16,27 +16,28 @@
 //! day on, without the days that have nothing.
 
 const std = @import("std");
-const app = @import("app.zig");
-const Event = @import("event.zig").Event;
-const Calendar = @import("Calendar.zig");
-const Canvas = @import("Canvas.zig");
-const Color = @import("color.zig").Color;
-const Date = @import("Date.zig");
-const Group = @import("Group.zig");
-const Input = @import("Input.zig");
+const flitz = @import("flitz");
+const app = flitz.app;
+const Event = flitz.Event;
+const Calendar = flitz.Calendar;
+const Canvas = flitz.Canvas;
+const Color = flitz.Color;
+const Date = flitz.Date;
+const Group = flitz.Group;
+const Input = flitz.Input;
 const Moment = @import("Moment.zig");
 const Repeat = @import("Repeat.zig");
-const ScrollArea = @import("ScrollArea.zig");
-const Scrollbar = @import("Scrollbar.zig");
-const Style = @import("Style.zig");
-const Time = @import("Time.zig");
-const Tooltip = @import("Tooltip.zig");
-const Widget = @import("Widget.zig");
+const ScrollArea = flitz.ScrollArea;
+const Scrollbar = flitz.Scrollbar;
+const Style = flitz.Style;
+const Time = flitz.Time;
+const Tooltip = flitz.Tooltip;
+const Widget = flitz.Widget;
 const Zone = @import("Zone.zig");
-const boxes = @import("boxes.zig");
-const label_text = @import("label.zig");
-const platform = @import("platform.zig");
-const Rectangle = @import("geometry.zig").Rectangle;
+const boxes = flitz.boxes;
+const label_text = flitz.label;
+const platform = flitz.platform;
+const Rectangle = flitz.Rectangle;
 const Planner = @This();
 
 const Error = Widget.Error;
@@ -2173,7 +2174,7 @@ fn drawRows(p: *Planner, c: *Canvas) Error!void {
     if (p.canFold()) {
         c.color = w.style.get(.label_color).contrast(button);
         const h = p.sizes.row;
-        try @import("items.zig").drawArrow(c, .init(side.x, side.bottom() - h, side.w, h), if (p.all_rows) .up else .down);
+        try flitz.drawArrow(c, .init(side.x, side.bottom() - h, side.w, h), if (p.all_rows) .up else .down);
     }
     if (p.shown_rows < p.rows) {
         column = 0;
@@ -2259,7 +2260,7 @@ fn drawPiece(p: *Planner, c: *Canvas, piece: Piece, e: Entry, span: ?Span, is_fa
 
 /// For names with words that are too long for a line. Those end with three dots, instead of being cut off. Returns the height
 /// of the lines.
-fn drawWords(p: *const Planner, c: *Canvas, name: []const u8, r: Rectangle, sides: @import("flags.zig").Flags) Error!i32 {
+fn drawWords(p: *const Planner, c: *Canvas, name: []const u8, r: Rectangle, sides: flitz.Flags) Error!i32 {
     var y = r.y;
     var rest = std.mem.trim(u8, name, " \n");
     while (0 < rest.len and y + p.sizes.line <= r.bottom()) : (y += p.sizes.line) {
