@@ -23585,3 +23585,151 @@ test "what widgets with a field have in common" {
     try expect(number.input.widget.isFocused());
     try expectEqual(1, app.windows.items.len);
 }
+
+/// A name that can be changed in place, of which only the left half is seen.
+const NameTag = struct {
+    group: flitz.Group,
+    editor: ?*flitz.Input = null,
+    changing: ?u32 = null,
+    given: u32 = 0,
+    keys: u32 = 0,
+    then: enum { take, refuse, close } = .take,
+
+    const Editing = flitz.in_place.Of(NameTag, "changing", .{ .give = give });
+    const vtable: flitz.Widget.VTable = .{ .draw = draw, .handle = handle, .layout = arrange, .destroy = destroy };
+    const view: flitz.Rectangle = .sized(50, 24);
+
+    fn create(parent: *flitz.Group, rect: flitz.Rectangle) !*NameTag {
+        const t = try app.gpa.create(NameTag);
+        t.* = .{ .group = .init(&vtable, rect, "") };
+        t.group.widget.flags.click_to_focus = true;
+        errdefer t.group.widget.destroy();
+        try parent.add(&t.group.widget);
+        return t;
+    }
+    fn from(w: *flitz.Widget) *NameTag {
+        return @alignCast(@fieldParentPtr("group", w.asGroup().?));
+    }
+    fn destroy(w: *flitz.Widget) void {
+        const t = from(w);
+        t.group.deinit();
+        app.gpa.destroy(t);
+    }
+    fn start(t: *NameTag) !void {
+        const i = try Editing.make(t, &flitz.Input.default_style);
+        try i.setText("name");
+        t.changing = 1;
+        i.widget.show();
+        t.group.widget.relayout();
+        Editing.focus(t);
+        try app.check();
+    }
+    fn give(t: *NameTag, _: []const u8) flitz.Widget.Error!bool {
+        t.given += 1;
+        if (t.then == .close) Editing.close(t);
+        return t.then == .take;
+    }
+    fn arrange(w: *flitz.Widget) !void {
+        try flitz.Widget.layoutDefault(w);
+        const t = from(w);
+        if (t.editor) |i| flitz.in_place.place(i, .sized(w.rect.w, w.rect.h));
+        try t.group.layoutChildren();
+    }
+    fn draw(w: *flitz.Widget, c: *flitz.Canvas) !void {
+        if (w.damage.own()) try w.drawBox(c);
+        try flitz.in_place.draw(from(w).editor, c, view, w.damage.own());
+    }
+    fn handle(w: *flitz.Widget, e: flitz.Event) bool {
+        const t = from(w);
+        switch (e) {
+            .focus => Editing.focus(t),
+            .push => if (Editing.atMouse(t, view)) |i| return i.send(e),
+            .key => t.keys += 1,
+            else => return flitz.Widget.handleDefault(w, e),
+        }
+        return e != .key;
+    }
+};
+
+test "changing a name in place" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
+    defer window.destroy();
+    const t: *NameTag = try .create(&window.group, .init(10, 10, 100, 24));
+    const other: *flitz.Input = try .create(&window.group, .init(10, 50, 100, 24), "");
+    try window.show();
+    try app.check();
+    const plain = try testing.allocator.dupe(u32, window.surface.pixels);
+    defer testing.allocator.free(plain);
+    // Nothing happens before the first use.
+    try expect(try NameTag.Editing.stop(t, true));
+    NameTag.Editing.focus(t);
+    try expect(t.editor == null and NameTag.Editing.atMouse(t, NameTag.view) == null);
+
+    // It ends when the focus goes elsewhere, also if nothing was typed.
+    try t.start();
+    const i = t.editor.?;
+    try expect(i.widget.isFocused() and !i.widget.flags.tab_to_focus);
+    try expect(try flitz.in_place.widthFor(i) < 100 and 24 < try flitz.in_place.widthFor(i));
+    // It is only drawn in the part that is seen.
+    for (plain, window.surface.pixels, 0..) |old, new, n| {
+        const x = n % 200;
+        if (60 <= x) try expectEqual(old, new);
+    }
+    try expect(!std.mem.eql(u32, plain, window.surface.pixels));
+    try s.headless.click(window, 30, 60);
+    try app.check();
+    try expect(t.changing == null and other.widget.isFocused() and !i.widget.visible());
+    try expectEqual(0, t.given);
+
+    // A click goes to the field only where that is seen.
+    try t.start();
+    i.select(0, 0);
+    try s.headless.click(window, 50, 20);
+    try app.check();
+    try expect(0 < i.cursor);
+    i.select(0, 0);
+    try s.headless.click(window, 90, 20);
+    try app.check();
+    try expectEqual(0, i.cursor);
+
+    // With a modifier the keys do not end it, and those that move the cursor stay in the field.
+    try t.start();
+    t.keys = 0;
+    try hold(&s, window, .enter, .{ .ctrl = true });
+    try hold(&s, window, .escape, .{ .alt = true });
+    try expect(t.changing != null);
+    t.keys = 0;
+    try press(&s, window, .page_down, "");
+    try expectEqual(0, t.keys);
+    try press(&s, window, .f5, "");
+    try expectEqual(1, t.keys);
+
+    // A text that is refused stays, and all of it is selected. Elsewhere it is offered again, and then lost.
+    t.then = .refuse;
+    i.select(4, 4);
+    try typeText(&s, window, "s");
+    try press(&s, window, .enter, "");
+    try expect(t.changing != null and i.widget.isFocused());
+    try expectText("names", i.selected());
+    try s.headless.click(window, 30, 60);
+    try app.check();
+    try expect(t.changing == null and other.widget.isFocused());
+    try expectEqual(2, t.given);
+    // It may be closed meanwhile.
+    t.then = .close;
+    try t.start();
+    try typeText(&s, window, "s");
+    try expect(try NameTag.Editing.stop(t, true));
+    try expect(t.changing == null and t.group.widget.isFocused());
+    try expectEqual(3, t.given);
+
+    // Its text is arranged again if it is moved.
+    try app.check();
+    flitz.in_place.place(i, i.widget.rect);
+    try expect(!i.widget.layout_damage.any());
+    flitz.in_place.place(i, .sized(40, 24));
+    try expect(i.widget.layout_damage.any());
+}

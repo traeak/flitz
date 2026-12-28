@@ -27,6 +27,7 @@ const ScrollArea = @import("ScrollArea.zig");
 const Scrollbar = @import("Scrollbar.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
+const in_place = @import("in_place.zig");
 const boxes = @import("boxes.zig");
 const files = @import("files.zig");
 const label_text = @import("label.zig");
@@ -34,6 +35,7 @@ const walk = @import("walk.zig");
 const row_lists = @import("row_lists.zig");
 const RowList = row_lists.RowList;
 const Table = @This();
+const Editing = in_place.Of(Table, "editing", .{ .give = giveText, .key = handleEditorKey });
 
 const Error = Widget.Error;
 
@@ -332,7 +334,7 @@ fn destroy(w: *Widget) void {
 
 /// Nothing is selected after this.
 pub fn setSource(t: *Table, source: ?Source) Error!void {
-    t.closeEditor();
+    Editing.close(t);
     const same = if (t.source) |old| if (source) |new| old.context == new.context and old.vtable == new.vtable else false else false;
     if (!same) try t.retirePool();
     t.source = source;
@@ -348,7 +350,7 @@ pub fn setSource(t: *Table, source: ?Source) Error!void {
 /// there still is a row with its number.
 pub fn rowsChanged(t: *Table) Error!void {
     const n = if (t.source) |s| s.vtable.rows(s.context) else 0;
-    if (t.editing) |e| if (n <= e.row) t.closeEditor();
+    if (t.editing) |e| if (n <= e.row) Editing.close(t);
     for (t.pool.items) |*p| p.is_filled = false;
     try t.selection.resize(app.gpa, n, false);
     t.setCount(n);
@@ -406,7 +408,7 @@ pub fn rowsRemoved(t: *Table, at: usize, n: usize) Error!void {
     if (knows_heights) t.own_heights.replaceRangeAssumeCapacity(start, gone, &.{});
     if (t.editing) |*e| if (start + gone <= e.row) {
         e.row -= gone;
-    } else if (start <= e.row) t.closeEditor();
+    } else if (start <= e.row) Editing.close(t);
     for (t.pool.items) |*p| if (p.row) |*row| if (start + gone <= row.*) {
         row.* -= gone;
     } else if (start <= row.*) {
@@ -728,7 +730,7 @@ fn show(t: *Table, m: walk.Mark) void {
 
 /// Replaces all columns, also the widths that the user has chosen. Copies the labels.
 pub fn setColumns(t: *Table, columns: []const Column) Error!void {
-    t.closeEditor();
+    Editing.close(t);
     const looks = try app.gpa.alloc(Look, columns.len);
     errdefer app.gpa.free(looks);
     const plain = try app.gpa.alloc(Columns.Column, columns.len);
@@ -782,7 +784,7 @@ pub fn setSorted(t: *Table, sorted: ?Sorted) void {
 fn headerClicked(w: *Widget, data: ?*anyopaque) void {
     const t: *Table = @ptrCast(@alignCast(data.?));
     // The rows may be sorted now. Headers do not take the focus, so it could still be open.
-    t.leaveEditor() catch |err| return app.fail(err);
+    Editing.leave(t) catch |err| return app.fail(err);
     t.chosen_column = t.heads.indexOf(w) orelse return;
     if (t.sorts or t.looks[t.chosen_column].sort != .none) {
         const again = if (t.sorted) |s| s.column == t.chosen_column and !s.descending else false;
@@ -809,7 +811,7 @@ pub fn startEdit(t: *Table, row: usize, column: usize) Error!bool {
     if (t.heightOf(row) == 0 or !w.reallyActive()) return false;
     const cell = try s.vtable.cell(s.context, row, column);
     if (cell.read_only) return false;
-    const i = try t.makeEditor();
+    const i = try Editing.make(t, &editor_style);
     const text = cell.edit_text orelse cell.text;
     i.kind = if (std.mem.indexOfScalar(u8, text, '\n') != null) .multiline else .normal;
     i.accepts = t.looks[column].accepts;
@@ -821,89 +823,28 @@ pub fn startEdit(t: *Table, row: usize, column: usize) Error!bool {
     t.showCell(m, column);
     i.widget.show();
     w.relayout();
-    if (i.widget.takeFocus()) app.setPendingCallback(&i.widget);
+    Editing.focus(t);
     return true;
 }
 
 /// Closes the field, after giving a changed text to the source if it is to be kept. False if the source
 /// did not take it; then the field stays open. True if nothing was being edited.
 pub fn stopEdit(t: *Table, keep: bool) Error!bool {
-    const place = t.editing orelse return true;
-    const i = t.editor.?;
-    if (keep and i.widget.flags.changed) if (t.source) |s| if (s.vtable.edit) |edit| {
-        _ = app.cancelPendingCallback(&i.widget);
-        const text = try app.gpa.dupe(u8, i.text());
-        defer app.gpa.free(text);
-        if (!try edit(s.context, place.row, place.column, text)) {
-            if (t.editing == null) return true;
-            i.select(i.text().len, 0);
-            if (i.widget.isFocused()) app.setPendingCallback(&i.widget);
-            return false;
-        }
-        t.group.widget.redraw();
-    };
-    t.closeEditor();
+    return Editing.stop(t, keep);
+}
+
+fn giveText(t: *Table, text: []const u8) Error!bool {
+    const s = t.source orelse return true;
+    const edit = s.vtable.edit orelse return true;
+    const place = t.editing.?;
+    if (!try edit(s.context, place.row, place.column, text)) return false;
+    t.group.widget.redraw();
     return true;
 }
 
-/// The user does something else. What the source does not take is lost.
-fn leaveEditor(t: *Table) Error!void {
-    if (!try t.stopEdit(true)) t.closeEditor();
-}
-
-fn closeEditor(t: *Table) void {
-    if (t.editing == null) return;
-    t.editing = null;
-    const w = &t.editor.?.widget;
-    _ = app.cancelPendingCallback(w);
-    if (app.focus() == w) app.setFocus(&t.group.widget);
-    w.hide();
-    t.group.widget.redraw();
-}
-
-fn makeEditor(t: *Table) Error!*Input {
-    if (t.editor) |i| return i;
-    const i: *Input = try .create(&t.group, .{}, "");
-    i.widget.vtable = &editor_vtable;
-    i.widget.style = &editor_style;
-    i.widget.flags.tab_to_focus = false;
-    i.widget.when = .{ .release = true };
-    i.widget.setCallback(editorLeft, t);
-    i.widget.flags.invisible = true;
-    t.editor = i;
-    return i;
-}
-
-/// The focus has gone somewhere else.
-fn editorLeft(_: *Widget, data: ?*anyopaque) void {
-    const t: *Table = @ptrCast(@alignCast(data.?));
-    // The user has gone to another program, and may come back.
-    if (app.focus() == null) return;
-    t.leaveEditor() catch |err| app.fail(err);
-}
-
-const editor_vtable: Widget.VTable = v: {
-    var v = Input.vtable;
-    v.handle = handleEditor;
-    break :v v;
-};
-
-fn handleEditor(w: *Widget, e: Event) bool {
-    if (e == .key) if (from(&w.parent.?.widget).handleEditorKey() catch |err| {
-        app.fail(err);
-        return true;
-    }) return true;
-    const used = Input.vtable.handle(w, e);
-    // Or else the arrows would go on to the next widget.
-    return used or (e == .key and switch (app.current.key) {
-        .up, .down, .left, .right, .home, .end, .page_up, .page_down => true,
-        else => false,
-    });
-}
-
-/// The keys that leave the cell.
+/// The keys that go to other cells, or make a new line.
 fn handleEditorKey(t: *Table) Error!bool {
-    const place = t.editing orelse return false;
+    const place = t.editing.?;
     const m = app.current.modifiers;
     const key = app.current.key;
     const several_lines = t.editor.?.kind == .multiline;
@@ -915,8 +856,6 @@ fn handleEditorKey(t: *Table) Error!bool {
         return true;
     }
     switch (key) {
-        .escape => t.closeEditor(),
-        .enter, .keypad_enter => _ = try t.stopEdit(true),
         .tab => try t.editNext(m.shift),
         .up, .down => {
             if (several_lines) return false;
@@ -980,19 +919,14 @@ fn showCell(t: *Table, m: walk.Mark, column: usize) void {
 
 fn placeEditor(t: *Table) void {
     const e = t.editing orelse return;
-    const w = &t.editor.?.widget;
-    const m = t.find(e.row) orelse return t.closeEditor();
+    const m = t.find(e.row) orelse return Editing.close(t);
     const r = t.cellRect(m, e.column);
-    if (r.h == 0) return t.closeEditor();
-    if (r.eql(w.rect)) return;
-    w.rect = r;
-    w.layout_damage.contents = true;
+    if (r.h == 0) return Editing.close(t);
+    in_place.place(t.editor.?, r);
 }
 
 fn editorAtMouse(t: *const Table) ?*Widget {
-    if (t.editing == null or !Widget.eventInside(t.area.view)) return null;
-    const w = &t.editor.?.widget;
-    return if (Widget.eventInside(w.rect)) w else null;
+    return Editing.atMouse(t, t.area.view);
 }
 
 // Widgets
@@ -1520,7 +1454,7 @@ fn handleEvent(t: *Table, e: Event) app.Error!bool {
         .focus, .unfocus => {
             w.redraw();
             // The window has got the keyboard back.
-            if (e == .focus and t.editing != null) if (t.editor.?.widget.takeFocus()) app.setPendingCallback(&t.editor.?.widget);
+            if (e == .focus) Editing.focus(t);
             return true;
         },
         .focus_change => return true,
@@ -1549,7 +1483,7 @@ fn handleEvent(t: *Table, e: Event) app.Error!bool {
             }
             if (!Widget.eventInside(t.area.view)) return t.area.send(e);
             // Before the click selects something, as this may change the rows.
-            try t.leaveEditor();
+            try Editing.leave(t);
             if (try t.pushWidget()) return true;
             t.pushed();
             return true;
@@ -1613,7 +1547,7 @@ fn handleEvent(t: *Table, e: Event) app.Error!bool {
         },
         .show, .hide, .activate, .deactivate => {
             if (e == .hide or e == .deactivate) {
-                try t.leaveEditor();
+                try Editing.leave(t);
                 if (t.push == .move) t.stopMoving();
             }
             return Group.handleWidget(w, e);
@@ -1947,12 +1881,7 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
         if (p.widget.visible()) try t.drawRows(c);
         p.widget.damage = .{};
     }
-    if (t.editor) |i| {
-        try c.pushClip(t.area.view);
-        defer c.popClip();
-        if (own) i.widget.damage = .{ .all = true, .expose = true };
-        if (i.widget.damage.any()) try Group.drawChild(&i.widget, c);
-    }
+    try in_place.draw(t.editor, c, t.area.view, own);
     try t.heads.draw(c, &t.area, w, own);
     try t.area.draw(c, own);
 }

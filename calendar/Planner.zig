@@ -33,12 +33,14 @@ const Style = flitz.Style;
 const Time = flitz.Time;
 const Tooltip = flitz.Tooltip;
 const Widget = flitz.Widget;
+const in_place = flitz.in_place;
 const Zone = @import("Zone.zig");
 const boxes = flitz.boxes;
 const label_text = flitz.label;
 const platform = flitz.platform;
 const Rectangle = flitz.Rectangle;
 const Planner = @This();
+const Editing = in_place.Of(Planner, "renaming", .{ .give = giveName });
 
 const Error = Widget.Error;
 
@@ -356,7 +358,7 @@ fn destroy(w: *Widget) void {
 
 /// The source has to stay valid as long as it is used.
 pub fn setSource(p: *Planner, source: ?Source) void {
-    p.closeEditor();
+    Editing.close(p);
     p.source = source;
     p.current = null;
     p.occurrence = null;
@@ -1158,10 +1160,10 @@ pub fn startRename(p: *Planner, entry: usize) Error!bool {
     if (s.vtable.rename == null or !w.reallyActive()) return false;
     const e = try p.entryAt(entry) orelse return false;
     if (e.read_only) return false;
-    const i = try p.makeEditor();
+    const i = try Editing.make(p, &editor_style);
     try i.setText(e.name);
     // With some room for typing.
-    p.editor_width = (try i.widget.measure()).h + @as(i32, @intFromFloat(@ceil(try app.fonts.width(i.widget.style.get(.text_font), i.widget.style.get(.text_size), i.text()))));
+    p.editor_width = try in_place.widthFor(i);
     p.setCurrent(entry);
     try p.layoutNow();
     p.show(entry);
@@ -1170,7 +1172,7 @@ pub fn startRename(p: *Planner, entry: usize) Error!bool {
     p.placeEditor();
     if (p.renaming == null) return false;
     i.widget.show();
-    if (i.widget.takeFocus()) app.setPendingCallback(&i.widget);
+    Editing.focus(p);
     // After that, as a key has moved the focus there, which selects all of it.
     i.select(i.text().len, 0);
     return true;
@@ -1179,96 +1181,22 @@ pub fn startRename(p: *Planner, entry: usize) Error!bool {
 /// Closes the field, after giving a changed name to the source if it is to be kept. False if the source did not take it; then
 /// the field stays open. True if nothing was being renamed.
 pub fn stopRename(p: *Planner, keep: bool) Error!bool {
-    const entry = p.renaming orelse return true;
-    const i = p.editor.?;
-    if (keep and i.widget.flags.changed) if (p.source) |s| if (s.vtable.rename) |rename| {
-        _ = app.cancelPendingCallback(&i.widget);
-        const text = try app.gpa.dupe(u8, i.text());
-        defer app.gpa.free(text);
-        if (!try rename(s.context, entry, text)) {
-            if (p.renaming == null) return true;
-            i.select(i.text().len, 0);
-            if (i.widget.isFocused()) app.setPendingCallback(&i.widget);
-            return false;
-        }
-        p.entriesChanged();
-    };
-    p.closeEditor();
-    return true;
+    return Editing.stop(p, keep);
 }
 
-/// The user does something else. What the source does not take is lost.
-fn leaveEditor(p: *Planner) Error!void {
-    if (!try p.stopRename(true)) p.closeEditor();
-}
-
-fn closeEditor(p: *Planner) void {
-    if (p.renaming == null) return;
-    p.renaming = null;
-    const w = &p.editor.?.widget;
-    _ = app.cancelPendingCallback(w);
-    if (app.focus() == w) app.setFocus(&p.group.widget);
-    w.hide();
-    p.group.widget.redraw();
-}
-
-fn makeEditor(p: *Planner) Error!*Input {
-    if (p.editor) |i| return i;
-    const i: *Input = try .create(&p.group, .{}, "");
-    i.widget.vtable = &editor_vtable;
-    i.widget.style = &editor_style;
-    i.widget.flags.tab_to_focus = false;
-    i.widget.when = .{ .release = true };
-    i.widget.setCallback(editorLeft, p);
-    i.widget.flags.invisible = true;
-    p.editor = i;
-    return i;
-}
-
-/// The focus has gone somewhere else.
-fn editorLeft(_: *Widget, data: ?*anyopaque) void {
-    const p: *Planner = @ptrCast(@alignCast(data.?));
-    // The user has gone to another program, and may come back.
-    if (app.focus() == null) return;
-    p.leaveEditor() catch |err| app.fail(err);
-}
-
-const editor_vtable: Widget.VTable = v: {
-    var v = Input.vtable;
-    v.handle = handleEditor;
-    break :v v;
-};
-
-fn handleEditor(w: *Widget, e: Event) bool {
-    if (e == .key) if (from(&w.parent.?.widget).handleEditorKey() catch |err| {
-        app.fail(err);
-        return true;
-    }) return true;
-    const used = Input.vtable.handle(w, e);
-    // Or else the arrows would go on to the next widget.
-    return used or (e == .key and switch (app.current.key) {
-        .up, .down, .left, .right, .home, .end, .page_up, .page_down => true,
-        else => false,
-    });
-}
-
-/// The keys that end it.
-fn handleEditorKey(p: *Planner) Error!bool {
-    const m = app.current.modifiers;
-    if (p.renaming == null or m.ctrl or m.alt or m.meta) return false;
-    switch (app.current.key) {
-        .escape => p.closeEditor(),
-        .enter, .keypad_enter => _ = try p.stopRename(true),
-        else => return false,
-    }
+fn giveName(p: *Planner, text: []const u8) Error!bool {
+    const s = p.source orelse return true;
+    const rename = s.vtable.rename orelse return true;
+    if (!try rename(s.context, p.renaming.?, text)) return false;
+    p.entriesChanged();
     return true;
 }
 
 /// Over the first line of the entry, and in the view if there is room for it.
 fn placeEditor(p: *Planner) void {
     const entry = p.renaming orelse return;
-    const piece = p.pieceOn(entry, p.occurrence) orelse return p.closeEditor();
-    if (p.isHidden(piece)) return p.closeEditor();
+    const piece = p.pieceOn(entry, p.occurrence) orelse return Editing.close(p);
+    if (p.isHidden(piece)) return Editing.close(p);
     var plate = p.rectOf(piece);
     // Beside the times.
     if (p.kind == .agenda) plate = Widget.placedIn(.init(plate.x + p.sizes.side, plate.y, plate.w - p.sizes.side, plate.h), plate);
@@ -1280,15 +1208,11 @@ fn placeEditor(p: *Planner) void {
     const wide = @min(@max(plate.w, p.editor_width), @max(1, view.w - p.sizes.side));
     const x = if (app.right_to_left) @max(view.x, plate.right() - wide) else @min(plate.x, view.right() - wide);
     const r: Rectangle = .init(x, plate.y, wide, p.sizes.line + 1000 - inside.h);
-    if (r.eql(w.rect)) return;
-    w.rect = r;
-    w.layout_damage.contents = true;
+    in_place.place(p.editor.?, r);
 }
 
 fn editorAtMouse(p: *const Planner) ?*Widget {
-    if (p.renaming == null or !Widget.eventInside(p.editor_view)) return null;
-    const w = &p.editor.?.widget;
-    return if (Widget.eventInside(w.rect)) w else null;
+    return Editing.atMouse(p, p.editor_view);
 }
 
 // Events
@@ -1307,7 +1231,7 @@ fn handleEvent(p: *Planner, e: Event) Error!bool {
         .focus, .unfocus => {
             w.redraw();
             // The window has got the keyboard back.
-            if (e == .focus and p.renaming != null) if (p.editor.?.widget.takeFocus()) app.setPendingCallback(&p.editor.?.widget);
+            if (e == .focus) Editing.focus(p);
             return true;
         },
         .dnd_drag => return if (p.editorAtMouse()) |i| i.send(e) else Widget.handleDefault(w, e),
@@ -1337,7 +1261,7 @@ fn handleEvent(p: *Planner, e: Event) Error!bool {
             if (p.editorAtMouse()) |i| return i.send(e);
             if (!Widget.eventInside(a.view) and !Widget.eventInside(p.rowsRect())) return a.send(e);
             // This may change the entries.
-            try p.leaveEditor();
+            try Editing.leave(p);
             try p.layoutNow();
             try p.pushed();
             return true;
@@ -1368,7 +1292,7 @@ fn handleEvent(p: *Planner, e: Event) Error!bool {
         .show, .hide, .activate, .deactivate => {
             if (e == .hide or e == .deactivate) {
                 if (p.push.isMoving()) p.stopMoving();
-                try p.leaveEditor();
+                try Editing.leave(p);
             }
             return Group.handleWidget(w, e);
         },
@@ -1842,12 +1766,7 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
         }
         if (0 < p.shown_rows and p.kind == .days) try p.drawRows(c);
     }
-    if (p.editor) |i| {
-        try c.pushClip(p.editor_view);
-        defer c.popClip();
-        if (own) i.widget.damage = .{ .all = true, .expose = true };
-        if (i.widget.damage.any()) try Group.drawChild(&i.widget, c);
-    }
+    try in_place.draw(p.editor, c, p.editor_view, own);
     try p.area.draw(c, own);
 }
 

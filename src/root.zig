@@ -90,6 +90,8 @@ pub const Calendar = @import("Calendar.zig");
 pub const DateInput = @import("DateInput.zig");
 /// For making widgets with a text field inside.
 pub const fields = @import("fields.zig");
+/// For changing names in place.
+pub const in_place = @import("in_place.zig");
 pub const Time = @import("Time.zig");
 pub const TimeInput = @import("TimeInput.zig");
 /// A list below an Input that changes while the user types.

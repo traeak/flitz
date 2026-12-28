@@ -27,6 +27,7 @@ const Style = @import("Style.zig");
 const Symbol = @import("Symbol.zig");
 const Tooltip = @import("Tooltip.zig");
 const Widget = @import("Widget.zig");
+const in_place = @import("in_place.zig");
 const boxes = @import("boxes.zig");
 const images = @import("image.zig");
 const label_text = @import("label.zig");
@@ -34,6 +35,7 @@ const row_lists = @import("row_lists.zig");
 const RowList = row_lists.RowList;
 const Rectangle = @import("geometry.zig").Rectangle;
 const IconView = @This();
+const Editing = in_place.Of(IconView, "renaming", .{ .give = giveName, .key = handleEditorKey });
 
 const Error = Widget.Error;
 
@@ -248,7 +250,7 @@ fn destroy(w: *Widget) void {
 
 /// Selects nothing. The source has to stay valid as long as it is used.
 pub fn setSource(v: *IconView, source: ?Source) Error!void {
-    v.closeEditor();
+    Editing.close(v);
     v.source = source;
     v.current = null;
     v.selection.unsetAll();
@@ -276,7 +278,7 @@ fn setCount(v: *IconView, n: usize) Error!void {
     if (v.wanted_in_view) |item| if (n <= item) {
         v.wanted_in_view = null;
     };
-    if (v.renaming) |item| if (n <= item) v.closeEditor();
+    if (v.renaming) |item| if (n <= item) Editing.close(v);
     v.anchor = null;
     v.group.widget.relayout();
     v.group.widget.redraw();
@@ -317,7 +319,7 @@ pub fn itemsRemoved(v: *IconView, at: usize, n: usize) Error!void {
     };
     if (v.renaming) |item| if (start + gone <= item) {
         v.renaming = item - gone;
-    } else if (start <= item) v.closeEditor();
+    } else if (start <= item) Editing.close(v);
     try v.setCount(old - gone);
 }
 
@@ -590,18 +592,18 @@ pub fn startRename(v: *IconView, item: usize) Error!bool {
     if (v.shown() <= item) return false;
     const known = try s.vtable.item(s.context, item);
     if (known.read_only) return false;
-    const i = try v.makeEditor();
+    const i = try Editing.make(v, &editor_style);
     try i.setText(known.name);
     var stem = @min(known.stem orelse known.name.len, known.name.len);
     // Not a part of a character.
     while (stem < known.name.len and known.name[stem] & 0xc0 == 0x80) stem += 1;
     // With some room for typing.
-    v.editor_width = (try i.widget.measure()).h + @as(i32, @intFromFloat(@ceil(try app.fonts.width(i.widget.style.get(.text_font), i.widget.style.get(.text_size), i.text()))));
+    v.editor_width = try in_place.widthFor(i);
     v.renaming = item;
     if (v.multiple) v.setCurrent(item) else _ = v.selectOnly(item);
     v.show(item);
     i.widget.show();
-    if (i.widget.takeFocus()) app.setPendingCallback(&i.widget);
+    Editing.focus(v);
     // After that, as a key has moved the focus there, which selects all of it.
     i.select(stem, 0);
     return true;
@@ -610,91 +612,22 @@ pub fn startRename(v: *IconView, item: usize) Error!bool {
 /// Closes the field, after giving a changed name to the source if it is to be kept. False if the source did not take it;
 /// then the field stays open. True if nothing was being renamed.
 pub fn stopRename(v: *IconView, keep: bool) Error!bool {
-    const item = v.renaming orelse return true;
-    const i = v.editor.?;
-    if (keep and i.widget.flags.changed) if (v.source) |s| if (s.vtable.rename) |rename| {
-        _ = app.cancelPendingCallback(&i.widget);
-        const text = try app.gpa.dupe(u8, i.text());
-        defer app.gpa.free(text);
-        if (!try rename(s.context, item, text)) {
-            if (v.renaming == null) return true;
-            i.select(i.text().len, 0);
-            if (i.widget.isFocused()) app.setPendingCallback(&i.widget);
-            return false;
-        }
-    };
-    v.closeEditor();
-    return true;
+    return Editing.stop(v, keep);
 }
 
-/// The user does something else. What the source does not take is lost.
-fn leaveEditor(v: *IconView) Error!void {
-    if (!try v.stopRename(true)) v.closeEditor();
+fn giveName(v: *IconView, text: []const u8) Error!bool {
+    const s = v.source orelse return true;
+    const rename = s.vtable.rename orelse return true;
+    return rename(s.context, v.renaming.?, text);
 }
 
-fn closeEditor(v: *IconView) void {
-    if (v.renaming == null) return;
-    v.renaming = null;
-    const w = &v.editor.?.widget;
-    _ = app.cancelPendingCallback(w);
-    if (app.focus() == w) app.setFocus(&v.group.widget);
-    w.hide();
-    v.group.widget.redraw();
-}
-
-fn makeEditor(v: *IconView) Error!*Input {
-    if (v.editor) |i| return i;
-    const i: *Input = try .create(&v.group, .{}, "");
-    i.widget.vtable = &editor_vtable;
-    i.widget.style = &editor_style;
-    i.widget.flags.tab_to_focus = false;
-    i.widget.when = .{ .release = true };
-    i.widget.setCallback(editorLeft, v);
-    i.widget.flags.invisible = true;
-    v.editor = i;
-    return i;
-}
-
-/// The focus has gone somewhere else.
-fn editorLeft(_: *Widget, data: ?*anyopaque) void {
-    const v: *IconView = @ptrCast(@alignCast(data.?));
-    // The user has gone to another program, and may come back.
-    if (app.focus() == null) return;
-    v.leaveEditor() catch |err| app.fail(err);
-}
-
-const editor_vtable: Widget.VTable = v: {
-    var v = Input.vtable;
-    v.handle = handleEditor;
-    break :v v;
-};
-
-fn handleEditor(w: *Widget, e: Event) bool {
-    if (e == .key) if (from(&w.parent.?.widget).handleEditorKey() catch |err| {
-        app.fail(err);
-        return true;
-    }) return true;
-    const used = Input.vtable.handle(w, e);
-    // Or else the arrows would go on to the next widget.
-    return used or (e == .key and switch (app.current.key) {
-        .up, .down, .left, .right, .home, .end, .page_up, .page_down => true,
-        else => false,
-    });
-}
-
-/// The keys that end it.
+/// Tab goes to other names. While the user types this one is seen.
 fn handleEditorKey(v: *IconView) Error!bool {
-    const item = v.renaming orelse return false;
     const m = app.current.modifiers;
     const key = app.current.key;
-    if (key != .escape and key != .none) v.show(item);
-    if (m.ctrl or m.alt or m.meta) return false;
-    switch (key) {
-        .escape => v.closeEditor(),
-        .enter, .keypad_enter => _ = try v.stopRename(true),
-        .tab => try v.renameNext(m.shift),
-        else => return false,
-    }
+    if (key != .escape and key != .none) v.show(v.renaming.?);
+    if (key != .tab or m.ctrl or m.alt or m.meta) return false;
+    try v.renameNext(m.shift);
     return true;
 }
 
@@ -722,7 +655,7 @@ fn renameNext(v: *IconView, back: bool) Error!void {
 /// Over the name, and in the view if there is room for it.
 fn placeEditor(v: *IconView) void {
     const item = v.renaming orelse return;
-    if (v.shown() <= item or v.sizes.line == 0) return v.closeEditor();
+    if (v.shown() <= item or v.sizes.line == 0) return Editing.close(v);
     const w = &v.editor.?.widget;
     const plate = v.onScreen(v.plateOf(item));
     const view = v.area.view;
@@ -731,15 +664,11 @@ fn placeEditor(v: *IconView) void {
     const wide = @min(@max(plate.w, v.editor_width), view.w);
     const x = @max(view.x, @min(plate.centerX() - @divTrunc(wide, 2), view.right() - wide));
     const r: Rectangle = .init(x, plate.bottom() - v.sizes.pad - v.sizes.line - @divTrunc(1000 - inside.h, 2), wide, h);
-    if (r.eql(w.rect)) return;
-    w.rect = r;
-    w.layout_damage.contents = true;
+    in_place.place(v.editor.?, r);
 }
 
 fn editorAtMouse(v: *const IconView) ?*Widget {
-    if (v.renaming == null or !Widget.eventInside(v.area.view)) return null;
-    const w = &v.editor.?.widget;
-    return if (Widget.eventInside(w.rect)) w else null;
+    return Editing.atMouse(v, v.area.view);
 }
 
 // Places
@@ -921,7 +850,7 @@ fn handleEvent(v: *IconView, e: Event) app.Error!bool {
         .focus, .unfocus => {
             w.redraw();
             // The window has got the keyboard back.
-            if (e == .focus and v.renaming != null) if (v.editor.?.widget.takeFocus()) app.setPendingCallback(&v.editor.?.widget);
+            if (e == .focus) Editing.focus(v);
             return true;
         },
         .dnd_drag => return if (v.editorAtMouse()) |i| i.send(e) else Widget.handleDefault(w, e),
@@ -939,7 +868,7 @@ fn handleEvent(v: *IconView, e: Event) app.Error!bool {
             if (v.editorAtMouse()) |i| return i.send(e);
             if (!Widget.eventInside(a.view)) return a.send(e);
             // Before the click selects something, as this may change the items.
-            try v.leaveEditor();
+            try Editing.leave(v);
             try v.layoutNow();
             try v.pushed();
             return true;
@@ -1000,7 +929,7 @@ fn handleEvent(v: *IconView, e: Event) app.Error!bool {
             if (e == .hide or e == .deactivate) {
                 v.stopBand();
                 if (v.push == .move) v.stopMoving();
-                try v.leaveEditor();
+                try Editing.leave(v);
             }
             return Group.handleWidget(w, e);
         },
@@ -1133,7 +1062,7 @@ pub fn receiveFrom(v: *IconView, other: RowList) app.Error!bool {
     v.setLanding(null);
     const r = v.receiving orelse return false;
     // A name that is being edited here belongs to its item, and what the source does with it may change the numbers.
-    try v.leaveEditor();
+    try Editing.leave(v);
     try r.receive(r.context, v, other, @min(l.to, v.count));
     return true;
 }
@@ -1417,12 +1346,7 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
         defer c.popClip();
         try v.drawItems(c);
     }
-    if (v.editor) |i| {
-        try c.pushClip(v.area.view);
-        defer c.popClip();
-        if (own) i.widget.damage = .{ .all = true, .expose = true };
-        if (i.widget.damage.any()) try Group.drawChild(&i.widget, c);
-    }
+    try in_place.draw(v.editor, c, v.area.view, own);
     try v.area.draw(c, own);
 }
 

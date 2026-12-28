@@ -41,7 +41,8 @@ fn close(w: *flitz.Widget, _: ?*anyopaque) void {
 
 - A `Widget` has a `rect`; it is not one. `Group` embeds a `Widget`, and
   `Window` a `Group`. A custom widget embeds one of them and has a `VTable`.
-  `flitz.fields` helps with those that have a text field and something beside it, as `DateInput` does.
+  `flitz.fields` helps with those that have a text field and something beside it, as `DateInput` does,
+  and `flitz.in_place` with those that open a field over a name to change it, as `IconView` does.
 - The parent is an argument of `create`; there is no begin() and end().
   Groups own their children.
 - Styles have optional fields and a parent. `widget.setStyle(.color, .red)`
