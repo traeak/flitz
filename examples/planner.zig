@@ -5,7 +5,7 @@
 
 //! A week with appointments. Drag over an empty place to add one, drag one to move it, and drag its edges to make it longer
 //! or shorter. The row above the hours is for whole days, and things can be dragged there and back. F2 or a double click
-//! changes the name, and Delete removes it. In a month a click on the number of a day shows only that day.
+//! changes the name, and Delete removes it. In a month or an agenda a click on a day shows only that one.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -168,7 +168,7 @@ const Plan = struct {
     /// As many as the menu says, with this one.
     fn showDays(p: *Plan, day: Date) void {
         const i = p.days.value() orelse 2;
-        p.planner.month = i == 3;
+        p.planner.kind = if (i == 3) .month else if (i == 4) .agenda else .days;
         if (i < 3) p.planner.days = ([_]u8{ 1, 3, 7 })[i];
         p.planner.entriesChanged();
         p.planner.showDay(day);
@@ -210,7 +210,7 @@ const Plan = struct {
     fn update(p: *Plan) !void {
         var shown = p.planner.shownDays();
         // Without the days of other months around it.
-        if (p.planner.month) {
+        if (p.planner.kind == .month) {
             const start = p.planner.shownMonth();
             shown = .init(start, start.addDays(Date.daysIn(start.year, start.month) - 1).?);
         }
@@ -219,7 +219,7 @@ const Plan = struct {
         var buffer: [100]u8 = undefined;
         const month = shown.first.month;
         const name = flitz.Calendar.month_names[month - 1];
-        const title = if (p.planner.month)
+        const title = if (p.planner.kind == .month)
             std.fmt.bufPrint(&buffer, "{s} {d}", .{ name, shown.first.year })
         else
             std.fmt.bufPrint(&buffer, "{s} {d}, week {d}", .{ name, shown.first.year, shown.first.week() });
@@ -270,7 +270,7 @@ pub fn main(process: std.process.Init) !void {
         plan.calendar.today = time.date;
         plan.planner.showDay(time.date);
     }
-    for ([_][]const u8{ "One day", "Three days", "A week", "A month" }) |name| _ = try plan.days.add(name, null, null);
+    for ([_][]const u8{ "One day", "Three days", "A week", "A month", "An agenda" }) |name| _ = try plan.days.add(name, null, null);
     plan.days.setValue(2);
     plan.days.widget().setCallback(Plan.daysChosen, &plan);
 

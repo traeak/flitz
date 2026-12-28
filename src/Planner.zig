@@ -10,7 +10,8 @@
 //! An entry may go over midnight, and is then seen in both days. Those at the same time are beside each other. Entries for whole
 //! days are in rows of their own above the hours. One that repeats is seen on all days on which it happens.
 //!
-//! It can also show a month, with the weeks below each other and each entry as one line.
+//! It can also show a month, with the weeks below each other and each entry as one line, or a list of what is to happen from a
+//! day on, without the days that have nothing.
 
 const std = @import("std");
 const app = @import("app.zig");
@@ -105,10 +106,22 @@ pub const Reason = enum {
     removed,
     /// Other days are shown.
     turned,
-    /// In a month: a click on the number of a day, or on how many of its entries have no room there. The program could show only
+    /// In an agenda a click on the name of a day. In a month one on its number, or on how many of its entries have no room there. The program could show only
     /// this day then, see "chosen_day".
     day,
 };
+
+pub const Kind = enum {
+    /// So many beside each other, see "days".
+    days,
+    /// The weeks of a month below each other.
+    month,
+    /// A list with the days one after the other, but only those that have entries. It begins with the day of showDay().
+    agenda,
+};
+
+/// What an agenda without entries says.
+pub var nothing_text: []const u8 = "Nothing is planned";
 
 const hour = 60 * 60;
 /// In seconds since the year 1 began.
@@ -156,7 +169,8 @@ const Piece = struct {
     /// If these are the ends of the entry.
     starts: bool,
     ends: bool,
-    /// Which one of those that are beside each other, and how many these are. For whole days it is the row.
+    /// Which one of those that are beside each other, and how many these are. For whole days it is the row. In an agenda it is the
+    /// line, where the names of the days are lines, too.
     lane: i32 = 0,
     lanes: i32 = 1,
 
@@ -167,6 +181,12 @@ const Piece = struct {
         if (a.last != b.last) return b.last < a.last;
         if (a.bottom != b.bottom) return b.bottom < a.bottom;
         return a.entry < b.entry;
+    }
+
+    /// If it is the first part of an entry that is shown. The keys only go to these, or one that goes on behind others would
+    /// lead back to its start.
+    fn leads(piece: Piece) bool {
+        return piece.starts or piece.column == 0;
     }
 
     /// If they are parts of the same one.
@@ -219,8 +239,10 @@ source: ?Source = null,
 first: Date,
 /// How many days are shown. Call group.widget.relayout() after setting this and the next ones.
 days: u8 = 7,
-/// Shows the weeks of a month below each other instead, whatever "days" is. Call entriesChanged() and showDay() after changing it.
-month: bool = false,
+/// Call entriesChanged() and showDay() after changing it.
+kind: Kind = .days,
+/// How many days an agenda is for.
+agenda_days: u16 = 90,
 /// The height of an hour. If null it follows the size of the text.
 hour_height: ?i32 = null,
 /// At other times the background is darker. It begins with these.
@@ -237,7 +259,8 @@ most_rows: u8 = 3,
 usual_length: u16 = 60,
 /// For the line that shows what time it is. Null for the time that it is.
 now: ?Moment = null,
-/// How many hours, and digits in the name of an entry, it should have room for, see Widget.measure.
+/// How many hours, and digits in the name of an entry, it should have room for, see Widget.measure. An agenda has room for two
+/// lines instead of each hour.
 wanted_hours: u8 = 8,
 wanted_digits: u8 = 11,
 area: ScrollArea,
@@ -253,12 +276,12 @@ sizes: Sizes = .{},
 /// Those in the days that are shown, in the order of days and times.
 pieces: std.ArrayList(Piece) = .empty,
 /// What these were made for. Null if there are other entries.
-placed: ?struct { first: Date, days: u8, month: bool, shortest: i32 } = null,
+placed: ?struct { first: Date, days: i32, kind: Kind, shortest: i32 } = null,
 /// In a month: how many lines there would be in each day.
 lines: [6 * 7]i32 = @splat(0),
-/// Where the hours were scrolled to before a month was shown.
+/// Where the hours were scrolled to before something else was shown.
 hours_y: ?i32 = null,
-/// Those for whole days that there are, that have room, and if the user wants to see all of them.
+/// Those for whole days that there are, or lines in an agenda, that have room, and if the user wants to see all of them.
 rows: i32 = 0,
 shown_rows: i32 = 0,
 all_rows: bool = false,
@@ -449,9 +472,15 @@ fn remove(p: *Planner, entry: usize) Error!void {
 // Days
 
 /// Shows this day, if it is not shown yet. With seven days it is the week that it is in, see Calendar.first_day, and with "month"
-/// it is its month.
+/// it is its month. An agenda begins with it.
 pub fn showDay(p: *Planner, day: Date) void {
-    if (p.month) {
+    if (p.kind == .agenda) {
+        // Unless that is still from the hours.
+        if (p.hours_y != null) p.area.y = 0;
+        p.group.widget.relayout();
+        return p.setFirst(day);
+    }
+    if (p.kind == .month) {
         const start: Date = .{ .year = day.year, .month = day.month, .day = 1 };
         const before = @mod(@as(i32, @backingInt(start.weekday())) - @backingInt(Calendar.first_day), 7);
         return p.setFirst(start.addDays(-before) orelse start);
@@ -471,21 +500,21 @@ pub fn shownMonth(p: *const Planner) Date {
 
 /// So many times as many days as are shown, or so many months. Backwards if it is less than 0.
 pub fn turn(p: *Planner, pages: i32) void {
-    if (p.month) return p.showDay(p.shownMonth().addMonths(pages) orelse return);
-    p.setFirst(p.first.addDays(pages *| p.days) orelse return);
+    if (p.kind == .month) return p.showDay(p.shownMonth().addMonths(pages) orelse return);
+    p.setFirst(p.first.addDays(pages *| p.columnCount()) orelse return);
 }
 
 fn setFirst(p: *Planner, day: Date) void {
     var d = day;
     // At the end of time.
-    while (!p.month and d.addDays(@as(i32, p.days) - 1) == null) d = d.addDays(-1) orelse break;
+    while (p.kind != .month and d.addDays(p.columnCount() - 1) == null) d = d.addDays(-1) orelse break;
     if (d.eql(p.first)) return;
     p.first = d;
     p.entriesChanged();
 }
 
 pub fn shownDays(p: *const Planner) Date.Period {
-    return .init(p.first, p.first.addDays(p.columnCount() - 1) orelse if (p.month) Date.init(9999, 12, 31).? else p.first);
+    return .init(p.first, p.first.addDays(p.columnCount() - 1) orelse if (p.kind == .month) Date.init(9999, 12, 31).? else p.first);
 }
 
 /// Scrolls such that this is the first time, as far as possible.
@@ -515,7 +544,11 @@ fn showOne(p: *Planner, entry: usize, occurrence: ?Date) Error!void {
 
 /// How many days are shown.
 fn columnCount(p: *const Planner) i32 {
-    return if (p.month) 7 * p.weekCount() else @max(1, p.days);
+    return switch (p.kind) {
+        .days => @max(1, p.days),
+        .month => 7 * p.weekCount(),
+        .agenda => @max(1, p.agenda_days),
+    };
 }
 
 /// In a month.
@@ -528,7 +561,7 @@ fn weekCount(p: *const Planner) i32 {
 fn place(p: *Planner) Error!void {
     // Else there would be no room for its name.
     const shortest = @min(Time.day, @divTrunc((p.sizes.line + 2) * hour + p.sizes.hour - 1, p.sizes.hour));
-    if (p.placed) |v| if (v.first.eql(p.first) and v.days == p.days and v.month == p.month and v.shortest == shortest) return;
+    if (p.placed) |v| if (v.first.eql(p.first) and v.days == p.columnCount() and v.kind == p.kind and v.shortest == shortest) return;
     p.pieces.clearRetainingCapacity();
     const n = p.count();
     var whole: std.ArrayList(Piece) = .empty;
@@ -552,14 +585,24 @@ fn place(p: *Planner) Error!void {
         }
     }
     std.mem.sort(Piece, p.pieces.items, {}, Piece.before);
-    p.placed = .{ .first = p.first, .days = p.days, .month = p.month, .shortest = shortest };
-    if (p.month) {
+    p.placed = .{ .first = p.first, .days = p.columnCount(), .kind = p.kind, .shortest = shortest };
+    if (p.kind == .month) {
         // These are in the order of the days, so the ones of the weeks before are never in the way.
         p.rows = try findRows(p.pieces.items);
         p.lines = @splat(0);
         for (p.pieces.items) |piece| for (p.lines[@intCast(piece.column)..@intCast(piece.last + 1)]) |*n_| {
             n_.* = @max(n_.*, piece.lane + 1);
         };
+        return;
+    }
+    if (p.kind == .agenda) {
+        p.rows = 0;
+        for (p.pieces.items, 0..) |*piece, i| {
+            // The name of the day is above the first one.
+            if (i == 0 or p.pieces.items[i - 1].column != piece.column) p.rows += 1;
+            piece.lane = p.rows;
+            p.rows += 1;
+        }
         return;
     }
     try findLanes(p.pieces.items);
@@ -570,12 +613,13 @@ fn place(p: *Planner) Error!void {
 }
 
 fn placeOne(p: *Planner, whole: *std.ArrayList(Piece), i: usize, occurrence: ?Date, span: Span, shortest: i32) Error!void {
-    if (p.month) return p.addLines(&p.pieces, i, occurrence, span);
+    if (p.kind != .days) return p.addLines(&p.pieces, i, occurrence, span);
     if (!span.all_day) return p.addPieces(&p.pieces, i, occurrence, span, shortest);
     if (p.wholeDays(i, occurrence, span)) |piece| try whole.append(app.gpa, piece);
 }
 
 /// For a month: one in each week. Those that are in several days are like the ones for whole days, and above the others.
+/// For an agenda: one in each day. Those that go on from the day before are above the others.
 fn addLines(p: *const Planner, list: *std.ArrayList(Piece), i: usize, occurrence: ?Date, span: Span) Error!void {
     const begin = @as(i64, p.first.number()) * Time.day;
     const end = begin + @as(i64, p.columnCount()) * Time.day;
@@ -588,15 +632,16 @@ fn addLines(p: *const Planner, list: *std.ArrayList(Piece), i: usize, occurrence
     var column: i32 = @intCast(@divFloor(@max(begin, span.start) - begin, Time.day));
     var starts = begin <= span.start;
     while (column <= last) {
-        const until = @min(last, column - @mod(column, 7) + 6);
+        const until = if (p.kind == .agenda) column else @min(last, column - @mod(column, 7) + 6);
+        const at: i32 = if (p.kind == .agenda and !span.all_day and starts) @intCast(span.start - dayOf(span.start)) else top;
         try list.append(app.gpa, .{
             .entry = i,
             .occurrence = occurrence,
             .all_day = !is_line,
             .column = column,
             .last = until,
-            .top = top,
-            .bottom = top,
+            .top = at,
+            .bottom = at,
             .starts = starts,
             .ends = until == last and stop <= end,
         });
@@ -705,7 +750,7 @@ pub fn yOf(p: *const Planner, seconds: i32) i32 {
 /// All of a day that can be seen, counted from the first one.
 pub fn columnRect(p: *const Planner, column: i32) Rectangle {
     const view = p.area.view;
-    if (p.month) {
+    if (p.kind == .month) {
         const across = @mod(column, 7);
         const down = @divFloor(column, 7);
         const weeks = p.weekCount();
@@ -723,13 +768,14 @@ pub fn columnRect(p: *const Planner, column: i32) Rectangle {
 /// The rows for whole days, with what is beside them. Its height may be 0.
 fn rowsRect(p: *const Planner) Rectangle {
     const view = p.area.view;
-    const h = if (p.month) 0 else p.shown_rows * p.sizes.row;
+    const h = if (p.kind != .days) 0 else p.shown_rows * p.sizes.row;
     return .init(view.x, view.y - h, view.w, h);
 }
 
 /// If there are more than have room the last row only counts them.
 fn isHidden(p: *const Planner, piece: Piece) bool {
-    if (p.month) {
+    if (p.kind == .agenda) return false;
+    if (p.kind == .month) {
         if (piece.lane != p.shown_rows - 1) return p.shown_rows <= piece.lane;
         // The last line is for counting if one of its days has more.
         for (p.lines[@intCast(piece.column)..@intCast(piece.last + 1)]) |n| if (p.shown_rows < n) return true;
@@ -757,15 +803,43 @@ fn numberRect(p: *const Planner, column: i32) Rectangle {
 
 /// The day whose number, or whose count, is at the mouse.
 fn openedAtMouse(p: *const Planner) ?i32 {
-    if (!p.month or !Widget.eventInside(p.area.view)) return null;
+    if (p.kind == .agenda and Widget.eventInside(p.area.view)) {
+        const line = @divFloor(app.current.y - p.agendaLine(0).y, p.sizes.row);
+        const i = p.firstFrom(line);
+        if (p.pieces.items.len <= i) return null;
+        const piece = p.pieces.items[i];
+        return if (piece.lane == line + 1) piece.column else null;
+    }
+    if (p.kind != .month or !Widget.eventInside(p.area.view)) return null;
     const column = p.columnAtMouse();
     if (Widget.eventInside(p.numberRect(column))) return column;
     return if (0 < p.shown_rows and Widget.eventInside(p.lineRect(column, p.shown_rows - 1)) and 0 < p.hiddenIn(column)) column else null;
 }
 
+/// One line of an agenda in the widget now.
+fn agendaLine(p: *const Planner, line: i32) Rectangle {
+    const view = p.area.view;
+    return .init(view.x, view.y - p.area.y + line * p.sizes.row, view.w, p.sizes.row);
+}
+
+/// The first entry of an agenda that is in this line, or below it.
+fn firstFrom(p: *const Planner, line: i32) usize {
+    var low: usize = 0;
+    var high = p.pieces.items.len;
+    while (low < high) {
+        const i = low + (high - low) / 2;
+        if (p.pieces.items[i].lane < line) low = i + 1 else high = i;
+    }
+    return low;
+}
+
 /// Where a part of an entry is in the widget now.
 fn rectOf(p: *const Planner, piece: Piece) Rectangle {
-    if (p.month) {
+    if (p.kind == .agenda) {
+        const r = p.agendaLine(piece.lane);
+        return .init(r.x, r.y, r.w, r.h - 1);
+    }
+    if (p.kind == .month) {
         const all = p.columnRect(piece.column).merge(p.columnRect(piece.last));
         const y = p.lineRect(piece.column, piece.lane).y;
         return Widget.placedIn(.init(all.x + 1, y, @max(1, all.w - 1 - p.sizes.pad), p.sizes.row - 1), all);
@@ -813,7 +887,7 @@ fn pieceOf(p: *const Planner, entry: usize) ?Piece {
 fn pieceAt(p: *const Planner, x: i32, y: i32) ?Piece {
     const in_rows = p.rowsRect().contains(x, y);
     if (!in_rows and !p.area.view.contains(x, y)) return null;
-    for (p.pieces.items) |piece| if ((p.month or piece.all_day == in_rows) and !p.isHidden(piece) and p.rectOf(piece).contains(x, y)) return piece;
+    for (p.pieces.items) |piece| if ((p.kind != .days or piece.all_day == in_rows) and !p.isHidden(piece) and p.rectOf(piece).contains(x, y)) return piece;
     return null;
 }
 
@@ -825,12 +899,12 @@ pub fn entryAtPlace(p: *const Planner, x: i32, y: i32) ?usize {
 /// The nearest one that is shown.
 fn columnAtMouse(p: *const Planner) i32 {
     const view = p.area.view;
-    const n = if (p.month) 7 else p.columnCount();
+    const n = if (p.kind == .month) 7 else p.columnCount();
     const room = @max(1, view.w - p.sizes.side);
     const x = if (app.right_to_left) view.right() - 1 - app.current.x else app.current.x - view.x;
     const across = std.math.clamp(x - p.sizes.side, 0, room - 1);
     const column = @divTrunc((across + 1) * n - 1, room);
-    if (!p.month) return column;
+    if (p.kind != .month) return column;
     const high = @max(1, view.h);
     const down = std.math.clamp(app.current.y - view.y, 0, high - 1);
     return column + 7 * @divTrunc((down + 1) * p.weekCount() - 1, high);
@@ -840,7 +914,7 @@ fn columnAtMouse(p: *const Planner) i32 {
 fn timeAtMouse(p: *const Planner) i64 {
     const view = p.area.view;
     const column = p.columnAtMouse();
-    if (p.month) return (@as(i64, p.first.number()) + column) * Time.day;
+    if (p.kind == .month) return (@as(i64, p.first.number()) + column) * Time.day;
     const y = std.math.clamp(app.current.y, view.y, @max(view.y, view.bottom())) - view.y + p.area.y;
     const time = @min(Time.day, @divTrunc(@as(i64, y) * hour, p.sizes.hour));
     return (@as(i64, p.first.number()) + column) * Time.day + time;
@@ -866,11 +940,13 @@ fn sizesNow(p: *const Planner) Error!Sizes {
     var widest: f32 = 0;
     var buffer: [11]u8 = undefined;
     for (0..24) |h| widest = @max(widest, try app.fonts.width(font, size, hourText(&buffer, @intCast(h))));
+    // Both times, and the color before these.
+    if (p.kind == .agenda) widest = 2 * widest + try app.fonts.width(font, size, " - ") + @as(f32, @floatFromInt(2 * pad));
     return .{
         .line = line,
         .pad = pad,
-        .header = line + 2 * pad,
-        .side = if (p.month) 0 else @as(i32, @intFromFloat(@ceil(widest))) + 2 * pad,
+        .header = if (p.kind == .agenda) 0 else line + 2 * pad,
+        .side = if (p.kind == .month) 0 else @as(i32, @intFromFloat(@ceil(widest))) + 2 * pad,
         .hour = @max(1, p.hour_height orelse 3 * line),
         .row = line + 3,
         .number = @as(i32, @intFromFloat(@ceil(try app.fonts.width(font.bold(), size, "30")))) + 2 * pad,
@@ -899,7 +975,11 @@ fn measure(w: *const Widget) Error!Widget.Size {
         const text = std.fmt.bufPrint(&buffer, "{s} 30", .{name}) catch name;
         column = @max(column, @as(i32, @intFromFloat(@ceil(try app.fonts.width(font.bold(), size, text)))) + 2 * s.pad);
     }
-    if (p.month) return .{
+    if (p.kind == .agenda) return .{
+        .w = s.side + 2 * column + Scrollbar.thickness + 1000 - inside.w,
+        .h = 2 * @as(i32, p.wanted_hours) * s.row + 1000 - inside.h,
+    };
+    if (p.kind == .month) return .{
         .w = 7 * column + 1000 - inside.w,
         // For the longest one, or it would change with every month.
         .h = s.header + 6 * (1 + (1 + @as(i32, @max(1, p.most_rows))) * s.row) + 1000 - inside.h,
@@ -922,8 +1002,29 @@ fn layout(w: *Widget) Error!void {
     try p.checkOccurrence();
     var inside = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
     inside.setTop(inside.y + @min(p.sizes.header, @max(0, inside.h)));
-    if (p.month) {
-        if (p.hours_y == null) p.hours_y = if (a.view.isEmpty()) p.pixelsOf(p.work_start.number()) else a.y;
+    if (p.kind != .days and p.hours_y == null) {
+        p.hours_y = if (a.view.isEmpty()) p.pixelsOf(p.work_start.number()) else a.y;
+        a.y = 0;
+    }
+    if (p.kind == .agenda) {
+        p.shown_rows = 0;
+        const size: Widget.Size = .{ .w = 0, .h = p.rows * p.sizes.row };
+        a.setLine(p.sizes.row);
+        a.arrange(inside, size);
+        if (p.wanted == .entry and !a.view.isEmpty()) if (p.pieceOn(p.wanted.entry[0], p.wanted.entry[1])) |piece| {
+            const old = a.y;
+            // With the name of the day, if it is the first one there.
+            const is_first = p.pieces.items[p.firstFrom(piece.lane - 1)].lane == piece.lane;
+            const top = (piece.lane - @intFromBool(is_first)) * p.sizes.row;
+            a.y = @min(@max(a.y, (piece.lane + 1) * p.sizes.row - a.view.h), top);
+            if (a.y != old) a.arrange(inside, size);
+        };
+        if (p.wanted != .time) p.wanted = .nothing;
+        w.redraw();
+        p.placeEditor();
+        return p.group.layoutChildren();
+    }
+    if (p.kind == .month) {
         a.arrange(inside, .{ .w = 0, .h = 0 });
         const lowest = @divTrunc(a.view.h, p.weekCount());
         p.shown_rows = @max(0, @divTrunc(lowest - 1, p.sizes.row) - 1);
@@ -1107,7 +1208,9 @@ fn placeEditor(p: *Planner) void {
     const entry = p.renaming orelse return;
     const piece = p.pieceOn(entry, p.occurrence) orelse return p.closeEditor();
     if (p.isHidden(piece)) return p.closeEditor();
-    const plate = p.rectOf(piece);
+    var plate = p.rectOf(piece);
+    // Beside the times.
+    if (p.kind == .agenda) plate = Widget.placedIn(.init(plate.x + p.sizes.side, plate.y, plate.w - p.sizes.side, plate.h), plate);
     const w = &p.editor.?.widget;
     const view = p.area.view;
     // It may be a little higher than a row.
@@ -1162,7 +1265,7 @@ fn handleEvent(p: *Planner, e: Event) Error!bool {
             p.pointAt(null);
             return Widget.handleDefault(w, e);
         },
-        .mouse_wheel => if (p.month) {
+        .mouse_wheel => if (p.kind == .month) {
             const by = if (app.current.dy != 0) app.current.dy else app.current.dx;
             if (by == 0) return false;
             p.turnPage(if (by < 0) -1 else 1);
@@ -1232,6 +1335,7 @@ fn canChange(p: *const Planner, entry: usize) Error!bool {
 
 /// If the mouse is at an end of an entry that can be moved.
 fn edgeAtMouse(p: *const Planner) Error!?enum { start, end } {
+    if (p.kind == .agenda) return null;
     const piece = p.pieceAt(app.current.x, app.current.y) orelse return null;
     const r = p.rectOf(piece);
     // The larger part of it stays for moving it.
@@ -1242,7 +1346,7 @@ fn edgeAtMouse(p: *const Planner) Error!?enum { start, end } {
     const at_end = piece.ends and long - near <= at;
     if (!(at_start or at_end) or !try p.canChange(piece.entry)) return null;
     // There are no hours in a month that these could be moved to.
-    if (p.month and !(try p.entryAt(piece.entry)).?.all_day) return null;
+    if (p.kind == .month and !(try p.entryAt(piece.entry)).?.all_day) return null;
     return if (at_end) .end else .start;
 }
 
@@ -1250,7 +1354,7 @@ fn edgeAtMouse(p: *const Planner) Error!?enum { start, end } {
 fn pushed(p: *Planner) Error!void {
     p.push = .nothing;
     p.pushed_at = p.timeAtMouse();
-    p.pushed_row = p.month or Widget.eventInside(p.rowsRect());
+    p.pushed_row = p.kind == .month or Widget.eventInside(p.rowsRect());
     if (p.pushed_row) p.pushed_at = dayOf(p.pushed_at);
     const piece = p.pieceAt(app.current.x, app.current.y) orelse {
         if (p.openedAtMouse()) |column| {
@@ -1259,14 +1363,15 @@ fn pushed(p: *Planner) Error!void {
             p.chosen_day = p.first.addDays(column) orelse return;
             return p.tell(.day);
         }
-        const counts = !p.month and p.pushed_row and p.shown_rows < p.rows and p.rowAtMouse() == p.shown_rows - 1;
+        const counts = p.kind != .month and p.pushed_row and p.shown_rows < p.rows and p.rowAtMouse() == p.shown_rows - 1;
         if (counts or (p.pushed_row and p.isOverHours() and p.canFold())) {
             p.all_rows = !p.all_rows;
             app.current.clicks = 0;
             return p.group.widget.relayout();
         }
-        if (p.isOverHours()) return;
-        p.push = .empty;
+        if (p.kind == .days and p.isOverHours()) return;
+        // There is no place for others in an agenda.
+        if (p.kind != .agenda) p.push = .empty;
         // Only the second click where there is nothing is a double click.
         if (p.current != null) app.current.clicks = 0;
         return p.select(null);
@@ -1280,7 +1385,7 @@ fn pushed(p: *Planner) Error!void {
 
 fn dragged(p: *Planner) Error!void {
     if (!p.push.isMoving()) {
-        if (app.current.is_click) return;
+        if (app.current.is_click or p.kind == .agenda) return;
         const s = p.source orelse return;
         const to: Push = switch (p.push) {
             .hold => .move,
@@ -1323,7 +1428,7 @@ fn moveOn(p: *Planner) Error!void {
         const today = dayOf(at);
         const in_rows = app.current.y < p.area.view.y;
         // To another day at the same time.
-        if (p.month and p.push == .move) break :moved .{ .start = at - p.pushed_at, .end = at - p.pushed_at + old.end - old.start, .all_day = old.all_day };
+        if (p.kind == .month and p.push == .move) break :moved .{ .start = at - p.pushed_at, .end = at - p.pushed_at + old.end - old.start, .all_day = old.all_day };
         if (old.all_day) break :moved switch (p.push) {
             .start => .{ .start = @min(today, old.end - Time.day), .end = old.end, .all_day = true },
             .end => .{ .start = old.start, .end = @max(today, old.start) + Time.day, .all_day = true },
@@ -1345,7 +1450,7 @@ fn moveOn(p: *Planner) Error!void {
         };
     };
     const row = p.rowAtMouse();
-    if (!std.meta.eql(p.offered, @as(?Span, to)) or ((to.all_day or p.month) and p.offered_row != row)) {
+    if (!std.meta.eql(p.offered, @as(?Span, to)) or ((to.all_day or p.kind == .month) and p.offered_row != row)) {
         p.offered = to;
         p.offered_row = row;
         w.redraw();
@@ -1357,7 +1462,7 @@ fn moveOn(p: *Planner) Error!void {
 
 /// The nearest one for whole days.
 fn rowAtMouse(p: *const Planner) i32 {
-    if (p.month) {
+    if (p.kind == .month) {
         const y = app.current.y - p.lineRect(p.columnAtMouse(), 0).y;
         return std.math.clamp(@divFloor(y, p.sizes.row), 0, @max(0, p.shown_rows - 1));
     }
@@ -1367,7 +1472,7 @@ fn rowAtMouse(p: *const Planner) i32 {
 /// See ScrollArea.edgeAtMouse(). Not for whole days, nor above the hours if one can be let go there.
 fn scrollAtMouse(p: *const Planner) i32 {
     const span = p.offered orelse return 0;
-    if (p.month or span.all_day or (p.all_day_row and app.current.y < p.area.view.y)) return 0;
+    if (p.kind == .month or span.all_day or (p.all_day_row and app.current.y < p.area.view.y)) return 0;
     return p.area.edgeAtMouse();
 }
 
@@ -1401,7 +1506,7 @@ fn released(p: *Planner) Error!void {
     app.current.is_click = false;
     if (was != .empty) return if (p.current != null) p.tell(.activated);
     if (p.pushed_row and p.all_day_row) return p.add(.{ .start = p.pushed_at, .end = p.pushed_at + Time.day, .all_day = true });
-    if (p.month) {
+    if (p.kind == .month) {
         const at = p.pushed_at + p.work_start.number();
         return p.add(.{ .start = at, .end = at + p.usualSeconds() });
     }
@@ -1418,7 +1523,7 @@ fn usualSeconds(p: *const Planner) i64 {
 fn showTooltip(p: *Planner) Error!void {
     const w = &p.group.widget;
     if (p.pieceAt(app.current.x, app.current.y)) |piece| if (try p.entryOn(piece.entry, piece.occurrence)) |e| {
-        const area = p.rectOf(piece).intersect(if (piece.all_day and !p.month) p.rowsRect() else p.area.view);
+        const area = p.rectOf(piece).intersect(if (piece.all_day and p.kind == .days) p.rowsRect() else p.area.view);
         if (0 < e.tooltip.len) return Tooltip.enter(w, area, e.tooltip);
         var buffer: [30]u8 = undefined;
         const text = try std.fmt.allocPrint(app.gpa, "{s}\n{s}", .{ e.name, timesText(&buffer, .of(e)) });
@@ -1479,11 +1584,11 @@ fn handleKey(p: *Planner) Error!bool {
         const is_whole = if (old) |e| e.all_day else false;
         const step: i64 = if (is_whole) Time.day else p.stepSeconds();
         // There is no time that these could change.
-        if (is_whole and !p.month and (reading == .up or reading == .down)) return true;
+        if (is_whole and p.kind != .month and (reading == .up or reading == .down)) return true;
         const by: i64 = switch (reading) {
             // In a month that is where the other weeks are.
-            .up => if (p.month) -7 * Time.day else -step,
-            .down => if (p.month) 7 * Time.day else step,
+            .up => if (p.kind == .month) -7 * Time.day else -step,
+            .down => if (p.kind == .month) 7 * Time.day else step,
             .left => -Time.day,
             .right => Time.day,
             else => return false,
@@ -1522,7 +1627,12 @@ fn handleKey(p: *Planner) Error!bool {
             try p.add(.{ .start = start, .end = start + p.usualSeconds() });
             return true;
         },
-        .page_up, .page_down => {
+        .page_up, .page_down => if (p.kind == .agenda) {
+            const to = p.pageAway(key == .page_up) orelse return true;
+            try p.showOne(to.entry, to.occurrence);
+            p.select(to);
+            return true;
+        } else {
             p.turnPage(if (key == .page_up) -1 else 1);
             return true;
         },
@@ -1541,38 +1651,59 @@ fn handleKey(p: *Planner) Error!bool {
 
 /// For adding one with the keyboard.
 fn usualDay(p: *const Planner) Date {
-    if (!p.month) return p.first;
-    const start = p.shownMonth();
+    if (p.kind == .days) return p.first;
     const today = (p.now orelse Moment.now()).date;
+    if (p.kind == .agenda) return if (p.shownDays().contains(today)) today else p.first;
+    const start = p.shownMonth();
     return if (today.year == start.year and today.month == start.month) today else start;
+}
+
+/// The one in an agenda that is as far from the current one as can be seen at once, or the last one there.
+fn pageAway(p: *const Planner, back: bool) ?Piece {
+    const page = @max(1, @divTrunc(p.area.view.h, p.sizes.row) - 1);
+    var best: ?Piece = null;
+    const here = for (p.pieces.items) |piece| {
+        if (p.isCurrent(piece)) break piece.lane;
+    } else return p.nextOne(.home);
+    for (p.pieces.items) |piece| {
+        if (!piece.leads()) continue;
+        if (back) {
+            if (here <= piece.lane) break;
+            best = piece;
+            if (here - page <= piece.lane) break;
+        } else if (here < piece.lane) {
+            if (best != null and here + page < piece.lane) break;
+            best = piece;
+        }
+    }
+    return best;
 }
 
 /// Of those that are shown. Null if there is none in this direction.
 fn nextOne(p: *const Planner, key: @TypeOf(app.current.key)) ?Piece {
     const all = p.pieces.items;
     if (all.len == 0) return null;
-    const last = all.len - 1;
     const here = for (all, 0..) |piece, i| {
         if (p.isCurrent(piece)) break i;
     } else null;
     const at = here orelse return switch (key) {
         .left, .right, .up, .down, .home => all[0],
-        .end => all[last],
+        .end => p.lastOne(),
         else => null,
     };
     switch (key) {
         .home => return all[0],
-        .end => return all[last],
+        .end => return p.lastOne(),
         .up => {
             var i = at;
             while (0 < i) {
                 i -= 1;
-                if (!all[i].isSame(all[at])) return all[i];
+                if (all[i].leads() and !all[i].isSame(all[at])) return all[i];
             }
             return null;
         },
         .down => {
-            for (all[at..]) |piece| if (!piece.isSame(all[at])) return piece;
+            for (all[at..]) |piece| if (piece.leads() and !piece.isSame(all[at])) return piece;
             return null;
         },
         .left, .right => {
@@ -1580,7 +1711,7 @@ fn nextOne(p: *const Planner, key: @TypeOf(app.current.key)) ?Piece {
             const back = key == .left;
             var best: ?Piece = null;
             for (all) |piece| {
-                if (piece.isSame(all[at]) or (if (back) all[at].column <= piece.column else piece.column <= all[at].column)) continue;
+                if (!piece.leads() or piece.isSame(all[at]) or (if (back) all[at].column <= piece.column else piece.column <= all[at].column)) continue;
                 const b = best orelse {
                     best = piece;
                     continue;
@@ -1592,6 +1723,15 @@ fn nextOne(p: *const Planner, key: @TypeOf(app.current.key)) ?Piece {
         },
         else => return null,
     }
+}
+
+fn lastOne(p: *const Planner) ?Piece {
+    var i = p.pieces.items.len;
+    while (0 < i) {
+        i -= 1;
+        if (p.pieces.items[i].leads()) return p.pieces.items[i];
+    }
+    return null;
 }
 
 // Appearance
@@ -1607,9 +1747,13 @@ fn draw(w: *Widget, c: *Canvas) Error!void {
         {
             try c.pushClip(p.area.view);
             defer c.popClip();
-            if (p.month) try p.drawMonth(c, moment) else try p.drawDays(c, moment);
+            switch (p.kind) {
+                .days => try p.drawDays(c, moment),
+                .month => try p.drawMonth(c, moment),
+                .agenda => try p.drawAgenda(c, moment),
+            }
         }
-        if (0 < p.shown_rows and !p.month) try p.drawRows(c);
+        if (0 < p.shown_rows and p.kind == .days) try p.drawRows(c);
     }
     if (p.editor) |i| {
         try c.pushClip(p.editor_view);
@@ -1633,17 +1777,17 @@ fn drawHeader(p: *Planner, c: *Canvas, moment: Moment) Error!void {
     const font = w.style.get(.text_font);
     c.size = w.style.get(.text_size);
     var column: i32 = 0;
-    while (column < if (p.month) 7 else p.columnCount()) : (column += 1) {
+    while (column < if (p.kind == .month) 7 else p.columnCount()) : (column += 1) {
         const day = p.first.addDays(column) orelse break;
         const r = p.columnRect(column);
         var buffer: [100]u8 = undefined;
-        const is_today = !p.month and day.eql(moment.date);
+        const is_today = p.kind != .month and day.eql(moment.date);
         c.color = if (is_today or !w.reallyActive()) ink else ink.lerp(button, 0.35);
         c.font = if (is_today) font.bold() else font;
         const place_: Rectangle = .init(r.x + 1, inside.y, r.w - 1, h);
         try c.pushClip(place_);
         defer c.popClip();
-        const text = if (p.month) Calendar.day_names[@backingInt(day.weekday())] else headerText(&buffer, day);
+        const text = if (p.kind == .month) Calendar.day_names[@backingInt(day.weekday())] else headerText(&buffer, day);
         try label_text.drawText(c, text, place_, .{ .raw_label = true });
     }
     c.color = ink.lerp(button, 0.6);
@@ -1720,6 +1864,94 @@ fn drawDays(p: *Planner, c: *Canvas, moment: Moment) Error!void {
     for (some.items) |piece| try p.drawPiece(c, piece, e, span, false);
 }
 
+/// Only asks for the entries that can be seen.
+fn drawAgenda(p: *Planner, c: *Canvas, moment: Moment) Error!void {
+    const w = &p.group.widget;
+    const view = p.area.view;
+    if (view.isEmpty()) return;
+    const inactive = !w.reallyActive();
+    c.setStyle(w.style, .{ .inactive_r = inactive });
+    c.size = w.style.get(.text_size);
+    const font = w.style.get(.text_font);
+    const back = w.style.get(.color);
+    const ink = c.color;
+    const button = w.style.get(.button_color);
+    const selection = w.style.get(.selection_color);
+    const pad = p.sizes.pad;
+    const sides: @TypeOf(w.flags) = .{ .raw_label = true, .align_left = !app.right_to_left, .align_right = app.right_to_left };
+    c.font = font;
+    c.color = back;
+    c.fillRect(view);
+    if (p.pieces.items.len == 0) {
+        c.color = ink.lerp(back, 0.4);
+        try label_text.drawText(c, nothing_text, view, .{ .raw_label = true, .align_wrap = true });
+    }
+    const begin = p.firstFrom(@divFloor(p.area.y, p.sizes.row));
+    for (p.pieces.items[begin..], begin..) |piece, i| {
+        const line = p.agendaLine(piece.lane);
+        if (view.bottom() + p.sizes.row <= line.y) break;
+        if (i == 0 or p.pieces.items[i - 1].column != piece.column) if (p.first.addDays(piece.column)) |day| {
+            const r = p.agendaLine(piece.lane - 1);
+            c.color = button;
+            c.fillRect(r);
+            const is_today = day.eql(moment.date);
+            c.font = if (is_today) font.bold() else font;
+            c.color = w.style.get(.label_color).contrast(button);
+            if (inactive) c.color = c.color.lerp(button, 0.5);
+            var buffer: [200]u8 = undefined;
+            const name = Calendar.day_names[@backingInt(day.weekday())];
+            const month = Calendar.month_names[day.month - 1];
+            const text = if (day.year == moment.date.year)
+                std.fmt.bufPrint(&buffer, "{s} {d} {s}", .{ name, day.day, month })
+            else
+                std.fmt.bufPrint(&buffer, "{s} {d} {s} {d}", .{ name, day.day, month, day.year });
+            try label_text.drawCut(c, text catch name, .init(r.x + pad, r.y, r.w - 2 * pad, r.h), sides);
+            c.font = font;
+        };
+        if (view.bottom() <= line.y or !c.isVisible(line)) continue;
+        const e = try p.entryOn(piece.entry, piece.occurrence) orelse continue;
+        const r = p.rectOf(piece);
+        const chosen = p.isCurrent(piece);
+        const face = if (!chosen) back else if (inactive) selection.lerp(back, 0.5) else selection;
+        c.color = face;
+        c.fillRect(r);
+        const own = e.color orelse selection.lerp(back, 0.4);
+        c.color = if (inactive) own.lerp(back, 0.6) else own;
+        c.fillRect(Widget.placedIn(.init(r.x, r.y, pad, r.h), r));
+        c.background = face;
+        const text_color = if (chosen) w.style.get(.selection_text_color).contrast(face) else ink;
+        var buffer: [30]u8 = undefined;
+        c.color = text_color.lerp(face, 0.3);
+        try label_text.drawText(c, partText(&buffer, piece, e), Widget.placedIn(.init(r.x + 2 * pad, r.y, p.sizes.side - 2 * pad, r.h), r), sides);
+        c.color = text_color;
+        const place_ = Widget.placedIn(.init(r.x + p.sizes.side, r.y, r.w - p.sizes.side - pad, r.h), r);
+        if (0 < place_.w) {
+            try c.pushClip(place_);
+            defer c.popClip();
+            try label_text.drawCut(c, e.name, place_, sides);
+        }
+        if (chosen and w.isFocused()) c.focusRect(r);
+    }
+    try p.drawTomorrow(c, moment);
+}
+
+/// The times that are in one day of an agenda, such as "22:00 -" if it goes on. Empty for whole days.
+fn partText(buffer: *[30]u8, piece: Piece, e: Entry) []const u8 {
+    if (e.all_day) return "";
+    var one: [11]u8 = undefined;
+    if (piece.starts and piece.ends) return timesText(buffer, .of(e));
+    if (piece.starts) return std.fmt.bufPrint(buffer, "{s} -", .{e.start.time.write(&one, false)}) catch unreachable;
+    if (piece.ends) return std.fmt.bufPrint(buffer, "- {s}", .{e.end.time.write(&one, false)}) catch unreachable;
+    return "";
+}
+
+/// Draws it again when it is another day.
+fn drawTomorrow(p: *const Planner, c: *Canvas, moment: Moment) Error!void {
+    if (p.now != null) return;
+    const w = &p.group.widget;
+    try c.drawAgain(.sized(w.rect.w, w.rect.h), app.now() + @as(i96, @max(1, Time.day - moment.time.number())) * std.time.ns_per_s);
+}
+
 fn drawMonth(p: *Planner, c: *Canvas, moment: Moment) Error!void {
     const w = &p.group.widget;
     const view = p.area.view;
@@ -1790,8 +2022,7 @@ fn drawMonth(p: *Planner, c: *Canvas, moment: Moment) Error!void {
             try p.drawPiece(c, piece.*, e, span, false);
         }
     }
-    // Then it is another day.
-    if (p.now == null) try c.drawAgain(.sized(w.rect.w, w.rect.h), app.now() + @as(i96, @max(1, Time.day - moment.time.number())) * std.time.ns_per_s);
+    try p.drawTomorrow(c, moment);
 }
 
 /// If the current one is somewhere else already.
@@ -1872,7 +2103,7 @@ fn drawPiece(p: *Planner, c: *Canvas, piece: Piece, e: Entry, span: ?Span, is_fa
     if (is_faint or !w.reallyActive()) face = face.lerp(back, 0.6);
     c.color = face;
     // In a month the lines are only filled if there is more than one day, or if it is chosen.
-    if (!p.month or piece.all_day or chosen) c.fillRect(r) else face = back;
+    if (p.kind != .month or piece.all_day or chosen) c.fillRect(r) else face = back;
     // Its own color is still seen while it is chosen.
     c.color = if (is_faint) own.lerp(back, 0.6) else own;
     const stripe = Widget.placedIn(.init(r.x, r.y, @min(r.w, pad), r.h), r);
@@ -1891,11 +2122,11 @@ fn drawPiece(p: *Planner, c: *Canvas, piece: Piece, e: Entry, span: ?Span, is_fa
         defer c.popClip();
         const sides: @TypeOf(w.flags) = .{ .raw_label = true, .align_top = true, .align_left = !app.right_to_left, .align_right = app.right_to_left };
         // The times stay the same in a month.
-        if (span != null and !(p.month and p.isMoved())) {
+        if (span != null and !(p.kind == .month and p.isMoved())) {
             const s = span.?;
             var buffer: [30]u8 = undefined;
             try label_text.drawText(c, timesText(&buffer, s), text, sides.with(.{ .align_wrap = true }));
-        } else if (p.month) {
+        } else if (p.kind == .month) {
             const line = try lineText(piece, e);
             defer app.gpa.free(line);
             try label_text.drawCut(c, line, text, sides);

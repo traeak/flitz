@@ -505,7 +505,7 @@ See examples/dates.zig.
 
 ## Appointments
 
-A `Planner` shows one or more days beside each other with the hours down the side, or a month, and what is to happen in them. FLTK 2 has
+A `Planner` shows one or more days beside each other with the hours down the side, a month, or a list, and what is to happen in them. FLTK 2 has
 nothing like it. The program keeps the entries, in any order, and the planner asks for them:
 
 ```zig
@@ -544,11 +544,16 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   `occurrence`. The program decides what this means: for all of them it moves the first one by as many days, with
   `Repeat.shifted` for the days of the week, and for only this one it adds the day to `except` and makes a new entry. The example
   asks the user. A new name is for all of them.
-- With `month` it shows a month instead, with the weeks below each other and every entry as a line. Those that are in several days
+- With `kind = .month` it shows a month instead, with the weeks below each other and every entry as a line. Those that are in several days
   go through all of these. The user drags them to other days, where they keep their time. If a day has more than there is room
   for they are counted, and the tooltip has their names. A click there or on the number of the day calls back with `.day`, so that
-  the program can show only the `chosen_day`, as the example does. The wheel and page up and down go to other months. Call
-  `entriesChanged` and `showDay` after changing `month`. `shownMonth` tells which one it is.
+  the program can show only the `chosen_day`, as the example does. The wheel and page up and down go to other months.
+  `shownMonth` tells which one it is.
+- With `kind = .agenda` it is a list of what is to happen in the next `agenda_days`, which are 90, from the day of `showDay` on.
+  Days without entries are left out. A click on the name of a day calls back with `.day`, too. Nothing can be dragged there, but
+  the keys work as elsewhere, so they also move, add, rename and remove. It asks once for all entries, and then for those that
+  it draws.
+- Call `entriesChanged` and `showDay` after changing `kind`.
 - `days` is how many are shown. With 7 it is a week that begins with `Calendar.first_day`. `showDay`, `turn`, `showTime` and `show`
   go to a day, a time or an entry.
 - `work_start` and `work_end` are for the lighter part of the day, where it begins. `hour_height` follows the font, unless it is
