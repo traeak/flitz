@@ -5,7 +5,8 @@
 
 //! A week with appointments. Drag over an empty place to add one, drag one to move it, and drag its edges to make it longer
 //! or shorter. The row above the hours is for whole days, and things can be dragged there and back. F2 or a double click
-//! changes the name, and Delete removes it. In a month or an agenda a click on a day shows only that one.
+//! changes the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. It reads and writes
+//! the calendar files (.ics) of other programs.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -19,7 +20,8 @@ const column = flitz.layout.column;
 const fixed = flitz.layout.fixed;
 const grow = flitz.layout.grow;
 
-const Appointment = struct { start: Moment, end: Moment, name: []const u8, color: flitz.Color, all_day: bool = false, repeat: ?flitz.Repeat = null, zone: ?*const flitz.Zone = null };
+/// As it is in a calendar file, so that nothing is lost there.
+const Appointment = struct { event: flitz.ics.Event, color: flitz.Color };
 const colors = [_]flitz.Color{ .rgb(0x3b, 0x74, 0xc4), .rgb(0x4a, 0x9a, 0x55), .rgb(0xc4, 0x8a, 0x2a), .rgb(0xa8, 0x4a, 0x8c) };
 
 /// All that is planned, and the widgets that show it.
@@ -33,6 +35,7 @@ const Plan = struct {
     repeats: *flitz.RepeatInput,
     days: *flitz.Menu,
     zone: *flitz.ZoneInput,
+    zones: *flitz.ZoneList,
 
     fn from(context: *anyopaque) *Plan {
         return @ptrCast(@alignCast(context));
@@ -42,32 +45,37 @@ const Plan = struct {
     }
     fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!Planner.Entry {
         const a = from(context).list.items[i];
-        return .{ .start = a.start, .end = a.end, .name = a.name, .color = a.color, .all_day = a.all_day, .repeat = a.repeat, .zone = a.zone };
+        const e = a.event;
+        return .{ .start = e.start, .end = e.end, .name = e.name, .color = a.color, .all_day = e.all_day, .repeat = e.repeat, .zone = e.zone };
     }
     fn add(context: *anyopaque, when: Planner.When) error{OutOfMemory}!?usize {
         const p = from(context);
-        try p.list.append(p.arena, .{
-            .start = when.start,
-            .end = when.end,
-            .all_day = when.all_day,
-            .name = "New",
-            .color = colors[p.list.items.len % colors.len],
-            .zone = p.planner.zone,
-        });
+        try p.append(.{ .start = when.start, .end = when.end, .all_day = when.all_day, .name = "New", .zone = p.planner.zone }, p.list.items.len);
         return p.list.items.len - 1;
+    }
+
+    fn append(p: *Plan, event: flitz.ics.Event, color: usize) error{OutOfMemory}!void {
+        var e = event;
+        // By this other programs know it again.
+        if (e.uid.len == 0) e.uid = try p.arena.dupe(u8, &flitz.ics.newUid(app.io));
+        try p.list.append(p.arena, .{ .event = e, .color = colors[color % colors.len] });
     }
     fn change(context: *anyopaque, i: usize, when: Planner.When) error{OutOfMemory}!?usize {
         const p = from(context);
-        const a = &p.list.items[i];
+        const a = &p.list.items[i].event;
         if (a.repeat != null) switch (which("Change", a.name)) {
             .none => return null,
             .one => {
                 try p.leaveOut(a, when.occurrence.?);
-                var new = a.*;
-                new.start = when.start;
-                new.end = when.end;
-                new.all_day = when.all_day;
-                new.repeat = null;
+                // It has the same uid, and says which one it was.
+                var new = p.list.items[i];
+                new.event.occurrence = .{ .date = when.occurrence.?, .time = a.start.time };
+                new.event.start = when.start;
+                new.event.end = when.end;
+                new.event.all_day = when.all_day;
+                new.event.repeat = null;
+                if (new.event.repeats_more) new.event.other = "";
+                new.event.repeats_more = false;
                 try p.list.append(p.arena, new);
                 return p.list.items.len - 1;
             },
@@ -92,7 +100,7 @@ const Plan = struct {
     }
     fn remove(context: *anyopaque, i: usize, occurrence: ?Date) error{OutOfMemory}!bool {
         const p = from(context);
-        const a = &p.list.items[i];
+        const a = &p.list.items[i].event;
         if (occurrence) |day| switch (which("Remove", a.name)) {
             .none => return false,
             .one => {
@@ -105,7 +113,7 @@ const Plan = struct {
         return true;
     }
 
-    fn leaveOut(p: *Plan, a: *Appointment, day: Date) !void {
+    fn leaveOut(p: *Plan, a: *flitz.ics.Event, day: Date) !void {
         a.repeat.?.except = try std.mem.concat(p.arena, Date, &.{ a.repeat.?.except, &.{day} });
     }
 
@@ -127,7 +135,7 @@ const Plan = struct {
         const p = from(context);
         const text = std.mem.trim(u8, name, " ");
         if (text.len == 0) return false;
-        p.list.items[i].name = try p.arena.dupe(u8, text);
+        p.list.items[i].event.name = try p.arena.dupe(u8, text);
         return true;
     }
     const vtable: Planner.Source.VTable = .{ .count = count, .entry = entry, .add = add, .change = change, .remove = remove, .rename = rename };
@@ -135,14 +143,77 @@ const Plan = struct {
     /// So many days after the first one that is shown.
     fn put(p: *Plan, day: i32, from_hour: u32, from_minute: u32, minutes: i64, name: []const u8, color: usize) !void {
         const start: Moment = .{ .date = p.planner.first.addDays(day) orelse return, .time = .{ .hour = from_hour, .minute = from_minute } };
-        try p.list.append(p.arena, .{ .start = start, .end = start.addMinutes(minutes) orelse return, .name = name, .color = colors[color] });
+        try p.append(.{ .start = start, .end = start.addMinutes(minutes) orelse return, .name = name }, color);
     }
 
     /// For whole days.
     fn putDays(p: *Plan, day: i32, days: i32, name: []const u8, color: usize) !void {
         const start = p.planner.first.addDays(day) orelse return;
         const end = start.addDays(days) orelse return;
-        try p.list.append(p.arena, .{ .start = .{ .date = start }, .end = .{ .date = end }, .name = name, .color = colors[color], .all_day = true });
+        try p.append(.{ .start = .{ .date = start }, .end = .{ .date = end }, .name = name, .all_day = true }, color);
+    }
+
+    fn newest(p: *Plan) *flitz.ics.Event {
+        return &p.list.items[p.list.items.len - 1].event;
+    }
+
+    const filters = &.{flitz.FileChooser.Filter{ .label = "Calendars", .pattern = "*.ics" }};
+
+    fn openChosen(_: *flitz.Widget, data: ?*anyopaque) void {
+        from(data.?).open() catch |err| app.fail(err);
+    }
+    fn open(p: *Plan) !void {
+        const result = try flitz.FileChooser.ask("Open a calendar", .{ .filters = filters }) orelse return;
+        defer result.deinit();
+        const bytes = std.Io.Dir.cwd().readFileAlloc(app.io, result.path(), app.gpa, .limited(100 << 20)) catch |err|
+            return flitz.dialog.alert("{s} cannot be read: {s}", .{ result.path(), @errorName(err) });
+        defer app.gpa.free(bytes);
+        // It stays in the arena.
+        const file = flitz.ics.parse(p.arena, bytes, p.zones) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.NotACalendar => return flitz.dialog.alert("{s} is no calendar.", .{result.path()}),
+        };
+        // Those that are here already are replaced.
+        var new: std.StringHashMapUnmanaged(void) = .empty;
+        for (file.events) |e| if (0 < e.uid.len) try new.put(p.arena, e.uid, {});
+        var n: usize = 0;
+        for (p.list.items) |a| if (!new.contains(a.event.uid)) {
+            p.list.items[n] = a;
+            n += 1;
+        };
+        p.list.items.len = n;
+        var unclear: usize = 0;
+        for (file.events) |e| {
+            try p.append(e, p.list.items.len);
+            if (e.repeats_more or 0 < e.zone_name.len) unclear += 1;
+        }
+        p.planner.entriesChanged();
+        p.planner.setCurrent(if (0 < file.events.len) n else null);
+        if (0 < file.events.len) {
+            p.planner.show(n);
+            p.calendar.setDate(p.planner.shownDays().first);
+        }
+        try p.update();
+        if (0 < unclear + file.skipped) try flitz.dialog.message(
+            "{d} of {d} appointments cannot be shown, or not on all of their days or at the right time.",
+            .{ unclear + file.skipped, file.events.len + file.skipped },
+        );
+    }
+
+    fn saveChosen(_: *flitz.Widget, data: ?*anyopaque) void {
+        from(data.?).save() catch |err| app.fail(err);
+    }
+    fn save(p: *Plan) !void {
+        const result = try flitz.FileChooser.ask("Save the calendar", .{ .kind = .save, .name = "planner.ics", .filters = filters }) orelse return;
+        defer result.deinit();
+        const events = try app.gpa.alloc(flitz.ics.Event, p.list.items.len);
+        defer app.gpa.free(events);
+        for (events, p.list.items) |*e, a| e.* = a.event;
+        var out: std.Io.Writer.Allocating = .init(app.gpa);
+        defer out.deinit();
+        flitz.ics.write(app.gpa, app.io, &out.writer, events, .{ .name = "Planner" }) catch return error.OutOfMemory;
+        std.Io.Dir.cwd().writeFile(app.io, .{ .sub_path = result.path(), .data = out.written() }) catch |err|
+            return flitz.dialog.alert("{s} cannot be written: {s}", .{ result.path(), @errorName(err) });
     }
 
     fn planned(_: *flitz.Widget, data: ?*anyopaque) void {
@@ -190,7 +261,7 @@ const Plan = struct {
     fn repeatChosen(_: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
         const i = p.planner.current orelse return;
-        p.list.items[i].repeat = p.repeats.value();
+        p.list.items[i].event.repeat = p.repeats.value();
         p.planner.entriesChanged();
         p.update() catch |err| app.fail(err);
     }
@@ -218,7 +289,7 @@ const Plan = struct {
             p.repeats.group.widget.deactivate();
             return p.about.setText("");
         };
-        var a = p.list.items[i];
+        var a = p.list.items[i].event;
         if (p.planner.occurrence) |day| {
             a.end.date = a.end.date.addDays(day.number() - a.start.date.number()) orelse return;
             a.start.date = day;
@@ -229,7 +300,7 @@ const Plan = struct {
         };
         p.repeats.group.widget.activate();
         // The days are those of the entry itself, wherever it is shown.
-        try p.repeats.setFirst(p.list.items[i].start.date);
+        try p.repeats.setFirst(p.list.items[i].event.start.date);
         try p.repeats.setValue(a.repeat);
         var one: [23]u8 = undefined;
         if (a.all_day) {
@@ -266,7 +337,12 @@ pub fn main(process: std.process.Init) !void {
         .repeats = try .create(g, .{}, ""),
         .days = try .create(.choice, g, .{}, ""),
         .zone = try .create(g, .{}, "&Time zone", &zones),
+        .zones = &zones,
     };
+    const open: *flitz.Button = try .create(g, .{}, "&Open\u{2026}");
+    open.widget.setCallback(Plan.openChosen, &plan);
+    const save: *flitz.Button = try .create(g, .{}, "&Save\u{2026}");
+    save.widget.setCallback(Plan.saveChosen, &plan);
     plan.zone.group.widget.flags = .{ .align_top = true, .align_left = true, .tab_to_focus = true };
     plan.zone.group.widget.tooltip = "Type a city or a country. If this is empty it is your own time zone.";
     plan.zone.group.widget.setCallback(Plan.zoneChosen, &plan);
@@ -292,14 +368,14 @@ pub fn main(process: std.process.Init) !void {
     try plan.put(0, 13, 0, 45, "Lunch with Kim", 2);
     try plan.put(1, 10, 0, 150, "Workshop on layouts and the metrics of fonts", 0);
     try plan.put(0, 8, 30, 15, "Stand-up", 3);
-    plan.list.items[plan.list.items.len - 1].repeat = .{ .every = .week, .weekdays = flitz.Repeat.workdays };
+    plan.newest().repeat = .{ .every = .week, .weekdays = flitz.Repeat.workdays };
     try plan.put(2, 11, 0, 120, "Dentist", 2);
     try plan.put(3, 14, 0, 90, "Review", 1);
     try plan.put(3, 14, 0, 30, "Backup", 3);
     try plan.put(3, 14, 45, 60, "Questions", 0);
     // At this time in Tokyo, wherever the user is.
     try plan.put(4, 18, 0, 45, "Call with Tokyo", 1);
-    plan.list.items[plan.list.items.len - 1].zone = zones.get(zones.indexOf("Asia/Tokyo").?);
+    plan.newest().zone = zones.get(zones.indexOf("Asia/Tokyo").?);
     // It goes on in the next day.
     try plan.put(4, 15, 0, 11 * 60, "Night shift", 3);
     try plan.putDays(-2, 4, "Kim is away", 2);
@@ -315,7 +391,7 @@ pub fn main(process: std.process.Init) !void {
     // Room for the longest text, whatever the font is.
     plan.about.columns = 24;
     try g.setLayout(row(&.{
-        fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(plan.days), fixed(plan.zone), fixed(plan.about), fixed(plan.repeats), grow(flitz.layout.space) })),
+        fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(plan.days), fixed(plan.zone), fixed(plan.about), fixed(plan.repeats), grow(flitz.layout.space), fixed(row(&.{ grow(open), grow(save) })) })),
         grow(plan.planner),
     }), .{});
     try common.run(window);

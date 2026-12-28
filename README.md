@@ -561,7 +561,8 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   there, and drag others there and back to the hours, where they get a time again. `add` and `change` are told so. More than
   `most_rows` of them above each other are only counted, until the user clicks there.
 - An entry with a `repeat` is seen on all days on which it happens again. A `Repeat` is for every so many days, weeks, months or
-  years, for some days of the week (`Repeat.workdays`), or for the second Tuesday or the last Friday of a month. It ends with
+  years, for some days of the week (`Repeat.workdays`), for the second Tuesday of a month, or with `last` for its last Friday or its
+  last day. It ends with
   `until` or after so many `times`, or never, and `except` has the days that are left out. `next` and `includes` also work
   without a planner.
 - If the user moves or removes one of those that repeat, then `change` and `remove` get the day on which it began before, as
@@ -593,6 +594,31 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   that it draws, so scrolling costs the same however many there are.
 - The callback comes for each of these, see `reason`. The names of the days are those of the `Calendar`.
 
+Calendar files, such as those that other programs export and send with invitations (.ics, RFC 5545), are read and written by `flitz.ics`:
+
+```zig
+var file = try flitz.ics.parse(gpa, bytes, &zones); // A flitz.ZoneList, which gets the zones that are in the file.
+defer file.deinit();
+for (file.events) |e| ...; // start, end, all_day, zone, repeat and name are as in an entry of a planner.
+try flitz.ics.write(gpa, io, writer, events, .{ .name = "Work" });
+```
+
+- An event also has a text (`about`), a `place` and a `uid`, by which another program knows it again. Keep that, and get one from
+  `newUid` for a new event.
+- What has no field, such as alarms and guests, is in `other` as it was, and is written again. So a program that keeps the whole
+  event loses nothing when it saves a file of another one.
+- A rule that a `Repeat` cannot say exactly, such as "on the 1st and the 15th", is not made into something similar. Then
+  `repeats_more` is set, the event has its first time only, and the rule is in `other`. This is also set if there are single
+  days besides a rule.
+- One of those that repeat may have been moved in the other program. It is an event of its own with the same `uid` and an
+  `occurrence`, and its day is in the `except` of the other one. Those that were canceled are only counted.
+- The zones are those of the system if it knows their names, and else what the file says about them, as for those of Outlook. If
+  that does not help either, `zone_name` has the name, and `zone` is null. When writing, all zones that are used are described
+  in the file.
+- An event without a zone, or with `Zone.user`, is written as one that is at this time wherever somebody is. Give those a
+  zone that others elsewhere should see at the right time.
+- Tasks, free times and colors are not read. It needs no window, so it also works in programs without one.
+
 `RepeatInput` is for choosing how something repeats, for a `Repeat`:
 
 ```zig
@@ -603,7 +629,7 @@ entry.repeat = again.value(); // In its callback.
 ```
 
 - The user chooses every how many days, weeks, months or years, on which days of the week or if a month has "day 23" or "the
-  fourth Wednesday", and an end: a last day, a number of times, or both. Below it are the first three dates.
+  fourth Wednesday", or on the last one or the last day of the month if the first day is that, and an end: a last day, a number of times, or both. Below it are the first three dates.
 - It only changes what the user changes. The days in `except` are not shown, but they stay, and the dates leave them out.
 - It is as high as what it shows, so put it in a layout. The window becomes higher if there is no room.
 - While the last day is no date yet, `value()` has the one before, and `isComplete()` is false.

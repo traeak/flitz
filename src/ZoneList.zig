@@ -36,6 +36,8 @@ pub const Place = struct {
     zone: ?*Zone = null,
     /// There is no use in trying again.
     is_bad: bool = false,
+    /// It is from addZone().
+    is_added: bool = false,
 
     /// Null if it does not match, and else from 0, which is best, to 3. The text is from fold() and not empty.
     fn rank(p: *const Place, typed: []const u8) ?u2 {
@@ -136,7 +138,10 @@ pub fn add(l: *ZoneList, name: []const u8, country: []const u8, rule: []const u8
 
 /// Where the one with this name is. If there is none, the system may know it still, such as "US/Eastern". Null if not.
 pub fn request(l: *ZoneList, name: []const u8) error{OutOfMemory}!?usize {
-    if (l.indexOf(name)) |i| return i;
+    return l.indexOf(name) orelse l.fromSystem(name);
+}
+
+fn fromSystem(l: *ZoneList, name: []const u8) error{OutOfMemory}!?usize {
     var zone = Zone.load(l.gpa, l.io, name) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
     errdefer zone.deinit(l.gpa);
     const p = try l.append(name, "", "", "");
@@ -146,16 +151,51 @@ pub fn request(l: *ZoneList, name: []const u8) error{OutOfMemory}!?usize {
     return l.places.items.len - 1;
 }
 
+/// The one with exactly this name, also if only the system knows it, but not one of addZone().
+pub fn named(l: *ZoneList, name: []const u8) error{OutOfMemory}!?*const Zone {
+    if (l.placeOf(name)) |i| return if (l.places.items[i].is_added) null else l.get(i);
+    return l.get(try l.fromSystem(name) orelse return null);
+}
+
+/// One that the program has made, such as with Zone.parse(). The list has it from now on, also if there is an error. If there
+/// is another one with this name it gets a number behind it, unless they are the same.
+pub fn addZone(l: *ZoneList, name: []const u8, zone: Zone) error{OutOfMemory}!*const Zone {
+    var own = zone;
+    errdefer own.deinit(l.gpa);
+    var buffer: [longest + 12]u8 = undefined;
+    const short = name[0..@min(name.len, longest)];
+    var text: []const u8 = short;
+    var n: u32 = 1;
+    while (l.placeOf(text)) |i| {
+        if (l.get(i)) |other| if (other.eql(&own)) {
+            own.deinit(l.gpa);
+            return other;
+        };
+        n += 1;
+        text = std.fmt.bufPrint(&buffer, "{s} {d}", .{ short, n }) catch unreachable;
+    }
+    const p = try l.append(text, "", "", "");
+    errdefer l.places.items.len -= 1;
+    own.name = p.name;
+    p.is_added = true;
+    p.zone = try l.keep(own);
+    return p.zone.?;
+}
+
 fn keep(l: *ZoneList, zone: Zone) error{OutOfMemory}!*Zone {
     const z = try l.gpa.create(Zone);
     z.* = zone;
     return z;
 }
 
+fn placeOf(l: *const ZoneList, name: []const u8) ?usize {
+    return for (l.places.items, 0..) |p, i| {
+        if (std.mem.eql(u8, p.name, name)) break i;
+    } else null;
+}
+
 fn has(l: *const ZoneList, name: []const u8) bool {
-    return for (l.places.items) |p| {
-        if (std.mem.eql(u8, p.name, name)) break true;
-    } else false;
+    return l.placeOf(name) != null;
 }
 
 fn append(l: *ZoneList, name: []const u8, country: []const u8, code: []const u8, about: []const u8) error{OutOfMemory}!*Place {

@@ -26,7 +26,7 @@ source: union(enum) {
     table: Table,
 },
 
-const Table = struct {
+pub const Table = struct {
     /// In seconds to the east of UTC, before all of the changes.
     first: i32 = 0,
     /// In the order of time.
@@ -34,17 +34,17 @@ const Table = struct {
     /// For the time after the last one.
     rule: ?Rule = null,
 };
-const Change = struct {
+pub const Change = struct {
     /// In UTC, as with Moment.number().
     at: i64,
     offset: i32,
 };
 /// Every year the same.
-const Rule = struct {
+pub const Rule = struct {
     offset: i32,
     summer: ?struct { offset: i32, start: Day, end: Day } = null,
 
-    const Day = struct {
+    pub const Day = struct {
         kind: union(enum) {
             /// From 1 to 365, without the 29th of February.
             plain: u16,
@@ -56,7 +56,8 @@ const Rule = struct {
         /// In seconds after midnight, which may be on other days.
         time: i32 = 2 * 60 * 60,
 
-        fn in(d: Day, year: u16) i64 {
+        /// By the clocks before it, as with Moment.number().
+        pub fn in(d: Day, year: u16) i64 {
             const n: i32 = switch (d.kind) {
                 .plain => |v| n: {
                     const leaps = Date.daysIn(year, 2) == 29 and 60 <= v;
@@ -76,7 +77,7 @@ const Rule = struct {
         }
     };
 
-    fn offsetAt(r: Rule, at: i64) i32 {
+    pub fn offsetAt(r: Rule, at: i64) i32 {
         const summer = r.summer orelse return r.offset;
         const here = Moment.fromNumber(at +| r.offset) orelse return r.offset;
         const start = summer.start.in(here.date.year) - r.offset;
@@ -90,7 +91,8 @@ const Rule = struct {
 pub const user: Zone = .{ .source = .user };
 pub const utc: Zone = .{ .name = "UTC", .source = .{ .table = .{} } };
 
-const epoch = 719162 * @as(i64, Time.day);
+/// The start of the year 1970, for Moment.number().
+pub const epoch = 719162 * @as(i64, Time.day);
 
 /// Always as many minutes to the east of UTC.
 pub fn fixed(name: []const u8, minutes: i32) Zone {
@@ -167,6 +169,18 @@ pub fn parse(gpa: std.mem.Allocator, name: []const u8, bytes: []const u8) error{
 pub fn deinit(z: *Zone, gpa: std.mem.Allocator) void {
     if (z.source == .table) gpa.free(z.source.table.changes);
     z.* = undefined;
+}
+
+/// If their clocks always show the same, whatever the names are.
+pub fn eql(a: *const Zone, b: *const Zone) bool {
+    if (a == b) return true;
+    if (a.source == .user or b.source == .user) return a.source == .user and b.source == .user;
+    const s = a.source.table;
+    const t = b.source.table;
+    if (s.first != t.first or !std.meta.eql(s.rule, t.rule) or s.changes.len != t.changes.len) return false;
+    return for (s.changes, t.changes) |c, d| {
+        if (!std.meta.eql(c, d)) break false;
+    } else true;
 }
 
 /// With a rule as in the variable TZ of POSIX, such as "CET-1CEST,M3.5.0,M10.5.0/3". It is for all years. Null if it is none.

@@ -22,6 +22,9 @@ weekdays: Weekdays = .empty,
 /// For months and years: on the same day of the week, such as the second Tuesday. The fifth one is the last one, which there is
 /// in every month. Else it is on the same day of the month, and months that have no such day are left out.
 by_weekday: bool = false,
+/// For months and years: on the last day of the month, or with "by_weekday" on the last such day of the week. This only matters
+/// if the first one is both the fourth and the last, or for months of different lengths.
+last: bool = false,
 /// The last day on which it can happen.
 until: ?Date = null,
 /// How often it happens, with the first time.
@@ -99,11 +102,13 @@ fn monthOf(d: Date) i32 {
 }
 
 fn inMonth(r: *const Repeat, first: Date, year: i32, month: i32) ?Date {
-    if (!r.by_weekday) return .init(year, month, first.day);
+    if (!r.by_weekday and !r.last) return .init(year, month, first.day);
     const start = Date.init(year, month, 1) orelse return null;
+    const length = Date.daysIn(start.year, start.month);
+    if (!r.by_weekday) return .init(year, month, length);
     const ahead = @mod(@as(i32, @backingInt(first.weekday())) - @backingInt(start.weekday()), 7);
-    const day = 1 + ahead + 7 * @divFloor(@as(i32, first.day) - 1, 7);
-    return .init(year, month, if (Date.daysIn(start.year, start.month) < day) day - 7 else day);
+    const day = 1 + ahead + 7 * if (r.last) 4 else @divFloor(@as(i32, first.day) - 1, 7);
+    return .init(year, month, if (length < day) day - 7 else day);
 }
 
 fn testDays(r: Repeat, first: Date, wanted: []const [3]i32) !void {
@@ -137,6 +142,12 @@ test Repeat {
     try testDays(.{ .every = .month, .by_weekday = true }, day(2026, 12, 31), &.{ .{ 2026, 12, 31 }, .{ 2027, 1, 28 }, .{ 2027, 2, 25 } });
     try testDays(.{ .every = .year, .by_weekday = true }, day(2026, 11, 26), &.{ .{ 2026, 11, 26 }, .{ 2027, 11, 25 } });
 
+    // The first one is the fourth and the last Friday, and the others are the last ones, or the fourth ones.
+    try testDays(.{ .every = .month, .by_weekday = true, .last = true }, day(2027, 9, 24), &.{ .{ 2027, 9, 24 }, .{ 2027, 10, 29 }, .{ 2027, 11, 26 }, .{ 2027, 12, 31 } });
+    try testDays(.{ .every = .month, .by_weekday = true }, day(2027, 9, 24), &.{ .{ 2027, 9, 24 }, .{ 2027, 10, 22 } });
+    try testDays(.{ .every = .month, .last = true }, day(2027, 2, 28), &.{ .{ 2027, 2, 28 }, .{ 2027, 3, 31 }, .{ 2027, 4, 30 } });
+    try testDays(.{ .every = .year, .last = true }, day(2027, 2, 28), &.{ .{ 2027, 2, 28 }, .{ 2028, 2, 29 }, .{ 2029, 2, 28 } });
+
     // How it ends. What is left out still counts.
     const some: Repeat = .{ .every = .week, .times = 3, .except = &.{day(2026, 12, 30)} };
     try testDays(some, first, &.{ .{ 2026, 12, 23 }, .{ 2027, 1, 6 } });
@@ -147,8 +158,8 @@ test Repeat {
     for (std.enums.values(Every)) |every| try expectEqual(null, (Repeat{ .every = every, .interval = 65535 }).next(day(9999, 12, 30), day(9999, 12, 31)));
 
     // Wherever one begins to look, it finds the same.
-    for (std.enums.values(Every)) |every| for ([_]u16{ 0, 1, 3 }) |interval| for ([_]bool{ false, true }) |by_weekday| {
-        const r: Repeat = .{ .every = every, .interval = interval, .by_weekday = by_weekday, .weekdays = .initMany(&.{ .monday, .wednesday }) };
+    for (std.enums.values(Every)) |every| for ([_]u16{ 0, 1, 3 }) |interval| for ([_]bool{ false, true }) |by_weekday| for ([_]bool{ false, true }) |last_one| {
+        const r: Repeat = .{ .every = every, .interval = interval, .by_weekday = by_weekday, .last = last_one, .weekdays = .initMany(&.{ .monday, .wednesday }) };
         var counted = r;
         counted.times = 2000;
         const start = day(2024, 1, 31);

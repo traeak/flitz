@@ -152,6 +152,8 @@ pub const Canvas = @import("Canvas.zig");
 pub const Line = Canvas.Line;
 pub const Surface = @import("Surface.zig");
 pub const png = @import("png.zig");
+/// Calendar files.
+pub const ics = @import("ics.zig");
 /// For the frames of a GIF.
 pub const gif = @import("gif.zig");
 /// Reads PNG, GIF, JPEG, BMP, PNM, XPM and XBM.

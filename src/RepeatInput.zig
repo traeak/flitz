@@ -35,10 +35,11 @@ pub const Texts = struct {
     until: []const u8 = "&Until",
     at_most: []const u8 = "At &most",
     times: []const u8 = "times",
-    /// Such as "On day 23", "On the fourth Wednesday" and "On day 23 of December".
+    /// Such as "On day 23", "On the fourth Wednesday", "On the last day" and "On day 23 of December".
     on_day: []const u8 = "On day",
     on_the: []const u8 = "On the",
     of: []const u8 = "of",
+    on_last_day: []const u8 = "On the last day",
     ordinals: [5][]const u8 = .{ "first", "second", "third", "fourth", "last" },
     weekdays: [7][]const u8 = .{ "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" },
     /// In front of the dates, and if there are none.
@@ -133,7 +134,7 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8) Error!*RepeatI
         cell.* = layouts.grow(b);
     }
     r.by = try .create(.choice, g, .{}, "");
-    for ([_][]const u8{ "1", "2" }) |name| _ = try r.by.add(name, null, null);
+    for ([_][]const u8{ "1", "2", "3", "4" }) |name| _ = try r.by.add(name, null, null);
     r.has_until = try .createCheck(g, .{}, texts.until);
     r.until = try .create(g, .{}, "");
     r.has_times = try .createCheck(g, .{}, texts.at_most);
@@ -237,13 +238,15 @@ fn refresh(r: *RepeatInput) Error!void {
         r.every.widget().relayout();
     };
     r.every.setValue(@backingInt(every));
-    r.by.setValue(@intFromBool(r.repeat.by_weekday));
+    const by: By = if (r.repeat.by_weekday) (if (r.repeat.last) .last_weekday else .weekday) else if (r.repeat.last) .last_day else .day;
+    r.by.setValue(@backingInt(by));
 
     var out: std.Io.Writer.Allocating = .init(app.gpa);
     defer out.deinit();
-    for (r.by.group.children.items, 0..) |item, i| {
+    for (r.by.group.children.items, std.enums.values(By)) |item, one| {
+        setVisible(item, one == by or r.offers(one, by));
         out.clearRetainingCapacity();
-        r.writeDay(&out.writer, i == 1) catch return error.OutOfMemory;
+        r.writeDay(&out.writer, one) catch return error.OutOfMemory;
         if (std.mem.eql(u8, item.label, out.written())) continue;
         try item.copyLabel(out.written());
         r.by.widget().relayout();
@@ -257,13 +260,32 @@ fn setVisible(w: *Widget, on: bool) void {
     if (on) w.show() else w.hide();
 }
 
-/// As Repeat.next() counts them.
-fn writeDay(r: *const RepeatInput, w: *std.Io.Writer, by_weekday: bool) std.Io.Writer.Error!void {
+/// On which day of a month, in the order of the menu.
+const By = enum { day, weekday, last_weekday, last_day };
+
+/// Only what fits to the first day. From the 29th on the day of the week is always the last one, so these two are the same.
+fn offers(r: *const RepeatInput, one: By, chosen: By) bool {
     const d = r.first;
-    if (by_weekday)
-        try w.print("{s} {s} {s}", .{ texts.on_the, texts.ordinals[(d.day - 1) / 7], texts.weekdays[@backingInt(d.weekday())] })
-    else
-        try w.print("{s} {d}", .{ texts.on_day, d.day });
+    const length = Date.daysIn(d.year, d.month);
+    return switch (one) {
+        .day => true,
+        .weekday => d.day <= 28 or chosen != .last_weekday,
+        .last_weekday => d.day <= 28 and length < d.day + 7,
+        .last_day => d.day == length,
+    };
+}
+
+/// As Repeat.next() counts them.
+fn writeDay(r: *const RepeatInput, w: *std.Io.Writer, by: By) std.Io.Writer.Error!void {
+    const d = r.first;
+    switch (by) {
+        .day => try w.print("{s} {d}", .{ texts.on_day, d.day }),
+        .weekday, .last_weekday => {
+            const nth = if (by == .last_weekday) 4 else (d.day - 1) / 7;
+            try w.print("{s} {s} {s}", .{ texts.on_the, texts.ordinals[nth], texts.weekdays[@backingInt(d.weekday())] });
+        },
+        .last_day => try w.writeAll(texts.on_last_day),
+    }
     if (r.repeat.every == .year) try w.print(" {s} {s}", .{ texts.of, Calendar.month_names[d.month - 1] });
 }
 
@@ -310,7 +332,9 @@ fn take(r: *RepeatInput, w: *Widget) Error!void {
     } else if (w == &r.every.group.widget) {
         to.every = @fromBackingInt(@as(u2, @intCast(r.every.value() orelse return)));
     } else if (w == &r.by.group.widget) {
-        to.by_weekday = r.by.value() == 1;
+        const by: By = @fromBackingInt(@as(u2, @intCast(r.by.value() orelse return)));
+        to.by_weekday = by == .weekday or by == .last_weekday;
+        to.last = by == .last_weekday or by == .last_day;
     } else if (w == &r.has_until.widget) {
         if (r.has_until.value() and r.until.value() == null) try r.until.setValue(r.usualEnd());
         to.until = if (r.has_until.value()) r.until.value() else null;

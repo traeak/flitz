@@ -19647,6 +19647,39 @@ test "the words of a repeat editor are what it does" {
             if (std.mem.find(u8, text, "last") == null) try expect(std.mem.find(u8, text, ([_][]const u8{ "first", "second", "third", "fourth" })[nth]) != null);
         }
     }
+    // What there is to choose from: the fourth Friday may be the last one, and a day may be the last one of its month.
+    const Shown = struct { flitz.Date, []const u8 };
+    for ([_]Shown{
+        .{ day(2027, 9, 23), "On day 23|On the fourth Thursday" },
+        .{ day(2027, 9, 24), "On day 24|On the fourth Friday|On the last Friday" },
+        .{ day(2027, 9, 29), "On day 29|On the last Wednesday" },
+        .{ day(2027, 9, 30), "On day 30|On the last Thursday|On the last day" },
+        .{ day(2027, 2, 28), "On day 28|On the fourth Sunday|On the last Sunday|On the last day" },
+    }) |shown| {
+        try r.setFirst(shown[0]);
+        try r.setValue(.{ .every = .month });
+        var wanted = std.mem.splitScalar(u8, shown[1], '|');
+        for (r.by.group.children.items, 0..) |item, i| if (item.visible()) {
+            try expectText(wanted.next().?, item.label);
+            // It does what it says.
+            r.by.setValue(i);
+            r.by.widget().doCallback();
+            const repeat = r.value().?;
+            try expectEqual(std.mem.startsWith(u8, item.label, "On the last"), repeat.last or 28 < shown[0].day and repeat.by_weekday);
+            try expectEqual(std.mem.endsWith(u8, item.label, "day") and !std.mem.endsWith(u8, item.label, "last day"), repeat.by_weekday);
+            try expectText(item.label, r.by.current().?.label);
+        };
+        try expectEqual(null, wanted.next());
+    }
+    // One of the program is always shown, whatever the first day is.
+    try r.setFirst(day(2026, 12, 2));
+    try r.setValue(.{ .every = .month, .last = true });
+    try expectText("On the last day", r.by.current().?.label);
+    try expect(r.by.current().?.visible());
+    try r.setValue(.{ .every = .month, .by_weekday = true, .last = true });
+    try expectText("On the last Wednesday", r.by.current().?.label);
+    try expectText("On 2026-12-30, 2027-01-27, 2027-02-24, \u{2026}", r.dates.label);
+
     try r.setFirst(day(2026, 12, 23));
     try r.setValue(.{ .every = .year, .by_weekday = true });
     try expectText("On the fourth Wednesday of December", r.by.current().?.label);
