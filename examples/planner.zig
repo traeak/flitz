@@ -18,7 +18,7 @@ const column = flitz.layout.column;
 const fixed = flitz.layout.fixed;
 const grow = flitz.layout.grow;
 
-const Appointment = struct { start: Moment, end: Moment, name: []const u8, color: flitz.Color, all_day: bool = false };
+const Appointment = struct { start: Moment, end: Moment, name: []const u8, color: flitz.Color, all_day: bool = false, repeat: ?flitz.Repeat = null };
 const colors = [_]flitz.Color{ .rgb(0x3b, 0x74, 0xc4), .rgb(0x4a, 0x9a, 0x55), .rgb(0xc4, 0x8a, 0x2a), .rgb(0xa8, 0x4a, 0x8c) };
 
 /// All that is planned, and the widgets that show it.
@@ -29,6 +29,7 @@ const Plan = struct {
     calendar: *flitz.Calendar,
     title: *flitz.Widget,
     about: *flitz.Input,
+    repeats: *flitz.Menu,
 
     fn from(context: *anyopaque) *Plan {
         return @ptrCast(@alignCast(context));
@@ -38,7 +39,7 @@ const Plan = struct {
     }
     fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!Planner.Entry {
         const a = from(context).list.items[i];
-        return .{ .start = a.start, .end = a.end, .name = a.name, .color = a.color, .all_day = a.all_day };
+        return .{ .start = a.start, .end = a.end, .name = a.name, .color = a.color, .all_day = a.all_day, .repeat = a.repeat };
     }
     fn add(context: *anyopaque, when: Planner.When) error{OutOfMemory}!?usize {
         const p = from(context);
@@ -52,15 +53,71 @@ const Plan = struct {
         return p.list.items.len - 1;
     }
     fn change(context: *anyopaque, i: usize, when: Planner.When) error{OutOfMemory}!?usize {
-        const a = &from(context).list.items[i];
+        const p = from(context);
+        const a = &p.list.items[i];
+        if (a.repeat != null) switch (which("Change", a.name)) {
+            .none => return null,
+            .one => {
+                try p.leaveOut(a, when.occurrence.?);
+                var new = a.*;
+                new.start = when.start;
+                new.end = when.end;
+                new.all_day = when.all_day;
+                new.repeat = null;
+                try p.list.append(p.arena, new);
+                return p.list.items.len - 1;
+            },
+            .all => {
+                // As much later as this one, from the first time on.
+                const by = when.start.date.number() - when.occurrence.?.number();
+                const start: Moment = .{ .date = a.start.date.addDays(by) orelse return null, .time = when.start.time };
+                a.end = start.addMinutes(@divTrunc(when.end.number() - when.start.number(), 60)) orelse return null;
+                a.start = start;
+                a.all_day = when.all_day;
+                const except = try p.arena.dupe(Date, a.repeat.?.except);
+                for (except) |*d| d.* = d.addDays(by) orelse d.*;
+                a.repeat = a.repeat.?.shifted(by);
+                a.repeat.?.except = except;
+                return i;
+            },
+        };
         a.start = when.start;
         a.end = when.end;
         a.all_day = when.all_day;
         return i;
     }
-    fn remove(context: *anyopaque, i: usize) error{OutOfMemory}!bool {
-        _ = from(context).list.orderedRemove(i);
+    fn remove(context: *anyopaque, i: usize, occurrence: ?Date) error{OutOfMemory}!bool {
+        const p = from(context);
+        const a = &p.list.items[i];
+        if (occurrence) |day| switch (which("Remove", a.name)) {
+            .none => return false,
+            .one => {
+                try p.leaveOut(a, day);
+                return true;
+            },
+            .all => {},
+        };
+        _ = p.list.orderedRemove(i);
         return true;
+    }
+
+    fn leaveOut(p: *Plan, a: *Appointment, day: Date) !void {
+        a.repeat.?.except = try std.mem.concat(p.arena, Date, &.{ a.repeat.?.except, &.{day} });
+    }
+
+    /// Asks if this is for one of those that repeat, or for all.
+    fn which(comptime what: []const u8, name: []const u8) enum { none, one, all } {
+        var buffer: [300]u8 = undefined;
+        const text = std.fmt.bufPrint(&buffer, what ++ " only this one, or all of \"{s}\"?", .{name}) catch what ++ " only this one, or all?";
+        const answer = flitz.dialog.choice(text, .{ .buttons = &.{ "&Only this one", "&All", "Cancel" } }) catch |err| {
+            app.fail(err);
+            return .none;
+        };
+        return switch (answer orelse 2) {
+            0 => .one,
+            1 => .all,
+            else => .none,
+        };
     }
     fn rename(context: *anyopaque, i: usize, name: []const u8) error{OutOfMemory}!bool {
         const p = from(context);
@@ -106,6 +163,37 @@ const Plan = struct {
         p.update() catch |err| app.fail(err);
     }
 
+    const Choice = struct { []const u8, ?flitz.Repeat };
+    const choices = [_]Choice{
+        .{ "Once", null },
+        .{ "Every day", .{ .every = .day } },
+        .{ "From Monday to Friday", .{ .every = .week, .weekdays = flitz.Repeat.workdays } },
+        .{ "Every week", .{ .every = .week } },
+        .{ "Every other week", .{ .every = .week, .interval = 2 } },
+        .{ "Every month", .{ .every = .month } },
+        .{ "Same weekday each month", .{ .every = .month, .by_weekday = true } },
+        .{ "Every year", .{ .every = .year } },
+    };
+
+    fn repeatChosen(_: *flitz.Widget, data: ?*anyopaque) void {
+        const p = from(data.?);
+        const i = p.planner.current orelse return;
+        p.list.items[i].repeat = choices[p.repeats.value() orelse return][1];
+        p.planner.entriesChanged();
+        p.update() catch |err| app.fail(err);
+    }
+
+    /// Without what was left out, which no choice has.
+    fn choiceOf(repeat: ?flitz.Repeat) ?usize {
+        const r = repeat orelse return 0;
+        for (choices[1..], 1..) |c, i| {
+            const o = c[1].?;
+            if (o.every == r.every and o.interval == r.interval and o.by_weekday == r.by_weekday and o.weekdays.eql(r.weekdays)) return i;
+        }
+        // Such as from Tuesday to Saturday, after moving it.
+        return null;
+    }
+
     /// The other widgets show the same as the planner.
     fn update(p: *Plan) !void {
         const shown = p.planner.shownDays();
@@ -114,8 +202,17 @@ const Plan = struct {
         var buffer: [100]u8 = undefined;
         const month = shown.first.month;
         try p.title.copyLabel(std.fmt.bufPrint(&buffer, "{s} {d}, week {d}", .{ flitz.Calendar.month_names[month - 1], shown.first.year, shown.first.week() }) catch unreachable);
-        const i = p.planner.current orelse return p.about.setText("");
-        const a = p.list.items[i];
+        const i = p.planner.current orelse {
+            p.repeats.widget().deactivate();
+            return p.about.setText("");
+        };
+        var a = p.list.items[i];
+        if (p.planner.occurrence) |day| {
+            a.end.date = a.end.date.addDays(day.number() - a.start.date.number()) orelse return;
+            a.start.date = day;
+        }
+        p.repeats.widget().activate();
+        p.repeats.setValue(choiceOf(a.repeat));
         var one: [23]u8 = undefined;
         if (a.all_day) {
             const last = a.end.date.addDays(-1) orelse return;
@@ -141,6 +238,7 @@ pub fn main(process: std.process.Init) !void {
         .calendar = try .create(g, .{}, ""),
         .title = try .createLabel(g, ""),
         .about = try .createOutput(g, .{}, ""),
+        .repeats = try .create(.choice, g, .{}, ""),
     };
     // Always the same picture.
     if (common.isPicture()) {
@@ -154,11 +252,15 @@ pub fn main(process: std.process.Init) !void {
     days.setValue(2);
     days.widget().setCallback(Plan.daysChosen, &plan);
 
+    for (Plan.choices) |c| _ = try plan.repeats.add(c[0], null, null);
+    plan.repeats.widget().setCallback(Plan.repeatChosen, &plan);
+
     try plan.put(0, 9, 0, 60, "Planning", 0);
     try plan.put(0, 9, 30, 90, "Call with the printer", 1);
     try plan.put(0, 13, 0, 45, "Lunch with Kim", 2);
     try plan.put(1, 10, 0, 150, "Workshop on layouts and the metrics of fonts", 0);
-    try plan.put(2, 8, 30, 15, "Stand-up", 3);
+    try plan.put(0, 8, 30, 15, "Stand-up", 3);
+    plan.list.items[plan.list.items.len - 1].repeat = .{ .every = .week, .weekdays = flitz.Repeat.workdays };
     try plan.put(2, 11, 0, 120, "Dentist", 2);
     try plan.put(3, 14, 0, 90, "Review", 1);
     try plan.put(3, 14, 0, 30, "Backup", 3);
@@ -178,7 +280,7 @@ pub fn main(process: std.process.Init) !void {
     // Room for the longest text, whatever the font is.
     plan.about.columns = 24;
     try g.setLayout(row(&.{
-        fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(days), fixed(plan.about), grow(flitz.layout.space) })),
+        fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(days), fixed(plan.about), fixed(plan.repeats), grow(flitz.layout.space) })),
         grow(plan.planner),
     }), .{});
     try common.run(window);

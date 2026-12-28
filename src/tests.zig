@@ -7558,7 +7558,7 @@ fn momentOf(d: i32, text: []const u8) flitz.Moment {
 
 const PlannerTest = struct {
     const Planner = flitz.Planner;
-    const Kept = struct { start: flitz.Moment, end: flitz.Moment, name: []const u8 = "", read_only: bool = false, all_day: bool = false };
+    const Kept = struct { start: flitz.Moment, end: flitz.Moment, name: []const u8 = "", read_only: bool = false, all_day: bool = false, repeat: ?flitz.Repeat = null };
 
     s: Setup,
     window: *flitz.Window,
@@ -7567,6 +7567,11 @@ const PlannerTest = struct {
     names: std.heap.ArenaAllocator,
     asked: usize = 0,
     refuses: bool = false,
+    moves_all: bool = true,
+    told_day: ?flitz.Date = null,
+    /// During the callback.
+    seen_day: ?flitz.Date = null,
+    left_out: flitz.Date = undefined,
     reasons: std.ArrayList(Planner.Reason) = .empty,
 
     fn from(context: *anyopaque) *PlannerTest {
@@ -7579,7 +7584,7 @@ const PlannerTest = struct {
         const x = from(context);
         x.asked += 1;
         const k = x.list.items[i];
-        return .{ .start = k.start, .end = k.end, .name = k.name, .read_only = k.read_only, .all_day = k.all_day };
+        return .{ .start = k.start, .end = k.end, .name = k.name, .read_only = k.read_only, .all_day = k.all_day, .repeat = k.repeat };
     }
     fn add(context: *anyopaque, when: Planner.When) error{OutOfMemory}!?usize {
         const x = from(context);
@@ -7590,7 +7595,23 @@ const PlannerTest = struct {
     }
     fn change(context: *anyopaque, i: usize, when: Planner.When) error{OutOfMemory}!?usize {
         const x = from(context);
+        x.told_day = when.occurrence;
         if (x.refuses) return null;
+        if (x.list.items[i].repeat) |r| {
+            // All of them, or only this one.
+            const k = &x.list.items[i];
+            if (x.moves_all) {
+                const by = when.start.date.number() - when.occurrence.?.number();
+                k.start = .{ .date = k.start.date.addDays(by).?, .time = when.start.time };
+                k.end = k.start.addMinutes(@divTrunc(when.end.number() - when.start.number(), 60)).?;
+                k.repeat = r.shifted(by);
+                return i;
+            }
+            x.left_out = when.occurrence.?;
+            k.repeat.?.except = (&x.left_out)[0..1];
+            try x.list.append(testing.allocator, .{ .start = when.start, .end = when.end, .name = k.name, .all_day = when.all_day });
+            return x.list.items.len - 1;
+        }
         var k = x.list.orderedRemove(i);
         k.start = when.start;
         k.end = when.end;
@@ -7598,8 +7619,9 @@ const PlannerTest = struct {
         try x.list.append(testing.allocator, k);
         return x.list.items.len - 1;
     }
-    fn remove(context: *anyopaque, i: usize) error{OutOfMemory}!bool {
+    fn remove(context: *anyopaque, i: usize, occurrence: ?flitz.Date) error{OutOfMemory}!bool {
         const x = from(context);
+        x.told_day = occurrence;
         if (x.refuses) return false;
         _ = x.list.orderedRemove(i);
         return true;
@@ -7613,6 +7635,7 @@ const PlannerTest = struct {
     fn told(_: *flitz.Widget, data: ?*anyopaque) void {
         const x = from(data.?);
         x.reasons.append(testing.allocator, x.p.reason) catch unreachable;
+        x.seen_day = x.p.occurrence;
     }
     const all: Planner.Source.VTable = .{ .count = count, .entry = entry, .add = add, .change = change, .remove = remove, .rename = rename };
     const fixed_ones: Planner.Source.VTable = .{ .count = count, .entry = entry };
@@ -8088,6 +8111,157 @@ test "whole days in a planner" {
     // Its start stays before its end.
     try x.drag(.{ r.right() - 2, r.centerY() }, .{ p.columnRect(6).centerX(), r.centerY() });
     try x.expectTimes(0, momentOf(25, "00:00"), momentOf(26, "00:00"));
+}
+
+test "entries of a planner that repeat" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    const setRepeat = struct {
+        fn set(t: *PlannerTest, i: usize, r: ?flitz.Repeat) !void {
+            t.list.items[i].repeat = r;
+            t.p.entriesChanged();
+            try app.check();
+        }
+    }.set;
+    const days = struct {
+        /// The columns in which an entry begins, as bits.
+        fn of(planner: *const flitz.Planner, i: usize) u32 {
+            var all: u32 = 0;
+            for (planner.pieces.items) |piece| if (piece.entry == i and piece.starts) {
+                all |= @as(u32, 1) << @intCast(piece.column);
+            };
+            return all;
+        }
+    }.of;
+    // Since the 1st, which was a Tuesday.
+    try x.put(1, "09:00", 1, "10:00", "a");
+    try expectEqual(0, days(p, 0));
+    try setRepeat(&x, 0, .{ .every = .week, .weekdays = flitz.Repeat.workdays });
+    try expectEqual(0b0011111, days(p, 0));
+    try setRepeat(&x, 0, .{ .every = .day, .interval = 2 });
+    try expectEqual(0b1010101, days(p, 0));
+    try setRepeat(&x, 0, .{ .every = .day, .until = day(2026, 12, 23) });
+    try expectEqual(0b0000111, days(p, 0));
+    // One that goes over midnight is seen on the day after the last one, too, and on the first day from the one before.
+    x.list.items[0].start = momentOf(1, "22:00");
+    x.list.items[0].end = momentOf(2, "02:00");
+    try setRepeat(&x, 0, .{ .every = .week, .weekdays = .initMany(&.{ .sunday, .wednesday }) });
+    try expectEqual(0b1000100, days(p, 0));
+    try expectEqual(4, p.pieces.items.len);
+    try expectEqual(day(2026, 12, 20), p.pieces.items[0].occurrence.?);
+    // For whole days, over the week that is shown and longer.
+    x.list.items[0].all_day = true;
+    try setRepeat(&x, 0, .{ .every = .week, .interval = 1 });
+    try expectEqual(0b0000010, days(p, 0));
+    x.list.items[0].end = momentOf(16, "00:00");
+    try setRepeat(&x, 0, .{ .every = .week });
+    try expectEqual(3, p.rows);
+    try expectEqual(3, p.pieces.items.len);
+
+    // Only one of them is the current one, and the program is told which one that was.
+    x.list.items[0] = .{ .start = momentOf(1, "09:00"), .end = momentOf(1, "10:00"), .name = "a" };
+    try setRepeat(&x, 0, .{ .every = .week, .weekdays = flitz.Repeat.workdays });
+    const middle = x.at(23, "09:30");
+    try single(&x.s, x.window, middle[0], middle[1], .{});
+    try app.check();
+    try expectEqual(day(2026, 12, 23), p.occurrence.?);
+    const other = x.at(24, "09:30");
+    try expect(!std.meta.eql(x.window.surface.at(@intCast(middle[0]), @intCast(middle[1])), x.window.surface.at(@intCast(other[0]), @intCast(other[1]))));
+    // Two clicks on different ones are no double click.
+    try single(&x.s, x.window, other[0], other[1], .{});
+    try app.check();
+    try x.expectReasons(&.{ .selected, .selected });
+    try expectEqual(day(2026, 12, 24), p.occurrence.?);
+
+    // All of them move. It only begins at another time.
+    try x.drag(other, x.at(24, "11:30"));
+    try expectEqual(day(2026, 12, 24), x.told_day.?);
+    try x.expectTimes(0, momentOf(1, "11:00"), momentOf(1, "12:00"));
+    try expectEqual(0b0011111, days(p, 0));
+    try expectEqual(day(2026, 12, 24), p.occurrence.?);
+    try expectEqual(day(2026, 12, 24), x.seen_day.?);
+    // A day later, so they are from Tuesday to Saturday.
+    try x.drag(x.at(24, "11:30"), x.at(25, "11:30"));
+    try x.expectTimes(0, momentOf(2, "11:00"), momentOf(2, "12:00"));
+    try expectEqual(0b0111110, days(p, 0));
+    try expectEqual(day(2026, 12, 25), p.occurrence.?);
+    // The end, of one that is not the first.
+    const low = x.at(25, "12:00");
+    try x.drag(.{ low[0], low[1] - 3 }, x.at(25, "13:00"));
+    try x.expectTimes(0, momentOf(2, "11:00"), momentOf(2, "13:00"));
+
+    // Only this one: the program makes another entry of it.
+    x.moves_all = false;
+    try x.drag(x.at(23, "11:30"), x.at(23, "15:30"));
+    try expectEqual(2, x.list.items.len);
+    try x.expectTimes(1, momentOf(23, "15:00"), momentOf(23, "17:00"));
+    try expectEqual(1, p.current.?);
+    try expectEqual(null, p.occurrence);
+    try expectEqual(null, x.seen_day);
+    try expectEqual(0b0111010, days(p, 0));
+    try expect(p.occurrenceRect(0, day(2026, 12, 23)) == null and p.occurrenceRect(0, day(2026, 12, 24)) != null);
+
+    // The keys go from one to the next, and through those of the other one.
+    _ = p.group.widget.takeFocus();
+    try x.key(.home, .{});
+    try expectEqual(day(2026, 12, 22), p.occurrence.?);
+    try x.key(.down, .{});
+    try expectEqual(1, p.current.?);
+    try x.key(.down, .{});
+    try expectEqual(day(2026, 12, 24), p.occurrence.?);
+    try x.key(.right, .{});
+    try expectEqual(day(2026, 12, 25), p.occurrence.?);
+    try x.key(.up, .{});
+    try expectEqual(day(2026, 12, 24), p.occurrence.?);
+    try x.key(.down, .{});
+    try expectEqual(day(2026, 12, 25), p.occurrence.?);
+    x.moves_all = true;
+    try x.key(.up, .{ .alt = true });
+    try expectEqual(day(2026, 12, 25), x.told_day.?);
+    try x.expectTimes(0, momentOf(2, "10:45"), momentOf(2, "12:45"));
+    // Renaming is at the one that was chosen.
+    try x.key(.f2, .{});
+    try expect(p.columnRect(4).contains(p.editor.?.widget.rect.centerX(), p.editor.?.widget.rect.centerY()));
+    try press(&x.s, x.window, .escape, "");
+    // Another one becomes the current one while one is dragged: neither moves.
+    const before = x.list.items[0].start;
+    try holdTo(&x.s, x.window, x.at(24, "11:30"), x.at(24, "14:30"));
+    p.setCurrent(1);
+    try mouse(&x.s, x.window, x.at(24, "14:30")[0], x.at(24, "14:30")[1], false);
+    try app.check();
+    try expectEqual(before, x.list.items[0].start);
+    try x.expectTimes(1, momentOf(23, "15:00"), momentOf(23, "17:00"));
+    // In another week the first one that is shown is meant.
+    p.setCurrent(null);
+    p.showDay(day(2027, 1, 13));
+    p.setCurrent(0);
+    try app.check();
+    try expectEqual(day(2027, 1, 12), p.occurrence.?);
+    // If it does not happen there anymore, too.
+    try setRepeat(&x, 0, .{ .every = .week, .weekdays = .initMany(&.{.friday}) });
+    try expectEqual(day(2027, 1, 15), p.occurrence.?);
+    // Those that are longer than a day are beside each other, where two quick clicks are no double click, too.
+    x.list.items[1] = .{ .start = momentOf(1, "09:00"), .end = momentOf(2, "15:00"), .name = "b" };
+    try setRepeat(&x, 1, .{ .every = .day });
+    const beside = [_]flitz.Rectangle{ p.occurrenceRect(1, day(2027, 1, 10)).?, p.occurrenceRect(1, day(2027, 1, 11)).? };
+    const both = x.at(11, "12:00")[1];
+    x.reasons.clearRetainingCapacity();
+    for ([_]i32{ beside[0].right() - 1, beside[1].x }) |place| {
+        try mouse(&x.s, x.window, place, both, true);
+        try mouse(&x.s, x.window, place, both, false);
+    }
+    try x.expectReasons(&.{ .selected, .selected });
+    p.setCurrent(0);
+    try app.check();
+    x.refuses = true;
+    try x.key(.delete, .{});
+    try expectEqual(day(2027, 1, 15), x.told_day.?);
+    try expectEqual(day(2027, 1, 15), p.occurrence.?);
+    try setRepeat(&x, 0, .{ .every = .day, .times = 0 });
+    try expectEqual(null, p.current);
+    try expectEqual(null, p.occurrence);
 }
 
 test "a planner whose source cannot do much" {

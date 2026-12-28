@@ -8,7 +8,7 @@
 //! make it longer or shorter, if the source can do that. FLTK 2 has no such widget.
 //!
 //! An entry may go over midnight, and is then seen in both days. Those at the same time are beside each other. Entries for whole
-//! days are in rows of their own above the hours.
+//! days are in rows of their own above the hours. One that repeats is seen on all days on which it happens.
 
 const std = @import("std");
 const app = @import("app.zig");
@@ -20,6 +20,7 @@ const Date = @import("Date.zig");
 const Group = @import("Group.zig");
 const Input = @import("Input.zig");
 const Moment = @import("Moment.zig");
+const Repeat = @import("Repeat.zig");
 const ScrollArea = @import("ScrollArea.zig");
 const Scrollbar = @import("Scrollbar.zig");
 const Style = @import("Style.zig");
@@ -46,6 +47,9 @@ pub const When = struct {
     end: Moment,
     /// For whole days, such as a holiday. What the user makes then goes from midnight to midnight.
     all_day: bool = false,
+    /// For an entry that repeats: the user has moved the one that began on this day before. The program can move all of them,
+    /// see Repeat.shifted(), or add this day to "except" and make a new entry for it, or ask.
+    occurrence: ?Date = null,
 };
 
 pub const Entry = struct {
@@ -54,6 +58,8 @@ pub const Entry = struct {
     end: Moment,
     /// Above the hours. It is for all days that it touches, whatever the times are.
     all_day: bool = false,
+    /// If it happens again. The start is that of the first time.
+    repeat: ?Repeat = null,
     /// Only has to be valid until the next entry is asked for. There are no @ codes in it.
     name: []const u8 = "",
     color: ?Color = null,
@@ -77,8 +83,9 @@ pub const Source = struct {
         /// The entry should be at another time. Returns its number, which may be another one than before, or null if it stays
         /// where it was.
         change: ?*const fn (*anyopaque, entry: usize, When) Error!?usize = null,
-        /// False if it stays.
-        remove: ?*const fn (*anyopaque, entry: usize) Error!bool = null,
+        /// If it repeats this is for the one that begins on this day; then the program can add that to "except". False if it
+        /// stays.
+        remove: ?*const fn (*anyopaque, entry: usize, occurrence: ?Date) Error!bool = null,
         /// Keep the name, or return false if it cannot be used; then the field stays open. The text is gone afterwards.
         rename: ?*const fn (*anyopaque, entry: usize, name: []const u8) Error!bool = null,
     };
@@ -113,8 +120,13 @@ const Span = struct {
         return .{ .start = midnight, .end = @max(midnight + Time.day, -dayOf(-end)), .all_day = true };
     }
 
-    fn when(s: Span) ?When {
-        return .{ .start = Moment.fromNumber(s.start) orelse return null, .end = Moment.fromNumber(s.end) orelse return null, .all_day = s.all_day };
+    fn when(s: Span, occurrence: ?Date) ?When {
+        return .{
+            .start = Moment.fromNumber(s.start) orelse return null,
+            .end = Moment.fromNumber(s.end) orelse return null,
+            .all_day = s.all_day,
+            .occurrence = occurrence,
+        };
     }
 };
 
@@ -126,6 +138,8 @@ fn dayOf(seconds: i64) i64 {
 /// What is seen of an entry in one day, or in all of its days if it is for whole days.
 const Piece = struct {
     entry: usize,
+    /// If it repeats: the day on which this one begins.
+    occurrence: ?Date,
     all_day: bool = false,
     /// Counted from where one begins to read.
     column: i32,
@@ -148,6 +162,11 @@ const Piece = struct {
         if (a.last != b.last) return b.last < a.last;
         if (a.bottom != b.bottom) return b.bottom < a.bottom;
         return a.entry < b.entry;
+    }
+
+    /// If they are parts of the same one.
+    fn isSame(a: Piece, b: Piece) bool {
+        return a.entry == b.entry and std.meta.eql(a.occurrence, b.occurrence);
     }
 };
 
@@ -216,6 +235,8 @@ area: ScrollArea,
 reason: Reason = .selected,
 /// The entry with the focus, which may be in a day that is not shown.
 current: ?usize = null,
+/// If the current one repeats: the day on which the one that was chosen begins. After setCurrent() the next layout finds it.
+occurrence: ?Date = null,
 sizes: Sizes = .{},
 /// Those in the days that are shown, in the order of days and times.
 pieces: std.ArrayList(Piece) = .empty,
@@ -226,7 +247,7 @@ rows: i32 = 0,
 shown_rows: i32 = 0,
 all_rows: bool = false,
 /// Is scrolled into view with the next layout.
-wanted: union(enum) { nothing, time: i32, entry: usize } = .nothing,
+wanted: union(enum) { nothing, time: i32, entry: struct { usize, ?Date } } = .nothing,
 push: Push = .nothing,
 /// Where the mouse button went down, and for an entry how far that was from its start.
 pushed_at: i64 = 0,
@@ -283,6 +304,7 @@ pub fn setSource(p: *Planner, source: ?Source) void {
     p.closeEditor();
     p.source = source;
     p.current = null;
+    p.occurrence = null;
     p.entriesChanged();
 }
 
@@ -305,18 +327,61 @@ fn entryAt(p: *const Planner, i: usize) Error!?Entry {
     return if (i < s.vtable.count(s.context)) try s.vtable.entry(s.context, i) else null;
 }
 
-/// Does not call back.
+/// The same, but if it repeats with the times of the one that begins on this day.
+fn entryOn(p: *const Planner, i: usize, occurrence: ?Date) Error!?Entry {
+    var e = try p.entryAt(i) orelse return null;
+    const day = occurrence orelse return e;
+    if (e.repeat == null) return e;
+    const by = day.number() - e.start.date.number();
+    e.end.date = e.end.date.addDays(by) orelse e.end.date;
+    e.start.date = day;
+    return e;
+}
+
+/// The current one.
+fn currentEntry(p: *const Planner) Error!?Entry {
+    return p.entryOn(p.current orelse return null, p.occurrence);
+}
+
+/// Of one that repeats it is the first one that is shown. Does not call back.
 pub fn setCurrent(p: *Planner, entry: ?usize) void {
     if (p.current == entry) return;
+    // Else another one than before would move.
+    if (p.push.isMoving()) p.stopMoving();
     p.current = entry;
+    p.occurrence = null;
+    // This finds the day.
+    p.group.widget.relayout();
     p.group.widget.redraw();
 }
 
+fn isCurrent(p: *const Planner, piece: Piece) bool {
+    return p.current == piece.entry and std.meta.eql(p.occurrence, piece.occurrence);
+}
+
 /// This may call back, so do nothing after it.
-fn select(p: *Planner, entry: ?usize) void {
-    if (p.current == entry) return;
-    p.setCurrent(entry);
+fn select(p: *Planner, to: ?Piece) void {
+    if (if (to) |piece| p.isCurrent(piece) else p.current == null) return;
+    p.current = if (to) |piece| piece.entry else null;
+    p.occurrence = if (to) |piece| piece.occurrence else null;
+    p.group.widget.redraw();
     p.tell(.selected);
+}
+
+/// The program may have changed what the current one is.
+fn checkOccurrence(p: *Planner) Error!void {
+    const old = p.occurrence;
+    p.occurrence = null;
+    const i = p.current orelse return;
+    const e = try p.entryAt(i) orelse {
+        p.current = null;
+        return;
+    };
+    const r = e.repeat orelse return;
+    const first = e.start.date;
+    p.occurrence = if (old != null and r.includes(first, old.?)) old else if (p.pieceOf(i)) |piece| piece.occurrence else r.next(first, p.first) orelse r.next(first, first);
+    // It never happens.
+    if (p.occurrence == null) p.current = null;
 }
 
 /// The same.
@@ -330,9 +395,10 @@ fn tell(p: *Planner, reason: Reason) void {
 fn add(p: *Planner, span: Span) Error!void {
     const s = p.source orelse return;
     const call = s.vtable.add orelse return;
-    const i = try call(s.context, span.when() orelse return);
+    const i = try call(s.context, span.when(null) orelse return);
     p.entriesChanged();
     p.current = i orelse return;
+    p.occurrence = null;
     p.show(i.?);
     _ = try p.startRename(i.?);
     p.tell(.added);
@@ -342,9 +408,12 @@ fn add(p: *Planner, span: Span) Error!void {
 fn changeTo(p: *Planner, entry: usize, span: Span) Error!void {
     const s = p.source orelse return;
     const call = s.vtable.change orelse return;
-    const i = try call(s.context, entry, span.when() orelse return);
+    const when = span.when(p.occurrence) orelse return;
+    const i = try call(s.context, entry, when);
     p.entriesChanged();
     p.current = i orelse return;
+    const e = try p.entryAt(i.?) orelse return;
+    p.occurrence = if (e.repeat != null) when.start.date else null;
     p.show(i.?);
     p.tell(.changed);
 }
@@ -354,8 +423,9 @@ fn remove(p: *Planner, entry: usize) Error!void {
     const s = p.source orelse return;
     const call = s.vtable.remove orelse return;
     const e = try p.entryAt(entry) orelse return;
-    if (e.read_only or !try call(s.context, entry)) return;
+    if (e.read_only or !try call(s.context, entry, p.occurrence)) return;
     p.current = null;
+    p.occurrence = null;
     p.entriesChanged();
     p.tell(.removed);
 }
@@ -395,14 +465,19 @@ pub fn showTime(p: *Planner, time: Time) void {
 }
 
 /// Turns to the day where an entry begins, if nothing of it is in the days that are shown, and scrolls no more than needed to
-/// show it.
+/// show it. If it repeats this is for the current one, or the next one.
 pub fn show(p: *Planner, entry: usize) void {
-    const found = p.entryAt(entry) catch |err| return app.fail(err);
-    const e = found orelse return;
+    p.showOne(entry, if (p.current == entry) p.occurrence else null) catch |err| app.fail(err);
+}
+
+fn showOne(p: *Planner, entry: usize, occurrence: ?Date) Error!void {
+    const first = try p.entryAt(entry) orelse return;
+    const day = occurrence orelse if (first.repeat) |r| r.next(first.start.date, p.first) else null;
+    const e = (try p.entryOn(entry, day)).?;
     const span: Span = .of(e);
     const begin = @as(i64, p.first.number()) * Time.day;
     if (begin + @as(i64, p.columnCount()) * Time.day <= span.start or @max(span.end, span.start + 1) <= begin) p.showDay(e.start.date);
-    p.wanted = .{ .entry = entry };
+    p.wanted = .{ .entry = .{ entry, if (e.repeat != null) day else null } };
     p.group.widget.relayout();
 }
 
@@ -419,16 +494,25 @@ fn place(p: *Planner) Error!void {
     if (p.placed) |v| if (v.first.eql(p.first) and v.days == p.days and v.shortest == shortest) return;
     p.pieces.clearRetainingCapacity();
     const n = p.count();
-    if (p.current) |i| if (n <= i) {
-        p.current = null;
-    };
     var whole: std.ArrayList(Piece) = .empty;
     defer whole.deinit(app.gpa);
     for (0..n) |i| {
         const e = try p.entryAt(i) orelse break;
-        if (e.all_day) {
-            if (p.wholeDays(i, .of(e))) |piece| try whole.append(app.gpa, piece);
-        } else try p.addPieces(&p.pieces, i, .of(e), shortest);
+        const r = e.repeat orelse {
+            try p.placeOne(&whole, i, null, .of(e), shortest);
+            continue;
+        };
+        const span: Span = .of(e);
+        // One that began before the days that are shown may still go on.
+        const length = @divFloor(span.end - span.start, Time.day) + 2;
+        const start = @max(e.start.date.number(), p.first.number() - length);
+        var from_day = Date.fromNumber(@intCast(start)) orelse continue;
+        while (r.next(e.start.date, from_day)) |day| {
+            if (p.first.number() + p.columnCount() <= day.number()) break;
+            const by = @as(i64, day.number() - e.start.date.number()) * Time.day;
+            try p.placeOne(&whole, i, day, .{ .start = span.start + by, .end = span.end + by, .all_day = span.all_day }, shortest);
+            from_day = day.addDays(1) orelse break;
+        }
     }
     std.mem.sort(Piece, p.pieces.items, {}, Piece.before);
     try findLanes(p.pieces.items);
@@ -439,13 +523,19 @@ fn place(p: *Planner) Error!void {
     p.placed = .{ .first = p.first, .days = p.days, .shortest = shortest };
 }
 
+fn placeOne(p: *Planner, whole: *std.ArrayList(Piece), i: usize, occurrence: ?Date, span: Span, shortest: i32) Error!void {
+    if (!span.all_day) return p.addPieces(&p.pieces, i, occurrence, span, shortest);
+    if (p.wholeDays(i, occurrence, span)) |piece| try whole.append(app.gpa, piece);
+}
+
 /// Null if it is not in the days that are shown.
-fn wholeDays(p: *const Planner, i: usize, span: Span) ?Piece {
+fn wholeDays(p: *const Planner, i: usize, occurrence: ?Date, span: Span) ?Piece {
     const begin = @as(i64, p.first.number()) * Time.day;
     const end = begin + @as(i64, p.columnCount()) * Time.day;
     if (span.end <= begin or end <= span.start) return null;
     return .{
         .entry = i,
+        .occurrence = occurrence,
         .all_day = true,
         .column = @intCast(@divFloor(@max(begin, span.start) - begin, Time.day)),
         .last = @intCast(@divFloor(@min(end, span.end) - 1 - begin, Time.day)),
@@ -472,7 +562,7 @@ fn findRows(all: []Piece) Error!i32 {
     return @intCast(ends.items.len);
 }
 
-fn addPieces(p: *const Planner, list: *std.ArrayList(Piece), i: usize, span: Span, shortest: i32) Error!void {
+fn addPieces(p: *const Planner, list: *std.ArrayList(Piece), i: usize, occurrence: ?Date, span: Span, shortest: i32) Error!void {
     const begin = @as(i64, p.first.number()) * Time.day;
     const all = p.columnCount();
     // Not through all the days of something that takes years.
@@ -486,6 +576,7 @@ fn addPieces(p: *const Planner, list: *std.ArrayList(Piece), i: usize, span: Spa
         const start = @min(top, Time.day - shortest);
         try list.append(app.gpa, .{
             .entry = i,
+            .occurrence = occurrence,
             .column = column,
             .last = column,
             .top = start,
@@ -580,6 +671,17 @@ fn rectOf(p: *const Planner, piece: Piece) Rectangle {
 pub fn entryRect(p: *const Planner, entry: usize) ?Rectangle {
     const piece = p.pieceOf(entry) orelse return null;
     return if (p.isHidden(piece)) null else p.rectOf(piece);
+}
+
+/// The same for one that repeats, if it begins on this day.
+pub fn occurrenceRect(p: *const Planner, entry: usize, day: Date) ?Rectangle {
+    const piece = p.pieceOn(entry, day) orelse return null;
+    return if (p.isHidden(piece)) null else p.rectOf(piece);
+}
+
+fn pieceOn(p: *const Planner, entry: usize, occurrence: ?Date) ?Piece {
+    for (p.pieces.items) |piece| if (piece.entry == entry and std.meta.eql(piece.occurrence, occurrence)) return piece;
+    return null;
 }
 
 fn pieceOf(p: *const Planner, entry: usize) ?Piece {
@@ -679,11 +781,12 @@ fn layout(w: *Widget) Error!void {
     // The same time stays at the top.
     if (old_hour != p.sizes.hour and !a.view.isEmpty()) a.y = @intCast(@divTrunc(@as(i64, a.y) * p.sizes.hour, old_hour));
     try p.place();
+    try p.checkOccurrence();
     var inside = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
     inside.setTop(inside.y + @min(p.sizes.header, @max(0, inside.h)));
     // One that is wanted has to be seen.
     p.shown_rows = p.rowsFor(inside.h);
-    if (p.wanted == .entry) if (p.pieceOf(p.wanted.entry)) |piece| if (p.isHidden(piece)) {
+    if (p.wanted == .entry) if (p.pieceOn(p.wanted.entry[0], p.wanted.entry[1])) |piece| if (p.isHidden(piece)) {
         p.all_rows = true;
         p.shown_rows = p.rowsFor(inside.h);
     };
@@ -696,7 +799,7 @@ fn layout(w: *Widget) Error!void {
         switch (p.wanted) {
             .nothing => {},
             .time => |t| a.y = p.pixelsOf(t),
-            .entry => |i| if (p.pieceOf(i)) |piece| if (!piece.all_day) {
+            .entry => |one| if (p.pieceOn(one[0], one[1])) |piece| if (!piece.all_day) {
                 a.y = @min(@max(a.y, p.pixelsOf(piece.bottom) - a.view.h), p.pixelsOf(piece.top));
             },
         }
@@ -746,8 +849,9 @@ pub fn startRename(p: *Planner, entry: usize) Error!bool {
     try i.setText(e.name);
     // With some room for typing.
     p.editor_width = (try i.widget.measure()).h + @as(i32, @intFromFloat(@ceil(try app.fonts.width(i.widget.style.get(.text_font), i.widget.style.get(.text_size), i.text()))));
-    p.show(entry);
     p.setCurrent(entry);
+    try p.layoutNow();
+    p.show(entry);
     try p.layoutNow();
     p.renaming = entry;
     p.placeEditor();
@@ -850,11 +954,13 @@ fn handleEditorKey(p: *Planner) Error!bool {
 /// Over the first line of the entry, and in the view if there is room for it.
 fn placeEditor(p: *Planner) void {
     const entry = p.renaming orelse return;
-    const plate = p.entryRect(entry) orelse return p.closeEditor();
+    const piece = p.pieceOn(entry, p.occurrence) orelse return p.closeEditor();
+    if (p.isHidden(piece)) return p.closeEditor();
+    const plate = p.rectOf(piece);
     const w = &p.editor.?.widget;
     const view = p.area.view;
     // It may be a little higher than a row.
-    p.editor_view = if (p.pieceOf(entry).?.all_day) p.rowsRect().merge(view) else view;
+    p.editor_view = if (piece.all_day) p.rowsRect().merge(view) else view;
     const inside = w.style.get(.box).inset(w.flags, .sized(1000, 1000));
     const wide = @min(@max(plate.w, p.editor_width), @max(1, view.w - p.sizes.side));
     const x = if (app.right_to_left) @max(view.x, plate.right() - wide) else @min(plate.x, view.right() - wide);
@@ -994,11 +1100,11 @@ fn pushed(p: *Planner) Error!void {
         if (p.current != null) app.current.clicks = 0;
         return p.select(null);
     };
-    if (p.current != piece.entry) app.current.clicks = 0;
+    if (!p.isCurrent(piece)) app.current.clicks = 0;
     p.push = .hold;
     if (try p.edgeAtMouse()) |edge| p.push = if (edge == .start) .hold_start else .hold_end;
-    p.pushed_at -= Span.of(try p.entryAt(piece.entry) orelse return).start;
-    p.select(piece.entry);
+    p.pushed_at -= Span.of(try p.entryOn(piece.entry, piece.occurrence) orelse return).start;
+    p.select(piece);
 }
 
 fn dragged(p: *Planner) Error!void {
@@ -1041,7 +1147,7 @@ fn moveOn(p: *Planner) Error!void {
         else
             .{ .start = start, .end = @max(start + step, -@divFloor(-at, step) * step) };
     } else moved: {
-        const old: Span = .of(try p.entryAt(p.current orelse return p.stopMoving()) orelse return p.stopMoving());
+        const old: Span = .of(try p.currentEntry() orelse return p.stopMoving());
         const near = @divFloor(at + @divTrunc(step, 2), step) * step;
         const today = dayOf(at);
         const in_rows = app.current.y < p.area.view.y;
@@ -1109,7 +1215,7 @@ fn released(p: *Planner) Error!void {
         const to = offered orelse return;
         if (was == .new) return p.add(to);
         const i = p.current orelse return;
-        const old: Span = .of(try p.entryAt(i) orelse return);
+        const old: Span = .of(try p.currentEntry() orelse return);
         if (std.meta.eql(old, to)) return;
         return p.changeTo(i, to);
     }
@@ -1129,7 +1235,7 @@ fn usualSeconds(p: *const Planner) i64 {
 
 fn showTooltip(p: *Planner) Error!void {
     const w = &p.group.widget;
-    if (p.pieceAt(app.current.x, app.current.y)) |piece| if (try p.entryAt(piece.entry)) |e| {
+    if (p.pieceAt(app.current.x, app.current.y)) |piece| if (try p.entryOn(piece.entry, piece.occurrence)) |e| {
         const area = p.rectOf(piece).intersect(if (piece.all_day) p.rowsRect() else p.area.view);
         if (0 < e.tooltip.len) return Tooltip.enter(w, area, e.tooltip);
         var buffer: [30]u8 = undefined;
@@ -1165,7 +1271,7 @@ fn handleKey(p: *Planner) Error!bool {
     try p.layoutNow();
     const reading = app.readingKey();
     if (m.alt) {
-        const old = if (p.current) |i| try p.entryAt(i) else null;
+        const old = try p.currentEntry();
         const is_whole = if (old) |e| e.all_day else false;
         const step: i64 = if (is_whole) Time.day else p.stepSeconds();
         // There is no time that these could change.
@@ -1179,7 +1285,7 @@ fn handleKey(p: *Planner) Error!bool {
         };
         const i = p.current orelse return false;
         if (!try p.canChange(i)) return false;
-        var to: Span = .of((try p.entryAt(i)).?);
+        var to: Span = .of((try p.currentEntry()).?);
         if (m.shift) to.end = @max(to.end + by, to.start + step) else {
             to.start += by;
             to.end += by;
@@ -1201,7 +1307,7 @@ fn handleKey(p: *Planner) Error!bool {
         .insert => {
             const s = p.source orelse return false;
             if (s.vtable.add == null) return false;
-            const current = if (p.current) |i| try p.entryAt(i) else null;
+            const current = try p.currentEntry();
             // Behind the current one, or where the work begins.
             const start = if (current) |e| Span.of(e).end else (Moment{ .date = p.first, .time = p.work_start }).number();
             if (current) |e| if (e.all_day and p.all_day_row) {
@@ -1225,37 +1331,37 @@ fn handleKey(p: *Planner) Error!bool {
         .left, .right, .up, .down, .home, .end => true,
         else => false,
     };
-    p.show(to);
+    try p.showOne(to.entry, to.occurrence);
     p.select(to);
     return true;
 }
 
 /// Of those that are shown. Null if there is none in this direction.
-fn nextOne(p: *const Planner, key: @TypeOf(app.current.key)) ?usize {
+fn nextOne(p: *const Planner, key: @TypeOf(app.current.key)) ?Piece {
     const all = p.pieces.items;
     if (all.len == 0) return null;
     const last = all.len - 1;
     const here = for (all, 0..) |piece, i| {
-        if (p.current == piece.entry) break i;
+        if (p.isCurrent(piece)) break i;
     } else null;
     const at = here orelse return switch (key) {
-        .left, .right, .up, .down, .home => all[0].entry,
-        .end => all[last].entry,
+        .left, .right, .up, .down, .home => all[0],
+        .end => all[last],
         else => null,
     };
     switch (key) {
-        .home => return all[0].entry,
-        .end => return all[last].entry,
+        .home => return all[0],
+        .end => return all[last],
         .up => {
             var i = at;
             while (0 < i) {
                 i -= 1;
-                if (all[i].entry != all[at].entry) return all[i].entry;
+                if (!all[i].isSame(all[at])) return all[i];
             }
             return null;
         },
         .down => {
-            for (all[at..]) |piece| if (piece.entry != all[at].entry) return piece.entry;
+            for (all[at..]) |piece| if (!piece.isSame(all[at])) return piece;
             return null;
         },
         .left, .right => {
@@ -1263,7 +1369,7 @@ fn nextOne(p: *const Planner, key: @TypeOf(app.current.key)) ?usize {
             const back = key == .left;
             var best: ?Piece = null;
             for (all) |piece| {
-                if (piece.entry == all[at].entry or (if (back) all[at].column <= piece.column else piece.column <= all[at].column)) continue;
+                if (piece.isSame(all[at]) or (if (back) all[at].column <= piece.column else piece.column <= all[at].column)) continue;
                 const b = best orelse {
                     best = piece;
                     continue;
@@ -1271,7 +1377,7 @@ fn nextOne(p: *const Planner, key: @TypeOf(app.current.key)) ?usize {
                 const nearer = if (back) b.column < piece.column else piece.column < b.column;
                 if (nearer or (piece.column == b.column and @abs(piece.top - all[at].top) < @abs(b.top - all[at].top))) best = piece;
             }
-            return if (best) |b| b.entry else null;
+            return best;
         },
         else => return null,
     }
@@ -1384,26 +1490,27 @@ fn drawDays(p: *Planner, c: *Canvas, moment: Moment) Error!void {
         c.fillRect(.init(if (app.right_to_left) r.right() - 1 else r.x, view.y, 1, view.h));
     }
 
-    const moving = p.movingOne();
+    const moving = p.isMoved();
     for (p.pieces.items) |piece| {
         if (piece.all_day) continue;
         const r = p.rectOf(piece);
         if (r.intersect(view).isEmpty() or !c.isVisible(r)) continue;
-        const e = try p.entryAt(piece.entry) orelse continue;
-        try p.drawPiece(c, piece, e, null, moving == piece.entry);
+        const e = try p.entryOn(piece.entry, piece.occurrence) orelse continue;
+        try p.drawPiece(c, piece, e, null, moving and p.isCurrent(piece));
     }
     try p.drawNow(c, moment);
     const span = p.offered orelse return;
     if (span.all_day) return;
     var some: std.ArrayList(Piece) = .empty;
     defer some.deinit(app.gpa);
-    try p.addPieces(&some, 0, span, (p.placed orelse return).shortest);
-    const e: Entry = (if (moving) |i| try p.entryAt(i) else null) orelse .{ .start = moment, .end = moment };
+    try p.addPieces(&some, 0, null, span, (p.placed orelse return).shortest);
+    const e: Entry = (if (moving) try p.currentEntry() else null) orelse .{ .start = moment, .end = moment };
     for (some.items) |piece| try p.drawPiece(c, piece, e, span, false);
 }
 
-fn movingOne(p: *const Planner) ?usize {
-    return if (p.offered != null and p.push != .new) p.current else null;
+/// If the current one is somewhere else already.
+fn isMoved(p: *const Planner) bool {
+    return p.offered != null and p.push != .new;
 }
 
 /// Those for whole days.
@@ -1432,11 +1539,11 @@ fn drawRows(p: *Planner, c: *Canvas) Error!void {
         const r = p.columnRect(column);
         c.fillRect(.init(if (app.right_to_left) r.right() - 1 else r.x, all.y, 1, all.h));
     }
-    const moving = p.movingOne();
+    const moving = p.isMoved();
     for (p.pieces.items) |piece| {
         if (!piece.all_day or p.isHidden(piece)) continue;
-        const e = try p.entryAt(piece.entry) orelse continue;
-        try p.drawPiece(c, piece, e, null, moving == piece.entry);
+        const e = try p.entryOn(piece.entry, piece.occurrence) orelse continue;
+        try p.drawPiece(c, piece, e, null, moving and p.isCurrent(piece));
     }
     if (p.canFold()) {
         c.color = w.style.get(.label_color).contrast(button);
@@ -1456,10 +1563,10 @@ fn drawRows(p: *Planner, c: *Canvas) Error!void {
             try label_text.drawText(c, std.fmt.bufPrint(&buffer, "+{d}", .{hidden}) catch unreachable, place_, .{ .raw_label = true, .align_left = !app.right_to_left, .align_right = app.right_to_left });
         }
     }
-    if (p.offered) |span| if (span.all_day) if (p.wholeDays(0, span)) |found| {
+    if (p.offered) |span| if (span.all_day) if (p.wholeDays(0, null, span)) |found| {
         var piece = found;
         piece.lane = p.offered_row;
-        const e = (if (moving) |i| try p.entryAt(i) else null) orelse Entry{ .start = .{ .date = p.first }, .end = .{ .date = p.first } };
+        const e = (if (moving) try p.currentEntry() else null) orelse Entry{ .start = .{ .date = p.first }, .end = .{ .date = p.first } };
         try p.drawPiece(c, piece, e, span, false);
     };
     c.color = ink.lerp(back, 0.5);
@@ -1473,7 +1580,7 @@ fn drawPiece(p: *Planner, c: *Canvas, piece: Piece, e: Entry, span: ?Span, is_fa
     const pad = p.sizes.pad;
     const back = w.style.get(.color);
     const selection = w.style.get(.selection_color);
-    const chosen = !is_faint and (span != null or p.current == piece.entry);
+    const chosen = !is_faint and (span != null or p.isCurrent(piece));
     const own = e.color orelse selection.lerp(back, 0.4);
     var face = if (chosen) selection else own.lerp(back, 0.6);
     if (is_faint or !w.reallyActive()) face = face.lerp(back, 0.6);

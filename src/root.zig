@@ -91,6 +91,8 @@ pub const DateInput = @import("DateInput.zig");
 pub const Time = @import("Time.zig");
 /// A date and a time.
 pub const Moment = @import("Moment.zig");
+/// On which days something happens again.
+pub const Repeat = @import("Repeat.zig");
 /// Days with their hours, and what is to happen in them.
 pub const Planner = @import("Planner.zig");
 pub const TimeInput = @import("TimeInput.zig");

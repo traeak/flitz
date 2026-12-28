@@ -536,6 +536,14 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
 - An entry with `all_day` is above the hours, over all of its days, such as a holiday. With `all_day_row` the user can add some
   there, and drag others there and back to the hours, where they get a time again. `add` and `change` are told so. More than
   `most_rows` of them above each other are only counted, until the user clicks there.
+- An entry with a `repeat` is seen on all days on which it happens again. A `Repeat` is for every so many days, weeks, months or
+  years, for some days of the week (`Repeat.workdays`), or for the second Tuesday or the last Friday of a month. It ends with
+  `until` or after so many `times`, or never, and `except` has the days that are left out. `next` and `includes` also work
+  without a planner.
+- If the user moves or removes one of those that repeat, then `change` and `remove` get the day on which it began before, as
+  `occurrence`. The program decides what this means: for all of them it moves the first one by as many days, with
+  `Repeat.shifted` for the days of the week, and for only this one it adds the day to `except` and makes a new entry. The example
+  asks the user. A new name is for all of them.
 - `days` is how many are shown. With 7 it is a week that begins with `Calendar.first_day`. `showDay`, `turn`, `showTime` and `show`
   go to a day, a time or an entry.
 - `work_start` and `work_end` are for the lighter part of the day, where it begins. `hour_height` follows the font, unless it is
@@ -1547,7 +1555,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, Planner, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
-- In a `Planner`: entries that repeat, and time zones.
+- In a `Planner`: time zones.
 - Images in other formats, such as WebP, TIFF and SVG.
 - The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

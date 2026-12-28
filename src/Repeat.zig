@@ -1,0 +1,171 @@
+// Part of the Zig port of FLTK 2. Derived from FLTK 2.0,
+// Copyright 1998-2011 by Bill Spitzak and others.
+// Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
+// see COPYING at the top of the repository.
+
+//! On which days something happens again: every other week, on the last Friday of a month, and so on. The first day is not in
+//! here, as it is that of whatever happens.
+
+const std = @import("std");
+const Date = @import("Date.zig");
+const Repeat = @This();
+
+pub const Every = enum { day, week, month, year };
+pub const Weekdays = std.EnumSet(Date.Weekday);
+
+every: Every,
+/// 2 is for every other week, and so on.
+interval: u16 = 1,
+/// For weeks. If there are none it is that of the first day. Else the first day only counts if it is one of these. Weeks begin
+/// on Monday here, which matters if the interval is not 1.
+weekdays: Weekdays = .empty,
+/// For months and years: on the same day of the week, such as the second Tuesday. The fifth one is the last one, which there is
+/// in every month. Else it is on the same day of the month, and months that have no such day are left out.
+by_weekday: bool = false,
+/// The last day on which it can happen.
+until: ?Date = null,
+/// How often it happens, with the first time.
+times: ?u32 = null,
+/// Days on which it does not happen, in any order. These still count for "times".
+except: []const Date = &.{},
+
+pub const workdays: Weekdays = .initMany(&.{ .monday, .tuesday, .wednesday, .thursday, .friday });
+
+/// The first time that is not before "from". Null if there is none.
+pub fn next(r: *const Repeat, first: Date, from: Date) ?Date {
+    const interval: i32 = @max(1, r.interval);
+    // Counting has to begin with the first one.
+    const near = if (r.times != null or from.before(first)) first else from;
+    var n = @divFloor(switch (r.every) {
+        .day => near.number() - first.number(),
+        .week => @divFloor(near.number(), 7) - @divFloor(first.number(), 7),
+        .month => monthOf(near) - monthOf(first),
+        .year => @as(i32, near.year) - first.year,
+    }, interval);
+    var done: u32 = 0;
+    while (true) : (n += 1) {
+        const by = std.math.mul(i32, n, interval) catch return null;
+        var in_period: [7]?Date = @splat(null);
+        switch (r.every) {
+            .day => in_period[0] = first.addDays(by) orelse return null,
+            .week => {
+                const monday = std.math.mul(i32, @divFloor(first.number(), 7) + by, 7) catch return null;
+                if (Date.fromNumber(monday) == null) return null;
+                for (&in_period, 0..) |*d, i| {
+                    const weekday: Date.Weekday = @fromBackingInt(@as(u3, @intCast(i)));
+                    const is_one = if (r.weekdays.count() == 0) weekday == first.weekday() else r.weekdays.contains(weekday);
+                    if (is_one) d.* = Date.fromNumber(monday + @as(i32, @intCast(i)));
+                }
+            },
+            .month, .year => {
+                const month = monthOf(first) + if (r.every == .year) (std.math.mul(i32, by, 12) catch return null) else by;
+                if (12 * 10000 <= month) return null;
+                in_period[0] = r.inMonth(first, @divFloor(month, 12), @mod(month, 12) + 1);
+            },
+        }
+        for (in_period) |one| {
+            const d = one orelse continue;
+            if (d.before(first)) continue;
+            if (r.until) |last| if (last.before(d)) return null;
+            if (r.times) |most| if (most <= done) return null;
+            done += 1;
+            if (d.before(from)) continue;
+            for (r.except) |other| {
+                if (other.eql(d)) break;
+            } else return d;
+        }
+    }
+}
+
+/// If it happens on this day.
+pub fn includes(r: *const Repeat, first: Date, day: Date) bool {
+    const d = r.next(first, day) orelse return false;
+    return d.eql(day);
+}
+
+/// For moving the first day by so many days: then the other ones move, too. The days in "except" are the program's, and stay.
+pub fn shifted(r: Repeat, days: i32) Repeat {
+    var to = r;
+    to.weekdays = .empty;
+    var it = r.weekdays.iterator();
+    while (it.next()) |d| to.weekdays.insert(@fromBackingInt(@as(u3, @intCast(@mod(@as(i32, @backingInt(d)) + @mod(days, 7), 7)))));
+    // At the end of time it is as if there was none.
+    if (r.until) |d| to.until = d.addDays(days);
+    return to;
+}
+
+fn monthOf(d: Date) i32 {
+    return @as(i32, d.year) * 12 + d.month - 1;
+}
+
+fn inMonth(r: *const Repeat, first: Date, year: i32, month: i32) ?Date {
+    if (!r.by_weekday) return .init(year, month, first.day);
+    const start = Date.init(year, month, 1) orelse return null;
+    const ahead = @mod(@as(i32, @backingInt(first.weekday())) - @backingInt(start.weekday()), 7);
+    const day = 1 + ahead + 7 * @divFloor(@as(i32, first.day) - 1, 7);
+    return .init(year, month, if (Date.daysIn(start.year, start.month) < day) day - 7 else day);
+}
+
+fn testDays(r: Repeat, first: Date, wanted: []const [3]i32) !void {
+    var from = first;
+    for (wanted) |w| {
+        const d = r.next(first, from) orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(Date.init(w[0], w[1], w[2]).?, d);
+        from = d.addDays(1).?;
+    }
+}
+
+test Repeat {
+    const expectEqual = std.testing.expectEqual;
+    const day = struct {
+        fn day(y: i32, m: i32, d: i32) Date {
+            return Date.init(y, m, d).?;
+        }
+    }.day;
+    // A Wednesday.
+    const first = day(2026, 12, 23);
+    try testDays(.{ .every = .day, .interval = 5 }, first, &.{ .{ 2026, 12, 23 }, .{ 2026, 12, 28 }, .{ 2027, 1, 2 } });
+    try testDays(.{ .every = .week }, first, &.{ .{ 2026, 12, 23 }, .{ 2026, 12, 30 }, .{ 2027, 1, 6 } });
+    try testDays(.{ .every = .week, .weekdays = workdays }, first, &.{ .{ 2026, 12, 23 }, .{ 2026, 12, 24 }, .{ 2026, 12, 25 }, .{ 2026, 12, 28 } });
+    // The Monday before it does not count, and in every other week there is no week in between.
+    try testDays(.{ .every = .week, .interval = 2, .weekdays = .initMany(&.{ .monday, .thursday }) }, first, &.{ .{ 2026, 12, 24 }, .{ 2027, 1, 4 }, .{ 2027, 1, 7 }, .{ 2027, 1, 18 } });
+    // Months without such a day are left out, and years, too.
+    try testDays(.{ .every = .month }, day(2026, 12, 31), &.{ .{ 2026, 12, 31 }, .{ 2027, 1, 31 }, .{ 2027, 3, 31 }, .{ 2027, 5, 31 } });
+    try testDays(.{ .every = .year }, day(2024, 2, 29), &.{ .{ 2024, 2, 29 }, .{ 2028, 2, 29 } });
+    // The second Tuesday, and the last Thursday.
+    try testDays(.{ .every = .month, .by_weekday = true }, day(2026, 12, 8), &.{ .{ 2026, 12, 8 }, .{ 2027, 1, 12 }, .{ 2027, 2, 9 } });
+    try testDays(.{ .every = .month, .by_weekday = true }, day(2026, 12, 31), &.{ .{ 2026, 12, 31 }, .{ 2027, 1, 28 }, .{ 2027, 2, 25 } });
+    try testDays(.{ .every = .year, .by_weekday = true }, day(2026, 11, 26), &.{ .{ 2026, 11, 26 }, .{ 2027, 11, 25 } });
+
+    // How it ends. What is left out still counts.
+    const some: Repeat = .{ .every = .week, .times = 3, .except = &.{day(2026, 12, 30)} };
+    try testDays(some, first, &.{ .{ 2026, 12, 23 }, .{ 2027, 1, 6 } });
+    try expectEqual(null, some.next(first, day(2027, 1, 7)));
+    try expectEqual(null, (Repeat{ .every = .day, .until = day(2026, 12, 24) }).next(first, day(2026, 12, 25)));
+    try expectEqual(null, (Repeat{ .every = .day, .times = 0 }).next(first, first));
+    try std.testing.expect(some.includes(first, first) and !some.includes(first, day(2026, 12, 30)) and !some.includes(first, day(2026, 12, 16)));
+    for (std.enums.values(Every)) |every| try expectEqual(null, (Repeat{ .every = every, .interval = 65535 }).next(day(9999, 12, 30), day(9999, 12, 31)));
+
+    // Wherever one begins to look, it finds the same.
+    for (std.enums.values(Every)) |every| for ([_]u16{ 0, 1, 3 }) |interval| for ([_]bool{ false, true }) |by_weekday| {
+        const r: Repeat = .{ .every = every, .interval = interval, .by_weekday = by_weekday, .weekdays = .initMany(&.{ .monday, .wednesday }) };
+        var counted = r;
+        counted.times = 2000;
+        const start = day(2024, 1, 31);
+        var from = day(2024, 1, 1);
+        var last = start.addDays(-1).?;
+        for (0..1200) |_| {
+            const d = r.next(start, from).?;
+            try std.testing.expect(!d.before(from) and !d.before(last));
+            try expectEqual(d, counted.next(start, from).?);
+            // None was skipped.
+            try expectEqual(d, r.next(start, last.addDays(1).?).?);
+            if (d.eql(from)) last = d;
+            from = from.addDays(1).?;
+        }
+    };
+
+    const moved = (Repeat{ .every = .week, .weekdays = .initMany(&.{ .monday, .sunday }), .until = first }).shifted(-1);
+    try std.testing.expect(moved.weekdays.eql(.initMany(&.{ .sunday, .saturday })));
+    try expectEqual(day(2026, 12, 22), moved.until.?);
+}
