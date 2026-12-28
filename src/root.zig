@@ -99,6 +99,7 @@ pub const ZoneInput = @import("ZoneInput.zig");
 /// On which days something happens again.
 pub const Repeat = @import("Repeat.zig");
 pub const RepeatInput = @import("RepeatInput.zig");
+pub const AppointmentForm = @import("AppointmentForm.zig");
 /// Days with their hours, and what is to happen in them.
 pub const Planner = @import("Planner.zig");
 pub const TimeInput = @import("TimeInput.zig");

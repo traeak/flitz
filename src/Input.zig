@@ -797,6 +797,8 @@ fn scrollTo(i: *Input, r: Rectangle, line: Line, x: i32) Error!void {
         const end: i32 = @intFromFloat(try i.widthOf(line));
         i.scroll_x = @min(x + 20 - r.w, end + 8 - r.w);
     } else if (x < i.scroll_x + 20) i.scroll_x = x - 20;
+    // The field may have become wider, or the text shorter. Then there is no room left behind it that could be used.
+    if (0 < i.scroll_x and !i.isMultiline()) i.scroll_x = @min(i.scroll_x, @as(i32, @intFromFloat(try i.widthOf(line))) + 8 - r.w);
     i.scroll_x = @max(0, i.scroll_x);
 
     const height = i.lineHeight();

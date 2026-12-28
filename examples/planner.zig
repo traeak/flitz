@@ -4,8 +4,8 @@
 // see COPYING at the top of the repository.
 
 //! A week with appointments. Drag over an empty place to add one, drag one to move it, and drag its edges to make it longer
-//! or shorter. The row above the hours is for whole days, and things can be dragged there and back. F2 or a double click
-//! changes the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. It reads and writes
+//! or shorter. The row above the hours is for whole days, and things can be dragged there and back. A double click
+//! opens a form for all of it, F2 changes only the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. It reads and writes
 //! the calendar files (.ics) of other programs.
 
 const std = @import("std");
@@ -46,7 +46,7 @@ const Plan = struct {
     fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!Planner.Entry {
         const a = from(context).list.items[i];
         const e = a.event;
-        return .{ .start = e.start, .end = e.end, .name = e.name, .color = a.color, .all_day = e.all_day, .repeat = e.repeat, .zone = e.zone };
+        return .{ .start = e.start, .end = e.end, .name = e.name, .color = a.color, .all_day = e.all_day, .repeat = e.repeat, .zone = e.zone, .place = e.place, .about = e.about };
     }
     fn add(context: *anyopaque, when: Planner.When) error{OutOfMemory}!?usize {
         const p = from(context);
@@ -67,15 +67,11 @@ const Plan = struct {
             .none => return null,
             .one => {
                 try p.leaveOut(a, when.occurrence.?);
-                // It has the same uid, and says which one it was.
                 var new = p.list.items[i];
-                new.event.occurrence = .{ .date = when.occurrence.?, .time = a.start.time };
+                new.event = single(new.event, when.occurrence.?);
                 new.event.start = when.start;
                 new.event.end = when.end;
                 new.event.all_day = when.all_day;
-                new.event.repeat = null;
-                if (new.event.repeats_more) new.event.other = "";
-                new.event.repeats_more = false;
                 try p.list.append(p.arena, new);
                 return p.list.items.len - 1;
             },
@@ -218,15 +214,55 @@ const Plan = struct {
 
     fn planned(_: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
-        if (p.planner.reason == .activated) if (p.planner.current) |i| {
-            _ = p.planner.startRename(i) catch |err| app.fail(err);
-        };
+        if (p.planner.reason == .activated) if (p.planner.current) |i| p.edit(i) catch |err| app.fail(err);
         if (p.planner.reason == .day) {
             p.days.setValue(0);
             p.showDays(p.planner.chosen_day.?);
         }
         p.update() catch |err| app.fail(err);
     }
+    /// All about it in a window of its own.
+    fn edit(p: *Plan, i: usize) !void {
+        const all = p.list.items[i];
+        var e = all.event;
+        const only: ?Date = if (e.repeat == null) null else switch (which("Change", e.name)) {
+            .none => return,
+            .one => p.planner.occurrence,
+            .all => null,
+        };
+        if (only) |day| {
+            e = single(e, day);
+            e.end.date = e.end.date.addDays(day.number() - e.start.date.number()) orelse return;
+            e.start.date = day;
+        }
+        var now: ?usize = i;
+        switch (try flitz.AppointmentForm.ask(p.arena, "Appointment", e, p.zones, .{ .can_remove = true })) {
+            .canceled => return,
+            .remove => {
+                if (only) |day| try p.leaveOut(&p.list.items[i].event, day) else _ = p.list.orderedRemove(i);
+                now = null;
+            },
+            .done => |new| if (only) |day| {
+                try p.leaveOut(&p.list.items[i].event, day);
+                now = p.list.items.len;
+                try p.list.append(p.arena, .{ .event = new, .color = all.color });
+            } else {
+                p.list.items[i].event = new;
+            },
+        }
+        p.planner.entriesChanged();
+        p.planner.setCurrent(now);
+    }
+    /// Instead of the one of this day. It has the same uid, and says which one it was.
+    fn single(e: flitz.ics.Event, day: Date) flitz.ics.Event {
+        var one = e;
+        one.occurrence = .{ .date = day, .time = e.start.time };
+        one.repeat = null;
+        if (e.repeats_more) one.other = "";
+        one.repeats_more = false;
+        return one;
+    }
+
     fn dayChosen(_: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
         p.planner.showDay(p.calendar.date orelse return);
@@ -359,6 +395,7 @@ pub fn main(process: std.process.Init) !void {
     }
     for ([_][]const u8{ "One day", "Three days", "A week", "A month", "An agenda" }) |name| _ = try plan.days.add(name, null, null);
     plan.days.setValue(2);
+    plan.planner.shows_weeks = true;
     plan.days.widget().setCallback(Plan.daysChosen, &plan);
 
     plan.repeats.group.widget.setCallback(Plan.repeatChosen, &plan);
@@ -373,6 +410,8 @@ pub fn main(process: std.process.Init) !void {
     try plan.put(3, 14, 0, 90, "Review", 1);
     try plan.put(3, 14, 0, 30, "Backup", 3);
     try plan.put(3, 14, 45, 60, "Questions", 0);
+    plan.newest().place = "Room 2";
+    plan.newest().about = "What is still open from last week.";
     // At this time in Tokyo, wherever the user is.
     try plan.put(4, 18, 0, 45, "Call with Tokyo", 1);
     plan.newest().zone = zones.get(zones.indexOf("Asia/Tokyo").?);

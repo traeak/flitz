@@ -17,7 +17,7 @@
 //! It is done again when a label changes or a widget is shown or hidden.
 //!
 //! A label outside of its widget gets room, too. In a column the widgets with
-//! labels to the left line up.
+//! labels to the left line up, and so do rows that begin with one.
 
 const std = @import("std");
 const app = @import("app.zig");
@@ -206,10 +206,21 @@ fn startOf(m: Insets) i32 {
 /// The room that is needed for labels to the left in a column.
 fn commonLeft(cells: []const Cell) Error!i32 {
     var most: i32 = 0;
-    for (cells) |c| if (c.layout == .widget and isShown(c.layout)) {
-        most = @max(most, startOf(try c.layout.widget.labelMargins()));
+    for (cells) |c| if (firstOf(c.layout)) |w| {
+        most = @max(most, startOf(try w.labelMargins()));
     };
     return most;
+}
+
+/// Where a line in a column begins. Null if that is not with a widget.
+fn firstOf(layout: Layout) ?*const Widget {
+    return switch (layout) {
+        .widget => |w| if (w.visible()) w else null,
+        .row => |cells| for (cells) |c| {
+            if (isShown(c.layout)) break firstOf(c.layout);
+        } else null,
+        else => null,
+    };
 }
 
 fn margins(w: *const Widget, common_left: ?i32) Error!Insets {
@@ -242,7 +253,7 @@ fn measureWith(layout: Layout, spacing: i32, common_left: ?i32) Error!Size {
         .row => |cells| {
             var n: i32 = 0;
             for (cells) |c| if (isShown(c.layout)) {
-                const v = try measureLayout(c.layout, spacing);
+                const v = try measureWith(c.layout, spacing, if (n == 0) common_left else null);
                 size = .{ .w = size.w + v.w, .h = @max(size.h, v.h) };
                 n += 1;
             };
@@ -290,12 +301,13 @@ fn arrangeLayout(layout: Layout, area: Rectangle, spacing: i32, common_left: ?i3
         .stack => |cells| for (cells) |c| try arrangeLayout(c.layout, area, spacing, null),
         inline .row, .column => |cells, tag| {
             const across = tag == .row;
-            const left = if (across) null else try commonLeft(cells);
+            // In a row only the first one is where the line begins.
+            var left = if (across) common_left else try commonLeft(cells);
             var total: i32 = 0;
             var shown: i32 = 0;
             var growing: i32 = 0;
             for (cells) |c| if (isShown(c.layout)) {
-                const size = try measureWith(c.layout, spacing, left);
+                const size = try measureWith(c.layout, spacing, if (across and 0 < shown) null else left);
                 total += if (across) size.w else size.h;
                 shown += 1;
                 growing += @intFromBool(c.grows);
@@ -314,6 +326,7 @@ fn arrangeLayout(layout: Layout, area: Rectangle, spacing: i32, common_left: ?i3
                 else
                     .init(area.x, at, area.w, length);
                 try arrangeLayout(c.layout, r, spacing, left);
+                if (across) left = null;
                 at += length + spacing + between.next();
             };
         },

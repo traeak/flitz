@@ -65,6 +65,7 @@ first: Date,
 repeat: Repeat = usual,
 /// What the program was told last.
 told: ?Repeat = null,
+told_complete: bool = true,
 
 on: *Button,
 interval: *ValueInput,
@@ -90,8 +91,8 @@ const vtable: Widget.VTable = .{
     .destroy = destroy,
 };
 
-/// The label goes above it. It calls back when value() is another one, also when it becomes null; with when.release only when
-/// the user is done with it. It is as high as what it shows, so it should be in a layout.
+/// The label goes above it. It calls back when value() is another one, also when it becomes null, and when isComplete() is; with
+/// when.release only when the user is done with it. It is as high as what it shows, so it should be in a layout.
 pub fn create(parent: *Group, rect: Rectangle, label: []const u8) Error!*RepeatInput {
     const r = try app.gpa.create(RepeatInput);
     r.* = .{
@@ -189,6 +190,7 @@ pub fn setValue(r: *RepeatInput, to: ?Repeat) Error!void {
     _ = app.cancelPendingCallback(&r.group.widget);
     if (to != null and std.meta.eql(to, r.value())) {
         r.told = to;
+        r.told_complete = r.isComplete();
         return;
     }
     // Nothing of the one that was here before.
@@ -201,6 +203,7 @@ pub fn setValue(r: *RepeatInput, to: ?Repeat) Error!void {
     try r.until.setValue(r.repeat.until);
     try r.times.setValue(@floatFromInt(@max(1, r.repeat.times orelse usual_times)));
     r.told = r.value();
+    r.told_complete = r.isComplete();
     try r.refresh();
 }
 
@@ -355,8 +358,9 @@ fn take(r: *RepeatInput, w: *Widget) Error!void {
 /// This may call back, so do nothing after it.
 fn notify(r: *RepeatInput) void {
     const now = r.value();
-    if (std.meta.eql(now, r.told)) return;
+    if (std.meta.eql(now, r.told) and r.isComplete() == r.told_complete) return;
     r.told = now;
+    r.told_complete = r.isComplete();
     const w = &r.group.widget;
     if (w.when.changed) return w.doCallback();
     w.flags.changed = true;

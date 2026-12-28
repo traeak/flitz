@@ -547,6 +547,81 @@ test "layout: labels to the left line up, nested groups are measured" {
     try expectEqual(size.w + 20, window.widget().rect.w);
 }
 
+test "the place and the text of an entry are in the tooltip of a planner" {
+    var x: PlannerTest = undefined;
+    try x.begin(false);
+    defer x.finish();
+    const saved = flitz.Tooltip.delay;
+    defer flitz.Tooltip.delay = saved;
+    flitz.Tooltip.delay = 0;
+    try x.put(21, "09:00", 21, "10:00", "Meeting");
+    try x.put(22, "09:00", 22, "10:00", "Call");
+    x.list.items[0].place = "Room 2";
+    x.list.items[0].about = "One\nTwo";
+    x.list.items[1].about = "Three";
+    const p = x.at(21, "09:30");
+    try moveTo(&x.s, x.window, p[0], p[1]);
+    try app.wait(1);
+    try expectText("Meeting\n09:00 - 10:00\nRoom 2\nOne\nTwo", tipText().?);
+    const q = x.at(22, "09:30");
+    try moveTo(&x.s, x.window, q[0], q[1]);
+    try expectText("Call\n09:00 - 10:00\nThree", tipText().?);
+    // Only the beginning of a long one, and no half characters.
+    x.list.items[0].place = "";
+    x.list.items[0].about = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10";
+    try moveTo(&x.s, x.window, p[0], p[1]);
+    try expectText("Meeting\n09:00 - 10:00\n1\n2\n3\n4\n5\n6\n7\n8…", tipText().?);
+    x.list.items[1].about = "a" ++ @as([600]u8, @bitCast(@as([300][2]u8, @splat("é".*))));
+    try moveTo(&x.s, x.window, q[0], q[1]);
+    try expect(std.mem.endsWith(u8, tipText().?, "éé…"));
+    try expectEqual("Call\n09:00 - 10:00\na…".len + 400, tipText().?.len);
+}
+
+test "layout: rows that begin with a label line up" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const g = &window.group;
+    const name: *flitz.Input = try .create(g, .{}, "A longer name");
+    const hidden: *flitz.Input = try .create(g, .{}, "The longest one of all of them");
+    const first: *flitz.Input = try .create(g, .{}, "X");
+    const second: *flitz.Input = try .create(g, .{}, "Y");
+    const plain: *flitz.Button = try .create(g, .{}, "Button");
+    const beside: *flitz.Input = try .create(g, .{}, "Beside the button");
+    try g.setLayout(layout.column(&.{
+        fixed(name),
+        fixed(layout.row(&.{ fixed(hidden), fixed(first), fixed(second) })),
+        fixed(layout.row(&.{ fixed(plain), fixed(beside) })),
+    }), .{});
+    hidden.widget.hide();
+    try window.show();
+    for ([_]bool{ false, true }) |right_to_left| {
+        app.setRightToLeft(right_to_left);
+        try app.check();
+        const margins = try name.widget.labelMargins();
+        const short = try second.widget.labelMargins();
+        const width = window.widget().rect.w;
+        if (right_to_left) {
+            try expectEqual(width - 5 - margins.right, name.widget.rect.right());
+            try expectEqual(name.widget.rect.right(), first.widget.rect.right());
+            try expectEqual(first.widget.rect.x - 5 - short.right, second.widget.rect.right());
+            try expectEqual(width - 5, plain.widget.rect.right());
+        } else {
+            try expectEqual(5 + margins.left, name.widget.rect.x);
+            try expectEqual(name.widget.rect.x, first.widget.rect.x);
+            // Only the first one of a row.
+            try expectEqual(first.widget.rect.right() + 5 + short.left, second.widget.rect.x);
+            try expectEqual(5, plain.widget.rect.x);
+        }
+        // There is room for all of it.
+        for ([_]*flitz.Input{ name, first, second, beside }) |i| try expect((try i.widget.measure()).w <= i.widget.rect.w);
+        try expect(0 <= second.widget.rect.x and second.widget.rect.right() <= width);
+    }
+    app.setRightToLeft(false);
+}
+
 test "layout: the room between things follows the font" {
     var s: Setup = undefined;
     try s.start();
@@ -1515,6 +1590,7 @@ fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool },
     const months: *flitz.Planner = try .create(g, .{}, "");
     months.now = planner.now;
     months.kind = .month;
+    months.shows_weeks = true;
     months.showDay(day(2026, 12, 23));
     const agenda: *flitz.Planner = try .create(g, .{}, "");
     agenda.now = planner.now;
@@ -1526,6 +1602,8 @@ fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool },
     const again_each: *flitz.RepeatInput = try .create(g, .{}, "");
     try again_each.setFirst(day(2026, 12, 23));
     try again_each.setValue(.{ .every = .week, .times = 5 });
+    const appointment: *flitz.AppointmentForm = try .create(g, .{}, "", &zones);
+    try appointment.setEvent(.{ .start = momentOf(23, "09:00"), .end = momentOf(23, "10:00"), .name = "Meeting", .repeat = .{ .every = .week } });
     const again_monthly: *flitz.RepeatInput = try .create(g, .{}, "");
     try again_monthly.setFirst(day(2026, 12, 23));
     try again_monthly.setValue(.{ .every = .month, .interval = 2, .until = day(2027, 12, 1) });
@@ -1591,6 +1669,7 @@ fn checkEveryWidget(change: ?union(enum) { theme: struct { *flitz.Theme, bool },
         fixed(zone),
         fixed(again_each),
         fixed(again_monthly),
+        fixed(appointment),
         fixed(keys),
         fixed(finding),
         fixed(range),
@@ -7580,7 +7659,7 @@ fn momentOf(d: i32, text: []const u8) flitz.Moment {
 
 const PlannerTest = struct {
     const Planner = flitz.Planner;
-    const Kept = struct { start: flitz.Moment, end: flitz.Moment, name: []const u8 = "", read_only: bool = false, all_day: bool = false, repeat: ?flitz.Repeat = null, zone: ?*const flitz.Zone = null };
+    const Kept = struct { start: flitz.Moment, end: flitz.Moment, name: []const u8 = "", read_only: bool = false, all_day: bool = false, repeat: ?flitz.Repeat = null, zone: ?*const flitz.Zone = null, place: []const u8 = "", about: []const u8 = "" };
 
     s: Setup,
     window: *flitz.Window,
@@ -7606,7 +7685,7 @@ const PlannerTest = struct {
         const x = from(context);
         x.asked += 1;
         const k = x.list.items[i];
-        return .{ .start = k.start, .end = k.end, .name = k.name, .read_only = k.read_only, .all_day = k.all_day, .repeat = k.repeat, .zone = k.zone };
+        return .{ .start = k.start, .end = k.end, .name = k.name, .read_only = k.read_only, .all_day = k.all_day, .repeat = k.repeat, .zone = k.zone, .place = k.place, .about = k.about };
     }
     fn add(context: *anyopaque, when: Planner.When) error{OutOfMemory}!?usize {
         const x = from(context);
@@ -8285,6 +8364,101 @@ test "entries of a planner that repeat" {
     try setRepeat(&x, 0, .{ .every = .day, .times = 0 });
     try expectEqual(null, p.current);
     try expectEqual(null, p.occurrence);
+}
+
+test "the numbers of the weeks in a planner" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    p.kind = .month;
+    p.entriesChanged();
+    p.showDay(day(2026, 12, 15));
+    try app.check();
+    const before = (try p.group.widget.measure()).w;
+    const view = p.area.view;
+    try expectEqual(view.x, p.columnRect(0).x);
+    p.shows_weeks = true;
+    p.group.widget.relayout();
+    try app.check();
+    const side = p.sizes.side;
+    try expect(0 < side);
+    try expectEqual(before + side, (try p.group.widget.measure()).w);
+    // Every day is at the mouse where it is seen, and all of the room is used.
+    for ([_]bool{ false, true }) |right_to_left| {
+        app.setRightToLeft(right_to_left);
+        try app.check();
+        try expectEqual(if (right_to_left) view.right() - side else view.x + side, if (right_to_left) p.columnRect(0).right() else p.columnRect(0).x);
+        try expectEqual(if (right_to_left) view.x else view.right(), if (right_to_left) p.columnRect(6).x else p.columnRect(6).right());
+        for ([_]i32{ 1, 7, 10, 13, 20, 29 }) |column| {
+            const r = p.columnRect(column);
+            for ([_]i32{ r.x, r.right() - 1 }) |at| {
+                for (0..2) |_| {
+                    try mouse(&x.s, x.window, at, r.bottom() - 4, true);
+                    try mouse(&x.s, x.window, at, r.bottom() - 4, false);
+                }
+                try expectEqual(1, x.list.items.len);
+                try expectEqual(p.first.addDays(column).?, x.list.items[0].start.date);
+                try press(&x.s, x.window, .escape, "");
+                x.list.clearRetainingCapacity();
+                p.entriesChanged();
+                p.setCurrent(null);
+                try app.check();
+            }
+        }
+        // Beside them nothing happens.
+        x.reasons.clearRetainingCapacity();
+        const at = if (right_to_left) view.right() - 3 else view.x + 3;
+        for (0..2) |_| {
+            try mouse(&x.s, x.window, at, p.columnRect(7).centerY(), true);
+            try mouse(&x.s, x.window, at, p.columnRect(7).centerY(), false);
+        }
+        try expectEqual(0, x.list.items.len);
+        try expectEqual(0, x.reasons.items.len);
+        try expect(!p.all_rows);
+    }
+    app.setRightToLeft(false);
+    try app.check();
+    // They change with the weeks: 2026 has a week 53, and January 2027 begins in it.
+    const number: flitz.Rectangle = .init(view.x, p.columnRect(28).y + 1, side - 1, p.sizes.row - 1);
+    const last = try pixelsIn(x.window, number);
+    defer testing.allocator.free(last);
+    p.showDay(day(2027, 1, 15));
+    try app.check();
+    const first = try pixelsIn(x.window, .init(view.x, p.columnRect(0).y + 1, side - 1, p.sizes.row - 1));
+    defer testing.allocator.free(first);
+    try testing.expectEqualSlices(u32, last, first);
+    const second = try pixelsIn(x.window, .init(view.x, p.columnRect(7).y + 1, side - 1, p.sizes.row - 1));
+    defer testing.allocator.free(second);
+    try expect(!std.mem.eql(u32, first, second));
+    // With other first days it is still that of the Thursday.
+    const saved = flitz.Calendar.first_day;
+    defer flitz.Calendar.first_day = saved;
+    for ([_]flitz.Date.Weekday{ .sunday, .wednesday }, [_]u8{ 27, 30 }) |weekday, first_shown| {
+        flitz.Calendar.first_day = weekday;
+        p.showDay(day(2026, 12, 15));
+        p.showDay(day(2027, 1, 15));
+        try app.check();
+        try expectEqual(day(2026, 12, first_shown), p.first);
+        const other = try pixelsIn(x.window, .init(view.x, p.columnRect(0).y + 1, side - 1, p.sizes.row - 1));
+        defer testing.allocator.free(other);
+        try testing.expectEqualSlices(u32, last, other);
+    }
+    // Other kinds have the hours there.
+    p.kind = .days;
+    p.entriesChanged();
+    try app.check();
+    try expect(side < p.sizes.side);
+}
+
+/// The caller frees them.
+fn pixelsIn(window: *flitz.Window, r: flitz.Rectangle) ![]u32 {
+    const all = try testing.allocator.alloc(u32, @intCast(r.w * r.h));
+    for (all, 0..) |*to, i| {
+        const n: i32 = @intCast(i);
+        to.* = window.surface.at(@intCast(r.x + @mod(n, r.w)), @intCast(r.y + @divTrunc(n, r.w)));
+    }
+    return all;
 }
 
 test "a month in a planner" {
@@ -19720,7 +19894,8 @@ test "how a repeat editor ends" {
     try expect(r.until.input.widget.takeFocus());
     r.until.input.select(0, r.until.input.text().len);
     try typeText(&x.s, x.window, "2027-0");
-    try x.expectValue(.{ .every = .week, .interval = 2, .until = day(2027, 4, 28) }, 1);
+    // The program hears once that it is not complete.
+    try x.expectValue(.{ .every = .week, .interval = 2, .until = day(2027, 4, 28) }, 2);
     try expect(!r.isComplete());
     // The callback may set what it got, and the text stays.
     r.group.widget.setCallback(setAgain, r);
@@ -25491,4 +25666,311 @@ test "the keys for the scale" {
     try hold(&f.s, f.window, plus, ctrl);
     try expectEqual(1, flitz.Style.text_scale);
     try expectEqual(1, calls);
+}
+
+const FormTest = struct {
+    s: Setup,
+    zones: flitz.ZoneList,
+    window: *flitz.Window,
+    f: *flitz.AppointmentForm,
+
+    fn start(x: *FormTest) !void {
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.zones = .init(testing.allocator, testing.io);
+        errdefer x.zones.deinit();
+        try x.zones.add("Europe/Berlin", "Germany", "CET-1CEST,M3.5.0,M10.5.0/3");
+        try x.zones.add("Asia/Tokyo", "Japan", "JST-9");
+        x.window = try .create(0, 0, "test");
+        x.f = try .create(&x.window.group, .{}, "", &x.zones);
+        try x.window.group.setLayout(flitz.layout.column(&.{grow(x.f)}), .{});
+        try x.f.setEvent(x.meeting());
+        calls = 0;
+        x.f.group.widget.setCallback(countCall, null);
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+    }
+    fn end(x: *FormTest) void {
+        x.window.destroy();
+        x.zones.deinit();
+        flitz.deinit();
+    }
+    fn meeting(x: *FormTest) flitz.ics.Event {
+        return .{ .start = momentOf(23, "09:00"), .end = momentOf(23, "10:30"), .name = "Meeting", .place = "Room 2", .about = "One\nTwo", .uid = "a", .zone = x.zones.get(0) };
+    }
+    /// As if the user had typed all of it.
+    fn typeIn(_: *FormTest, i: *flitz.Input, text: []const u8) !void {
+        i.select(0, i.text().len);
+        try i.insert(text);
+        try app.check();
+    }
+    fn toggle(_: *FormTest, b: *flitz.Button) !void {
+        _ = b.widget.setState(!b.value());
+        b.widget.doCallback();
+        try app.check();
+    }
+    fn expectTimes(x: *FormTest, a: flitz.Moment, b: flitz.Moment) !void {
+        const e = x.f.event();
+        try expectEqual(a, e.start);
+        try expectEqual(b, e.end);
+    }
+    fn expectProblem(x: *FormTest, wanted: ?flitz.AppointmentForm.Problem) !void {
+        try expectEqual(wanted, x.f.problem());
+        try expectEqual(wanted == null, x.f.isComplete());
+        const text = if (wanted) |p| flitz.AppointmentForm.texts.problems[@backingInt(p)] else " ";
+        try expectText(text, x.f.note.label);
+    }
+};
+
+test "a field scrolls back when all of its text fits again" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 40, "test");
+    defer window.destroy();
+    const i: *flitz.Input = try .create(&window.group, .init(0, 0, 80, 24), "");
+    try i.setText("some words that are too long");
+    try window.show();
+    try app.check();
+    const far = i.scroll_x;
+    try expect(0 < far);
+    i.widget.resize(.init(0, 0, 100, 24));
+    try app.check();
+    // The end stays where it was seen.
+    try expectEqual(far - 20, i.scroll_x);
+    i.widget.resize(.init(0, 0, 300, 24));
+    try app.check();
+    try expectEqual(0, i.scroll_x);
+}
+
+test "an appointment form changes only what the user does" {
+    var x: FormTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.f;
+    var exact = x.meeting();
+    // The fields show no seconds.
+    exact.start.time.second = 30;
+    exact.end.time.second = 20;
+    var short = exact;
+    short.end = short.start;
+    short.end.time.second = 45;
+    var whole = x.meeting();
+    whole.all_day = true;
+    whole.zone = null;
+    whole.end = momentOf(25, "00:00");
+    var odd = whole;
+    odd.end = momentOf(25, "12:00");
+    var strange = x.meeting();
+    strange.zone = null;
+    strange.zone_name = "Nowhere/Nothing";
+    strange.repeats_more = true;
+    strange.other = "RRULE:FREQ=HOURLY";
+    const own: flitz.Zone = .fixed("Mars", 37);
+    var other = x.meeting();
+    other.zone = &own;
+    other.repeat = .{ .every = .month, .last = true, .until = day(2027, 5, 1), .except = &.{day(2027, 1, 31)} };
+    var instead = x.meeting();
+    instead.zone = &flitz.Zone.utc;
+    instead.occurrence = momentOf(22, "09:00");
+    for ([_]flitz.ics.Event{ x.meeting(), exact, short, whole, odd, strange, other, instead }) |e| {
+        try f.setEvent(e);
+        try app.check();
+        try testing.expectEqualDeep(e, f.event());
+        try expect(f.isComplete());
+        try expectEqual(0, calls);
+        // Another field leaves all of that as it is.
+        try x.typeIn(f.place, "Elsewhere");
+        var wanted = e;
+        wanted.place = "Elsewhere";
+        try testing.expectEqualDeep(wanted, f.event());
+        try x.typeIn(f.start_day.input, "2026-12-24");
+        wanted.start.date = day(2026, 12, 24);
+        wanted.end.date = e.end.date.addDays(1).?;
+        try testing.expectEqualDeep(wanted, f.event());
+        try expectEqual(2, calls);
+        calls = 0;
+    }
+    try f.setEvent(strange);
+    try expectText(flitz.AppointmentForm.texts.repeats_more, f.note.label);
+    // One that is instead of another one does not repeat, but others can.
+    try expect(f.repeat.group.widget.visible());
+    try f.setEvent(instead);
+    try expect(!f.repeat.group.widget.visible());
+}
+
+test "the times of an appointment form" {
+    var x: FormTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.f;
+    // The end goes with the start, also over midnight.
+    try x.typeIn(f.start_time.input, "23:00");
+    try x.expectTimes(momentOf(23, "23:00"), momentOf(24, "00:30"));
+    try expectEqual(day(2026, 12, 24), f.end_day.value().?);
+    try expectEqual(timeOf("00:30"), f.end_time.value().?);
+    try x.expectProblem(null);
+    // But the start does not go with the end, and too early is not possible.
+    try x.typeIn(f.end_day.input, "2026-12-23");
+    try x.expectProblem(.ends_first);
+    try x.typeIn(f.end_time.input, "23:15");
+    try x.expectProblem(null);
+    try x.expectTimes(momentOf(23, "23:00"), momentOf(23, "23:15"));
+    try expectEqual(day(2026, 12, 23), f.start_day.value().?);
+    // From an end that is too early it is no time that could stay the same.
+    try x.typeIn(f.end_time.input, "10:00");
+    try x.expectProblem(.ends_first);
+    try x.typeIn(f.start_time.input, "09:00");
+    try x.expectProblem(null);
+    try x.expectTimes(momentOf(23, "09:00"), momentOf(23, "10:00"));
+
+    // What is not finished changes nothing.
+    try x.typeIn(f.start_day.input, "2026-12-");
+    try x.expectProblem(.start);
+    try x.typeIn(f.start_day.input, "2026-12-25");
+    try x.expectTimes(momentOf(25, "09:00"), momentOf(25, "10:00"));
+    try x.typeIn(f.start_time.input, "");
+    try x.expectProblem(.start);
+    try x.typeIn(f.start_time.input, "9:00");
+    try x.typeIn(f.end_time.input, "x");
+    try x.typeIn(f.end_time.input, "1");
+    try x.typeIn(f.end_time.input, "");
+    try x.expectProblem(.end);
+    // For whole days that does not matter.
+    try x.toggle(f.all_day);
+    try x.expectProblem(null);
+    try x.typeIn(f.end_day.input, "");
+    try x.expectProblem(.end);
+
+    // The zone, and until when it repeats.
+    try f.setEvent(x.meeting());
+    try x.typeIn(f.zone.input, "Tok");
+    try x.expectProblem(.zone);
+    try expectEqual(x.zones.get(0), f.event().zone);
+    try x.typeIn(f.zone.input, "Tokyo");
+    try x.expectProblem(null);
+    try expectEqual(x.zones.get(1), f.event().zone);
+    try x.expectTimes(momentOf(23, "09:00"), momentOf(23, "10:30"));
+    try x.typeIn(f.zone.input, "");
+    try x.expectProblem(null);
+    try expectEqual(null, f.event().zone);
+    try x.toggle(f.repeat.on);
+    try testing.expectEqualDeep(flitz.Repeat{ .every = .week }, f.event().repeat.?);
+    try x.toggle(f.repeat.has_until);
+    try x.typeIn(f.repeat.until.input, "2027-");
+    try x.expectProblem(.repeat);
+    try x.typeIn(f.repeat.until.input, "2027-02-01");
+    try x.expectProblem(null);
+    try expectEqual(day(2027, 2, 1), f.event().repeat.?.until.?);
+    // The days follow the first one.
+    try x.typeIn(f.start_day.input, "2026-12-25");
+    try expect(f.repeat.days[4].value() and !f.repeat.days[2].value());
+}
+
+test "whole days in an appointment form" {
+    var x: FormTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.f;
+    const high = (try f.group.widget.measure()).h;
+    try x.toggle(f.all_day);
+    try x.expectTimes(momentOf(23, "00:00"), momentOf(24, "00:00"));
+    try expect(f.event().all_day and f.event().zone == null);
+    try expectEqual(day(2026, 12, 23), f.end_day.value().?);
+    try expect(!f.start_time.group.widget.visible() and !f.zone.group.widget.reallyActive());
+    try expectEqual(high, (try f.group.widget.measure()).h);
+    // The last day belongs to it.
+    try x.typeIn(f.end_day.input, "2026-12-26");
+    try x.expectTimes(momentOf(23, "00:00"), momentOf(27, "00:00"));
+    try x.typeIn(f.start_day.input, "2026-12-21");
+    try x.expectTimes(momentOf(21, "00:00"), momentOf(25, "00:00"));
+    try expectEqual(day(2026, 12, 24), f.end_day.value().?);
+    try x.typeIn(f.end_day.input, "2026-12-20");
+    try x.expectProblem(.ends_first);
+    try x.typeIn(f.end_day.input, "2026-12-21");
+    // The times and the zone of before come back.
+    try x.toggle(f.all_day);
+    try x.expectTimes(momentOf(21, "09:00"), momentOf(21, "10:30"));
+    try expectEqual(x.zones.get(0), f.event().zone);
+    try expect(f.start_time.group.widget.visible() and f.zone.group.widget.reallyActive());
+
+    // One that ends at midnight is not in the next day.
+    var e = x.meeting();
+    e.end = momentOf(24, "00:00");
+    try f.setEvent(e);
+    try x.toggle(f.all_day);
+    try x.expectTimes(momentOf(23, "00:00"), momentOf(24, "00:00"));
+    // Without other times it gets some.
+    try f.setEvent(.{ .start = momentOf(23, "00:00"), .end = momentOf(25, "00:00"), .all_day = true });
+    try x.toggle(f.all_day);
+    try x.expectTimes(momentOf(23, "09:00"), momentOf(24, "10:00"));
+    // An end before the start is not from the user, and then it is one day.
+    try f.setEvent(.{ .start = momentOf(23, "12:00"), .end = momentOf(21, "12:00") });
+    try x.expectProblem(.ends_first);
+    try x.toggle(f.all_day);
+    try x.expectTimes(momentOf(23, "00:00"), momentOf(24, "00:00"));
+    // They are not from the one that was shown before, and it does not end before it begins.
+    e.start = momentOf(23, "20:00");
+    e.end = momentOf(24, "08:00");
+    try f.setEvent(e);
+    try x.toggle(f.all_day);
+    try x.expectTimes(momentOf(23, "00:00"), momentOf(25, "00:00"));
+    try x.typeIn(f.end_day.input, "2026-12-23");
+    try x.toggle(f.all_day);
+    try x.expectTimes(momentOf(23, "20:00"), momentOf(23, "21:00"));
+    try x.expectProblem(null);
+}
+
+test "the callback of an appointment form may destroy it" {
+    var x: FormTest = undefined;
+    try x.start();
+    defer x.end();
+    const f: *flitz.AppointmentForm = try .create(&x.window.group, .{}, "", &x.zones);
+    f.group.widget.setCallback(destroyOther, &f.group.widget);
+    f.all_day.widget.doCallback();
+    try expectEqual(1, x.window.group.children.items.len);
+    // Only when the user is done with a part of it.
+    x.f.group.widget.when = .{ .release = true };
+    try expect(x.f.place.widget.takeFocus());
+    try typeText(&x.s, x.window, "ab");
+    try expectEqual(0, calls);
+    try expect(x.f.name.widget.takeFocus());
+    try app.check();
+    try expectEqual(1, calls);
+}
+
+test "asking for an appointment" {
+    var x: FormTest = undefined;
+    try x.start();
+    defer x.end();
+    const Appointment = flitz.AppointmentForm;
+    const gpa = testing.allocator;
+    var a: Answer = .{ .s = &x.s, .text = "N", .key = .enter };
+    try a.later();
+    // The old name is selected.
+    const done = (try Appointment.ask(gpa, "Appointment", x.meeting(), &x.zones, .{})).done;
+    defer for ([_][]const u8{ done.name, done.place, done.about }) |text| gpa.free(text);
+    var wanted = x.meeting();
+    wanted.name = "N";
+    try testing.expectEqualDeep(wanted, done);
+    try expectEqual(1, app.windows.items.len);
+    a = .{ .s = &x.s, .key = .escape };
+    try a.later();
+    try expectEqual(.canceled, try Appointment.ask(gpa, "Appointment", x.meeting(), &x.zones, .{}));
+    // At the right are OK and Cancel, and at the left the other one, if it is wanted.
+    a = .{ .s = &x.s, .x = -20 };
+    try a.later();
+    try expectEqual(.canceled, try Appointment.ask(gpa, "Appointment", x.meeting(), &x.zones, .{ .can_remove = true }));
+    a = .{ .s = &x.s, .x = 30 };
+    try a.later();
+    try expectEqual(.remove, try Appointment.ask(gpa, "Appointment", x.meeting(), &x.zones, .{ .can_remove = true }));
+    // While something is wrong the enter key does nothing.
+    var bad = x.meeting();
+    bad.end = momentOf(22, "09:00");
+    a = .{ .s = &x.s, .key = .enter };
+    try a.later();
+    var b: Answer = .{ .s = &x.s, .key = .escape };
+    try app.addTimeout(0.01, .{ .function = Answer.give, .data = &b });
+    try expectEqual(.canceled, try Appointment.ask(gpa, "Appointment", bad, &x.zones, .{}));
 }

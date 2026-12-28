@@ -74,7 +74,10 @@ pub const Entry = struct {
     /// Only has to be valid until the next entry is asked for. There are no @ codes in it.
     name: []const u8 = "",
     color: ?Color = null,
-    /// If empty it is the name and the time.
+    /// Only in the tooltip, below the name and the time.
+    place: []const u8 = "",
+    about: []const u8 = "",
+    /// If empty it is all of the above.
     tooltip: []const u8 = "",
     /// The user cannot change, rename or remove it.
     read_only: bool = false,
@@ -251,6 +254,8 @@ days: u8 = 7,
 kind: Kind = .days,
 /// How many days an agenda is for.
 agenda_days: u16 = 90,
+/// If a month has the numbers of the weeks at the side, by the rules of ISO.
+shows_weeks: bool = false,
 /// The height of an hour. If null it follows the size of the text.
 hour_height: ?i32 = null,
 /// At other times the background is darker. It begins with these.
@@ -800,16 +805,16 @@ pub fn yOf(p: *const Planner, seconds: i32) i32 {
 /// All of a day that can be seen, counted from the first one.
 pub fn columnRect(p: *const Planner, column: i32) Rectangle {
     const view = p.area.view;
+    const side = @min(p.sizes.side, view.w);
+    const room = view.w - side;
     if (p.kind == .month) {
         const across = @mod(column, 7);
         const down = @divFloor(column, 7);
         const weeks = p.weekCount();
-        const x = @divTrunc(across * view.w, 7);
+        const x = @divTrunc(across * room, 7);
         const y = @divTrunc(down * view.h, weeks);
-        return Widget.placedIn(.init(view.x + x, view.y + y, @divTrunc((across + 1) * view.w, 7) - x, @divTrunc((down + 1) * view.h, weeks) - y), view);
+        return Widget.placedIn(.init(view.x + side + x, view.y + y, @divTrunc((across + 1) * room, 7) - x, @divTrunc((down + 1) * view.h, weeks) - y), view);
     }
-    const side = @min(p.sizes.side, view.w);
-    const room = view.w - side;
     const n = p.columnCount();
     const left = @divTrunc(column * room, n);
     return Widget.placedIn(.init(view.x + side + left, view.y, @divTrunc((column + 1) * room, n) - left, view.h), view);
@@ -970,6 +975,7 @@ fn timeAtMouse(p: *const Planner) i64 {
     return (@as(i64, p.first.number()) + column) * Time.day + time;
 }
 
+/// Or over the numbers of the weeks.
 fn isOverHours(p: *const Planner) bool {
     const view = p.area.view;
     const x = if (app.right_to_left) view.right() - 1 - app.current.x else app.current.x - view.x;
@@ -992,11 +998,15 @@ fn sizesNow(p: *const Planner) Error!Sizes {
     for (0..24) |h| widest = @max(widest, try app.fonts.width(font, size, hourText(&buffer, @intCast(h))));
     // Both times, and the color before these.
     if (p.kind == .agenda) widest = 2 * widest + try app.fonts.width(font, size, " - ") + @as(f32, @floatFromInt(2 * pad));
+    if (p.kind == .month) {
+        widest = 0;
+        for (1..54) |week| widest = @max(widest, try app.fonts.width(font, size, std.fmt.bufPrint(&buffer, "{d}", .{week}) catch unreachable));
+    }
     return .{
         .line = line,
         .pad = pad,
         .header = if (p.kind == .agenda) 0 else line + 2 * pad,
-        .side = if (p.kind == .month) 0 else @as(i32, @intFromFloat(@ceil(widest))) + 2 * pad,
+        .side = if (p.kind == .month and !p.shows_weeks) 0 else @as(i32, @intFromFloat(@ceil(widest))) + 2 * pad,
         .hour = @max(1, p.hour_height orelse 3 * line),
         .row = line + 3,
         .number = @as(i32, @intFromFloat(@ceil(try app.fonts.width(font.bold(), size, "30")))) + 2 * pad,
@@ -1030,7 +1040,7 @@ fn measure(w: *const Widget) Error!Widget.Size {
         .h = 2 * @as(i32, p.wanted_hours) * s.row + 1000 - inside.h,
     };
     if (p.kind == .month) return .{
-        .w = 7 * column + 1000 - inside.w,
+        .w = s.side + 7 * column + 1000 - inside.w,
         // For the longest one, or it would change with every month.
         .h = s.header + 6 * (1 + (1 + @as(i32, @max(1, p.most_rows))) * s.row) + 1000 - inside.h,
     };
@@ -1413,6 +1423,7 @@ fn pushed(p: *Planner) Error!void {
             p.chosen_day = p.first.addDays(column) orelse return;
             return p.tell(.day);
         }
+        if (p.kind == .month and p.isOverHours()) return;
         const counts = p.kind != .month and p.pushed_row and p.shown_rows < p.rows and p.rowAtMouse() == p.shown_rows - 1;
         if (counts or (p.pushed_row and p.isOverHours() and p.canFold())) {
             p.all_rows = !p.all_rows;
@@ -1580,12 +1591,15 @@ fn showTooltip(p: *Planner) Error!void {
         // Also as it is where it was meant.
         const own = try p.ownEntryOn(piece.entry, piece.occurrence) orelse e;
         const there = if (own.zone) |z| z.name else "";
-        const text = if (there.len == 0 or own.all_day or own.start.eql(e.start))
-            try std.fmt.allocPrint(app.gpa, "{s}\n{s}", .{ e.name, timesText(&buffer, .of(e)) })
-        else
-            try std.fmt.allocPrint(app.gpa, "{s}\n{s}\n{s} {s}", .{ e.name, timesText(&buffer, .of(e)), timesText(&other, .of(own)), there });
-        defer app.gpa.free(text);
-        return Tooltip.enter(w, area, std.mem.trimStart(u8, text, "\n"));
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(app.gpa);
+        try text.print(app.gpa, "{s}\n{s}", .{ own.name, timesText(&buffer, .of(e)) });
+        if (0 < there.len and !own.all_day and !own.start.eql(e.start)) try text.print(app.gpa, "\n{s} {s}", .{ timesText(&other, .of(own)), there });
+        for ([_][]const u8{ own.place, own.about }) |more| if (0 < more.len) {
+            const start = beginningOf(more);
+            try text.print(app.gpa, "\n{s}{s}", .{ start, if (start.len < more.len) "…" else "" });
+        };
+        return Tooltip.enter(w, area, std.mem.trimStart(u8, text.items, "\n"));
     };
     // What has no room.
     if (p.openedAtMouse()) |column| if (0 < p.hiddenIn(column)) {
@@ -1603,6 +1617,21 @@ fn showTooltip(p: *Planner) Error!void {
         return Tooltip.enter(w, r.intersect(p.numberRect(column).merge(p.lineRect(column, p.shown_rows - 1))), text.items);
     };
     Tooltip.enter(w, .{}, "");
+}
+
+/// Texts from calendar files can be very long. A tooltip has room for some lines.
+fn beginningOf(text: []const u8) []const u8 {
+    const most_lines = 8;
+    const most_bytes = 400;
+    var lines: usize = 1;
+    var end: usize = 0;
+    while (end < text.len) : (end += 1) {
+        if (text[end] == '\n') lines += 1;
+        if (most_lines < lines) break;
+        // Not inside of a character.
+        if (most_bytes <= end and text[end] & 0xc0 != 0x80) break;
+    }
+    return text[0..end];
 }
 
 /// As it is in a month: "09:30 Name". The caller frees it with app.gpa.
@@ -2022,6 +2051,28 @@ fn drawMonth(p: *Planner, c: *Canvas, moment: Moment) Error!void {
     const rest = back.lerp(w.style.get(.button_color), 0.45);
     const month = p.shownMonth().month;
     const sides: @TypeOf(w.flags) = .{ .raw_label = true, .align_left = !app.right_to_left, .align_right = app.right_to_left };
+    if (0 < p.sizes.side) {
+        const side = Widget.placedIn(.init(view.x, view.y, @min(p.sizes.side, view.w), view.h), view);
+        const button = w.style.get(.button_color);
+        c.color = button;
+        c.fillRect(side);
+        try c.pushClip(side);
+        defer c.popClip();
+        c.font = font;
+        // That of the Thursday, which there is in every row.
+        const to_thursday = @mod(@as(i32, @backingInt(Date.Weekday.thursday)) - @backingInt(p.first.weekday()), 7);
+        var week: i32 = 0;
+        while (week < p.weekCount()) : (week += 1) {
+            const r = p.columnRect(7 * week);
+            c.color = ink.lerp(back, 0.7);
+            c.fillRect(.init(side.x, r.y, side.w, 1));
+            const thursday = p.first.addDays(7 * week + to_thursday) orelse continue;
+            var buffer: [3]u8 = undefined;
+            c.color = ink.lerp(button, 0.35);
+            // At the height of the numbers of the days.
+            try label_text.drawText(c, std.fmt.bufPrint(&buffer, "{d}", .{thursday.week()}) catch unreachable, .init(side.x, r.y + 1, side.w, @min(p.sizes.row, r.h - 1)), .{ .raw_label = true });
+        }
+    }
     var column: i32 = 0;
     while (column < p.columnCount()) : (column += 1) {
         const r = p.columnRect(column);

@@ -65,7 +65,7 @@ try window.group.setLayout(column(&.{
 
 A window that is created with size 0, 0 gets the size of its contents, and cannot
 be made smaller. The layout follows when labels change or widgets are hidden.
-Labels to the left of the widgets in a column line up. Compared to fltkl:
+Labels to the left of the widgets in a column line up, also if such a widget is the first one of a row. Compared to fltkl:
 `presize` is `measure` and `fit`, `GroupStack` is `stack`, `presizeToMaxWide` is
 `sameWidth`, and brackets in a `LayoutAdder` are `grow`. See src/Layout.zig.
 
@@ -573,7 +573,7 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   go through all of these. The user drags them to other days, where they keep their time. If a day has more than there is room
   for they are counted, and the tooltip has their names. A click there or on the number of the day calls back with `.day`, so that
   the program can show only the `chosen_day`, as the example does. The wheel and page up and down go to other months.
-  `shownMonth` tells which one it is.
+  `shownMonth` tells which one it is. `shows_weeks` adds the numbers of the weeks at the side, as in a `Calendar`.
 - With `kind = .agenda` it is a list of what is to happen in the next `agenda_days`, which are 90, from the day of `showDay` on.
   Days without entries are left out. A click on the name of a day calls back with `.day`, too. Nothing can be dragged there, but
   the keys work as elsewhere, so they also move, add, rename and remove. It asks once for all entries, and then for those that
@@ -592,6 +592,7 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   set.
 - Call `entriesChanged` when the program has changed them. It then asks for all entries once. After that it only asks for those
   that it draws, so scrolling costs the same however many there are.
+- The `place` and the text (`about`) of an entry are in its tooltip, below the name and the times. Of a long text it is the beginning.
 - The callback comes for each of these, see `reason`. The names of the days are those of the `Calendar`.
 
 Calendar files, such as those that other programs export and send with invitations (.ics, RFC 5545), are read and written by `flitz.ics`:
@@ -632,8 +633,27 @@ entry.repeat = again.value(); // In its callback.
   fourth Wednesday", or on the last one or the last day of the month if the first day is that, and an end: a last day, a number of times, or both. Below it are the first three dates.
 - It only changes what the user changes. The days in `except` are not shown, but they stay, and the dates leave them out.
 - It is as high as what it shows, so put it in a layout. The window becomes higher if there is no room.
-- While the last day is no date yet, `value()` has the one before, and `isComplete()` is false.
+- While the last day is no date yet, `value()` has the one before, and `isComplete()` is false. It calls back for that, too.
 - `RepeatInput.texts` has the words for other languages. The names of the months and the first day of the week are those of the `Calendar`.
+
+`AppointmentForm` has fields for all about one appointment: name, place, start and end, time zone, repeat and a text. In a window of
+its own:
+
+```zig
+switch (try flitz.AppointmentForm.ask(gpa, "Appointment", event, &zones, .{ .can_remove = true })) {
+    .canceled => {},
+    .remove => ..., // The user wants to delete it.
+    .done => |new| ..., // The new event. Its name, place and about are from gpa, and all else is as it was given.
+}
+```
+
+- It is for a `flitz.ics.Event`, and changes only what the user changes, so alarms and guests from a calendar file stay.
+- The end moves with the start, so that it is as long as before. For whole days the end is the last day. If the user turns
+  "All day" off again the times are back.
+- If something is not complete, or it ends before it begins, a line below says so, and OK is gray.
+- As a widget among others, use `create`, `setEvent` and `event`. It calls back for each change, and `problem` tells what is wrong.
+- If only one of those that repeat should be changed, give it one with an `occurrence`, without the `repeat`. See `edit` in the example.
+- `AppointmentForm.texts` has the words for other languages.
 
 See examples/planner.zig.
 
@@ -1638,7 +1658,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, GpuView, ProgressBar, Meter, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ZoneInput, RepeatInput, Planner, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
+  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ZoneInput, RepeatInput, AppointmentForm, Planner, ShortcutInput, FindBar, Suggestions, Label, and the choosers above.
 - Images in other formats, such as WebP, TIFF and SVG.
 - The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,
