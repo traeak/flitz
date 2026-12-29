@@ -585,6 +585,10 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   the entry is `read_only`, and then back with `.checked`. If it repeats only the box of the first one works, as the later ones come after it.
   If something has no length, such as when a task is due, only one time is written. An entry that is `hidden` is not shown, but the others keep their
   numbers. The user can move a task, but not make it longer.
+- With `dragged` in the source, things from other widgets can be dropped in the planner, such as tasks from a list. If
+  `app.current.dragged_from` is that list it returns the number of the entry that the user drags, which can be a `hidden` one without a date. The planner
+  shows where it would be, and calls `change` when it is dropped. In a month it keeps its time, and is for the whole day if it has none. The list
+  needs a `dragging`, see [Drag and drop](#drag-and-drop). Nothing can be dropped in an agenda.
 - With `kind = .month` it shows a month instead, with the weeks below each other and every entry as a line. Those that are in several days
   go through all of these. The user drags them to other days, where they keep their time. If a day has more than there is room
   for they are counted, and the tooltip has their names. A click there or on the number of the day calls back with `.day`, so that
@@ -746,7 +750,7 @@ fn tell(_: ?*anyopaque, due: []const calendar.Reminders.Due) void {
 - Tasks can be in the source, too: return `task.entry(again)` for them, with null or what the user has put off. It is told before the task is due, or
   before it can begin if it has only that, and not when it is done or canceled. The same entry is for a planner: it is on the day when the task is due, with a box, or `hidden` if there is no date or the task is
   canceled. In the `change` of the source `task.moveTo(arena, when)` does
-  what the user has dragged: the start keeps its distance, and if it repeats all of them move. For only one of them there is `task.without(arena, day)`,
+  what the user has dragged: the start keeps its distance, and if it repeats all of them move. One without a date is due then. For only one of them there is `task.without(arena, day)`,
   which is the rest of them. With `read_only` in the entry they cannot be dragged, renamed or removed. If it repeats
   the later ones are shown and told, too, but if it begins on another day than it is due only after `finish`.
 - What is shown is up to the program, such as a `MessageBar` as in the example. It needs no window.

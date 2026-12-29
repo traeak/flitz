@@ -5,7 +5,8 @@
 
 //! One or more days beside each other with the hours down the side, and what is to happen in them. It asks the program for
 //! the entries. The user drags over an empty place to add one, drags one to move it, and drags its upper or lower edge to
-//! make it longer or shorter, if the source can do that. Held at a side it goes to other days. FLTK 2 has no such widget.
+//! make it longer or shorter, if the source can do that. Held at a side it goes to other days. What is dragged from other widgets can
+//! be dropped here, too. FLTK 2 has no such widget.
 //!
 //! An entry may go over midnight, and is then seen in both days. Those at the same time are beside each other. Entries for whole
 //! days are in rows of their own above the hours. One that repeats is seen on all days on which it happens.
@@ -129,6 +130,10 @@ pub const Source = struct {
         rename: ?*const fn (*anyopaque, entry: usize, name: []const u8) Error!bool = null,
         /// The user has clicked on the box of an entry with a "check", or pressed the space key. Returns its number as "change" does.
         check: ?*const fn (*anyopaque, entry: usize, checked: bool) Error!?usize = null,
+        /// Something of another widget is dragged over the planner, see app.current.dragged_from. Returns the number of the entry that it is,
+        /// such as a hidden one without a date, or null if it is none. The user sees where it would be, and "change" is called when it
+        /// is dropped. This is asked again for every movement, and at the end, so it must not change anything.
+        dragged: ?*const fn (*anyopaque) Error!?usize = null,
     };
 };
 
@@ -274,12 +279,14 @@ const Push = enum {
     start,
     end,
     new,
+    /// Something from elsewhere, see "arriving".
+    drop,
     /// After the escape key.
     stopped,
 
     fn isMoving(p: Push) bool {
         return switch (p) {
-            .move, .start, .end, .new => true,
+            .move, .start, .end, .new, .drop => true,
             else => false,
         };
     }
@@ -352,6 +359,8 @@ pushed_row: bool = false,
 /// Where the entry that is moved or added would be, and in which row if it is for whole days.
 offered: ?Span = null,
 offered_row: i32 = 0,
+/// What is dragged here from elsewhere, with the times as they are shown. The name is a copy, and there is nothing else that is allocated.
+arriving: ?Entry = null,
 /// If there is a timeout for scrolling, or for turning the page.
 scrolls: bool = false,
 /// When it was where it is dragged from.
@@ -394,6 +403,7 @@ fn from(w: *Widget) *Planner {
 
 fn destroy(w: *Widget) void {
     const p = from(w);
+    p.depart();
     p.group.deinit();
     p.pieces.deinit(app.gpa);
     app.gpa.destroy(p);
@@ -413,7 +423,8 @@ pub fn setSource(p: *Planner, source: ?Source) void {
 /// Call this when there are other entries than before, or if they are at other times. If the current one has another number
 /// now set "current", too. This ends the dragging, unless it is for Reason.turned.
 pub fn entriesChanged(p: *Planner) void {
-    if (p.push.isMoving() and turning != p) p.stopMoving();
+    // What comes from elsewhere is not one of these.
+    if (p.push.isMoving() and p.push != .drop and turning != p) p.stopMoving();
     p.placed = null;
     p.group.widget.relayout();
     p.group.widget.redraw();
@@ -479,7 +490,7 @@ fn currentEntry(p: *const Planner) Error!?Entry {
 pub fn setCurrent(p: *Planner, entry: ?usize) void {
     if (p.current == entry) return;
     // Else another one than before would move.
-    if (p.push.isMoving()) p.stopMoving();
+    if (p.push.isMoving() and p.push != .drop) p.stopMoving();
     p.current = entry;
     p.occurrence = null;
     // This finds the day.
@@ -537,11 +548,11 @@ fn add(p: *Planner, span: Span) Error!void {
 }
 
 /// The same.
-fn changeTo(p: *Planner, entry: usize, span: Span) Error!void {
+fn changeTo(p: *Planner, entry: usize, occurrence: ?Date, span: Span) Error!void {
     const s = p.source orelse return;
     const call = s.vtable.change orelse return;
-    var when = span.when(p.occurrence) orelse return;
-    const own = try p.ownEntryOn(entry, p.occurrence) orelse return;
+    var when = span.when(occurrence) orelse return;
+    const own = try p.ownEntryOn(entry, occurrence) orelse return;
     when.zone = own.zone;
     if (own.zone) |zone| if (!span.all_day) {
         const shown: Span = .of(p.converted(own));
@@ -1351,7 +1362,12 @@ fn handleEvent(p: *Planner, e: Event) Error!bool {
             if (e == .focus) Editing.focus(p);
             return true;
         },
-        .dnd_drag => return if (p.editorAtMouse()) |i| i.send(e) else Widget.handleDefault(w, e),
+        .dnd_drag => return if (p.editorAtMouse()) |i| i.send(e) else p.arrive(),
+        .dnd_leave => {
+            p.depart();
+            return true;
+        },
+        .dnd_drop => return p.receive(),
         .focus_change => return true,
         .enter, .move => {
             if (p.editorAtMouse()) |i| if (i.send(e)) return true;
@@ -1531,6 +1547,80 @@ fn dragged(p: *Planner) Error!void {
     try p.moveOn();
 }
 
+/// Something from elsewhere is over the planner. False if it cannot be dropped here.
+fn arrive(p: *Planner) Error!bool {
+    const i = try p.entryFromElsewhere() orelse {
+        p.depart();
+        return false;
+    };
+    const e = (try p.entryOn(i, null)).?;
+    const name = try app.gpa.dupe(u8, e.name);
+    if (p.arriving) |old| app.gpa.free(old.name);
+    p.arriving = .{ .start = e.start, .end = e.end, .all_day = e.all_day, .name = name, .color = e.color, .check = e.check };
+    if (p.push != .drop) {
+        p.push = .drop;
+        p.waited = 0;
+        p.was_inside = false;
+    }
+    try p.moveOn();
+    if (p.offered != null) return true;
+    p.depart();
+    return false;
+}
+
+fn entryFromElsewhere(p: *const Planner) Error!?usize {
+    const s = p.source orelse return null;
+    const call = s.vtable.dragged orelse return null;
+    if (p.kind == .agenda) return null;
+    const i = try call(s.context) orelse return null;
+    return if (try p.canChange(i)) i else null;
+}
+
+/// It is not here any more.
+fn depart(p: *Planner) void {
+    const e = p.arriving orelse return;
+    app.gpa.free(e.name);
+    p.arriving = null;
+    p.push = .nothing;
+    p.offered = null;
+    p.group.widget.redraw();
+}
+
+/// Where it would be. Null where it cannot be.
+fn placeFor(p: *const Planner, e: Entry) ?Span {
+    const own: Span = .of(e);
+    const length = own.end - own.start;
+    const at = p.timeAtMouse();
+    const today = dayOf(at);
+    const whole: Span = .{ .start = today, .end = today + if (e.all_day) length else Time.day, .all_day = true };
+    if (p.kind == .month) {
+        if (e.all_day) return whole;
+        const start = today + own.start - dayOf(own.start);
+        return .{ .start = start, .end = start + length };
+    }
+    if (app.current.y < p.area.view.y or (e.all_day and !p.all_day_row)) return if (e.all_day or p.all_day_row) whole else null;
+    const step = p.stepSeconds();
+    const start = @divFloor(at + @divTrunc(step, 2), step) * step;
+    return .{ .start = start, .end = start + if (!e.all_day) length else if (e.check != null) 0 else p.usualSeconds() };
+}
+
+/// It is dropped. This may call back, so do nothing after it.
+fn receive(p: *Planner) Error!bool {
+    const to = p.offered;
+    p.depart();
+    const span = to orelse return false;
+    // These may change the entries.
+    try Editing.leave(p);
+    _ = p.group.widget.takeFocus();
+    const i = try p.entryFromElsewhere() orelse return false;
+    const own = (try p.entryAt(i)).?;
+    // It may be there already.
+    if (!own.hidden and std.meta.eql(Span.of(p.converted(own)), span)) return true;
+    // Of one that repeats it is the first one.
+    try p.changeTo(i, if (own.repeat != null) own.start.date else null, span);
+    return true;
+}
+
 /// The mouse is elsewhere while something is moved, or the planner has scrolled.
 fn moveOn(p: *Planner) Error!void {
     const w = &p.group.widget;
@@ -1539,7 +1629,10 @@ fn moveOn(p: *Planner) Error!void {
     if (!p.push.isMoving()) return;
     const at = p.timeAtMouse();
     const step = p.stepSeconds();
-    const to: Span = if (p.push == .new and p.pushed_row) .{
+    const to: Span = if (p.arriving) |e| p.placeFor(e) orelse {
+        p.offered = null;
+        return w.redraw();
+    } else if (p.push == .new and p.pushed_row) .{
         .start = @min(p.pushed_at, dayOf(at)),
         .end = @max(p.pushed_at, dayOf(at)) + Time.day,
         .all_day = true,
@@ -1658,7 +1751,7 @@ fn released(p: *Planner) Error!void {
         const i = p.current orelse return;
         const old: Span = .of(try p.currentEntry() orelse return);
         if (std.meta.eql(old, to) or !std.meta.eql(p.held, @as(?Span, old))) return;
-        return p.changeTo(i, to);
+        return p.changeTo(i, p.occurrence, to);
     }
     if (was == .check) {
         app.current.is_click = false;
@@ -1799,7 +1892,7 @@ fn handleKey(p: *Planner) Error!bool {
             to.start += by;
             to.end += by;
         }
-        try p.changeTo(i, to);
+        try p.changeTo(i, p.occurrence, to);
         return true;
     }
     switch (key) {
@@ -2055,7 +2148,7 @@ fn drawDays(p: *Planner, c: *Canvas, moment: Moment) Error!void {
     var some: std.ArrayList(Piece) = .empty;
     defer some.deinit(app.gpa);
     try p.addPieces(&some, 0, null, span, (p.placed orelse return).shortest);
-    const e: Entry = (if (moving) try p.currentEntry() else null) orelse .{ .start = moment, .end = moment };
+    const e = try p.offeredEntry();
     for (some.items) |piece| try p.drawPiece(c, piece, e, span, false);
 }
 
@@ -2236,7 +2329,7 @@ fn drawMonth(p: *Planner, c: *Canvas, moment: Moment) Error!void {
         var some: std.ArrayList(Piece) = .empty;
         defer some.deinit(app.gpa);
         try p.addLines(&some, 0, null, span);
-        const e: Entry = (if (moving) try p.currentEntry() else null) orelse .{ .start = moment, .end = moment };
+        const e = try p.offeredEntry();
         for (some.items) |*piece| {
             piece.lane = p.offered_row;
             try p.drawPiece(c, piece.*, e, span, false);
@@ -2247,7 +2340,14 @@ fn drawMonth(p: *Planner, c: *Canvas, moment: Moment) Error!void {
 
 /// If the current one is somewhere else already.
 fn isMoved(p: *const Planner) bool {
-    return p.offered != null and p.push != .new;
+    return p.offered != null and p.push != .new and p.push != .drop;
+}
+
+/// The one that is seen where it would be. It has no name yet if it is a new one.
+fn offeredEntry(p: *const Planner) Error!Entry {
+    if (p.arriving) |e| return e;
+    if (p.isMoved()) if (try p.currentEntry()) |e| return e;
+    return .{ .start = .{ .date = p.first }, .end = .{ .date = p.first } };
 }
 
 /// Those for whole days.
@@ -2303,7 +2403,7 @@ fn drawRows(p: *Planner, c: *Canvas) Error!void {
     if (p.offered) |span| if (span.all_day) if (p.wholeDays(0, null, span)) |found| {
         var piece = found;
         piece.lane = p.offered_row;
-        const e = (if (moving) try p.currentEntry() else null) orelse Entry{ .start = .{ .date = p.first }, .end = .{ .date = p.first } };
+        const e = try p.offeredEntry();
         try p.drawPiece(c, piece, e, span, false);
     };
     c.color = ink.lerp(back, 0.5);
@@ -2356,7 +2456,7 @@ fn drawPiece(p: *Planner, c: *Canvas, piece: Piece, e: Entry, span: ?Span, is_fa
         defer c.popClip();
         const sides: @TypeOf(w.flags) = .{ .raw_label = true, .align_top = true, .align_left = !app.right_to_left, .align_right = app.right_to_left };
         // The times stay the same in a month.
-        if (span != null and !(p.kind == .month and p.isMoved())) {
+        if (span != null and !(p.kind == .month and p.push != .new)) {
             const s = span.?;
             var buffer: [30]u8 = undefined;
             try label_text.drawText(c, timesText(&buffer, s), text, sides.with(.{ .align_wrap = true }));

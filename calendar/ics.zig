@@ -120,10 +120,16 @@ pub const Task = struct {
     }
 
     /// The user has moved it in a planner, see Planner.Source.VTable.change: this is when it is due then, or when it can begin if it has only
-    /// that. The start keeps its distance. If it repeats all of them move, and the days that are left out are allocated. False if it stays, as
-    /// it has no date, or at the end of time.
+    /// that. The start keeps its distance. If it repeats all of them move, and the days that are left out are allocated. If it has no date
+    /// it is due then, and does not repeat. False if it stays, at the end of time.
     pub fn moveTo(t: *Task, arena: Allocator, when: Planner.When) error{OutOfMemory}!bool {
-        const at = t.due orelse t.start orelse return false;
+        const at = t.due orelse t.start orelse {
+            t.due = if (when.all_day) .{ .date = when.start.date } else when.start;
+            t.all_day = when.all_day;
+            t.zone = if (when.all_day) null else when.zone;
+            t.repeat = null;
+            return true;
+        };
         const from: Moment = .{ .date = when.occurrence orelse at.date, .time = at.time };
         const by = if (t.all_day or when.all_day)
             @as(i64, when.start.date.number() - from.date.number()) * Time.day
@@ -196,8 +202,9 @@ pub const Task = struct {
         return .{
             .start = when,
             .end = when,
-            .all_day = t.all_day,
-            .repeat = if (when.date.eql(t.firstDate() orelse when.date)) t.repeat else null,
+            // Without a date there is no time either, so if it is dragged from elsewhere it is for a whole day first.
+            .all_day = t.all_day or at == null,
+            .repeat = if (at == null) null else if (when.date.eql(t.firstDate() orelse when.date)) t.repeat else null,
             .zone = t.zone,
             .name = t.name,
             .about = t.about,
@@ -2713,9 +2720,20 @@ test "moving a task" {
     t = .{ .start = nine };
     try expect(try t.moveTo(arena, at("2026-12-29 08:00", false, null)));
     try testing.expectEqualDeep(Task{ .start = testMoment("2026-12-29 08:00") }, t);
-    // Without a date, or at the end of time, it stays as it is.
+    // Without a date it gets one.
+    t = .{ .repeat = .{ .every = .day } };
+    try expect(t.entry(null).hidden and t.entry(null).all_day and t.entry(null).repeat == null);
+    try expect(try t.moveTo(arena, at("2026-12-29 08:00", false, null)));
+    try testing.expectEqualDeep(Task{ .due = testMoment("2026-12-29 08:00") }, t);
+    t = .{ .state = .started };
+    try expect(try t.moveTo(arena, at("2026-12-29 00:00", true, null)));
+    try testing.expectEqualDeep(Task{ .due = testMoment("2026-12-29 00:00"), .all_day = true, .state = .started }, t);
     t = .{};
-    try expect(!try t.moveTo(arena, at("2026-12-29 08:00", false, null)));
+    var there = at("2026-12-29 08:00", false, null);
+    there.zone = &Zone.utc;
+    try expect(try t.moveTo(arena, there));
+    try expectEqual(&Zone.utc, t.zone.?);
+    // At the end of time it stays as it is.
     t = .{ .start = nine, .due = testMoment("2026-12-30 10:00"), .repeat = .{ .every = .day } };
     const old = t;
     try expect(!try t.moveTo(arena, at("9999-12-31 10:00", false, testDate("2026-12-29"))));

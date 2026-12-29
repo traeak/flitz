@@ -93,6 +93,8 @@ const PlannerTest = struct {
     seen_day: ?flitz.Date = null,
     left_out: flitz.Date = undefined,
     reasons: std.ArrayList(Planner.Reason) = .empty,
+    /// Which entry comes from elsewhere.
+    carried: ?usize = null,
 
     fn from(context: *anyopaque) *PlannerTest {
         return @ptrCast(@alignCast(context));
@@ -171,7 +173,10 @@ const PlannerTest = struct {
         x.reasons.append(testing.allocator, x.p.reason) catch unreachable;
         x.seen_day = x.p.occurrence;
     }
-    const all: Planner.Source.VTable = .{ .count = count, .entry = entry, .add = add, .change = change, .remove = remove, .rename = rename, .check = check };
+    fn dragged(context: *anyopaque) error{OutOfMemory}!?usize {
+        return if (app.current.dragged_from == null) null else from(context).carried;
+    }
+    const all: Planner.Source.VTable = .{ .count = count, .entry = entry, .add = add, .change = change, .remove = remove, .rename = rename, .check = check, .dragged = dragged };
     const fixed_ones: Planner.Source.VTable = .{ .count = count, .entry = entry };
 
     /// The week from the 21st to the 27th of December 2026, with 40 pixels for an hour, from 8 o'clock on.
@@ -391,6 +396,326 @@ test "dragging tasks in a planner" {
     r = p.entryRect(0).?;
     try x.drag(.{ r.centerX(), r.centerY() }, to);
     try x.expectTimes(0, momentOf(23, "11:00"), momentOf(23, "12:00"));
+}
+
+/// A list beside the planner, whose row can be dragged.
+const DragTest = struct {
+    x: PlannerTest,
+    list: *flitz.Browser,
+
+    const row = [2]i32{ 820, 10 };
+
+    fn begin(t: *DragTest) !void {
+        try t.x.begin(true);
+        errdefer t.x.finish();
+        const window = t.x.window;
+        window.widget().resize(.sized(900, 400));
+        t.x.p.group.widget.resize(.init(0, 0, 800, 400));
+        t.list = try .create(&window.group, .init(800, 0, 100, 400), "");
+        t.list.row_height = 20;
+        _ = try t.list.add("Thing");
+        t.list.dragging = .{ .context = t, .start = start };
+        t.x.carried = 0;
+        try app.check();
+    }
+    fn start(_: *anyopaque, b: *flitz.Browser) app.Error!bool {
+        try app.startDrag(&b.group.widget, "Thing");
+        return true;
+    }
+    fn hold(t: *DragTest, to: [2]i32) !void {
+        try holdTo(&t.x.s, t.x.window, row, to);
+    }
+    fn drop(t: *DragTest, to: [2]i32) !void {
+        try t.x.drag(row, to);
+        try expectEqual(null, t.x.p.arriving);
+        try expectEqual(null, t.x.p.offered);
+        try app.check();
+    }
+    /// A task without a date.
+    fn putTask(t: *DragTest) !void {
+        try t.x.list.append(testing.allocator, .{ .start = momentOf(1, "00:00"), .end = momentOf(1, "00:00"), .name = "Thing", .all_day = true, .check = false, .hidden = true });
+        t.x.p.entriesChanged();
+        try app.check();
+    }
+    fn showAll(t: *DragTest) void {
+        for (t.x.list.items) |*k| k.hidden = false;
+        t.x.p.entriesChanged();
+    }
+};
+
+test "dragging from a list into a planner" {
+    var t: DragTest = undefined;
+    try t.begin();
+    const x = &t.x;
+    defer x.finish();
+    const p = x.p;
+    const window = x.window;
+    p.all_day_row = true;
+    try t.putTask();
+    const place = x.at(24, "11:05");
+    const area: flitz.Rectangle = .init(place[0] - 20, p.yOf(11 * 60 * 60) + 2, 40, 10);
+    const before = brightness(window, area);
+    try t.hold(place);
+    try expectText("Thing", p.arriving.?.name);
+    try expectEqual(momentOf(24, "11:00").number(), p.offered.?.start);
+    try expectEqual(p.offered.?.start, p.offered.?.end);
+    try app.check();
+    try expect(brightness(window, area) != before);
+    // The program may have other entries meanwhile.
+    p.entriesChanged();
+    p.setCurrent(null);
+    try app.check();
+    try expect(p.offered != null);
+    // Back to the list, and nothing is left of it.
+    try moveTo(&x.s, window, DragTest.row[0], 300);
+    try expectEqual(null, p.arriving);
+    try expectEqual(null, p.offered);
+    try app.check();
+    try expectEqual(before, brightness(window, area));
+    // The escape key ends it.
+    try moveTo(&x.s, window, place[0], place[1]);
+    try expect(p.offered != null);
+    try press(&x.s, window, .escape, "");
+    try expectEqual(null, p.arriving);
+    try mouse(&x.s, window, place[0], place[1], false);
+    try expect(x.list.items[0].all_day);
+    try x.expectReasons(&.{});
+
+    // At the hours it is a point in time.
+    try t.drop(place);
+    try x.expectTimes(0, momentOf(24, "11:00"), momentOf(24, "11:00"));
+    try expect(!x.list.items[0].all_day);
+    try expectEqual(0, p.current);
+    try expect(p.group.widget.isFocused());
+    try x.expectReasons(&.{.changed});
+    t.showAll();
+    try app.check();
+    // It is there already.
+    try t.drop(place);
+    try x.expectReasons(&.{});
+    // In the row above them, and also above the names of the days, it is for the whole day.
+    for ([_]i32{ p.area.view.y - 5, 3 }) |y| {
+        x.list.items[0].all_day = false;
+        p.entriesChanged();
+        try app.check();
+        try t.drop(.{ x.at(22, "11:00")[0], y });
+        try x.expectTimes(0, momentOf(22, "00:00"), momentOf(23, "00:00"));
+        try expect(x.list.items[0].all_day);
+    }
+    // Something else than a task gets a length.
+    x.list.items[0].check = null;
+    try t.drop(x.at(24, "11:05"));
+    try x.expectTimes(0, momentOf(24, "11:00"), momentOf(24, "12:00"));
+    // And keeps the one that it has.
+    x.list.items[0].end = momentOf(25, "01:30");
+    p.entriesChanged();
+    try t.drop(x.at(21, "09:00"));
+    try x.expectTimes(0, momentOf(21, "09:00"), momentOf(21, "23:30"));
+}
+
+test "what cannot be dragged from a list into a planner" {
+    var t: DragTest = undefined;
+    try t.begin();
+    const x = &t.x;
+    defer x.finish();
+    const p = x.p;
+    try t.putTask();
+    const place = x.at(24, "11:05");
+    const old = x.list.items[0];
+    // The program does not know it, or it cannot be changed, or an agenda has no place for it.
+    for (0..4) |i| {
+        x.carried = if (i == 0) null else 0;
+        x.list.items[0].read_only = i == 1;
+        p.kind = if (i == 2) .agenda else .days;
+        if (i == 3) p.setSource(.{ .context = x, .vtable = &PlannerTest.fixed_ones });
+        p.entriesChanged();
+        try app.check();
+        try t.hold(place);
+        try expectEqual(null, p.offered);
+        try expectEqual(null, p.arriving);
+        try mouse(&x.s, x.window, place[0], place[1], false);
+        x.list.items[0].read_only = false;
+        try testing.expectEqualDeep(old, x.list.items[0]);
+        try x.expectReasons(&.{});
+    }
+    p.setSource(.{ .context = x, .vtable = &PlannerTest.all });
+    // The program does not want it there.
+    x.refuses = true;
+    try t.drop(place);
+    try testing.expectEqualDeep(old, x.list.items[0]);
+    try expectEqual(null, p.current);
+    try x.expectReasons(&.{});
+    x.refuses = false;
+    // Without the row there are no whole days, but what is for them stays that.
+    try t.drop(place);
+    try x.expectTimes(0, momentOf(24, "00:00"), momentOf(25, "00:00"));
+    x.list.items[0].all_day = false;
+    x.list.items[0].end = momentOf(24, "01:00");
+    t.showAll();
+    try app.check();
+    const above = [2]i32{ place[0], 3 };
+    try t.drop(above);
+    try x.expectTimes(0, momentOf(24, "00:00"), momentOf(24, "01:00"));
+    // From there it goes on over the hours.
+    try t.hold(above);
+    try expectEqual(null, p.offered);
+    try moveTo(&x.s, x.window, place[0], place[1]);
+    try expect(p.offered != null);
+    // And it does not have to be here at the end.
+    x.list.clearRetainingCapacity();
+    p.entriesChanged();
+    x.carried = 5;
+    x.reasons.clearRetainingCapacity();
+    try mouse(&x.s, x.window, place[0], place[1], false);
+    try x.expectReasons(&.{});
+}
+
+test "dragging what repeats, or is in another zone, into a planner" {
+    var t: DragTest = undefined;
+    try t.begin();
+    const x = &t.x;
+    defer x.finish();
+    const p = x.p;
+    p.all_day_row = true;
+    try x.put(21, "09:00", 21, "10:00", "each day");
+    x.list.items[0].repeat = .{ .every = .day };
+    p.entriesChanged();
+    try app.check();
+    // Another one than the current one, which is a later one of those that repeat.
+    p.current = 0;
+    p.occurrence = day(2026, 12, 23);
+    try t.putTask();
+    x.carried = 1;
+    p.group.widget.redraw();
+    try app.check();
+    const current = x.at(23, "09:30");
+    const area: flitz.Rectangle = .init(current[0], current[1], 20, 10);
+    const before = brightness(x.window, area);
+    try t.hold(x.at(25, "14:00"));
+    // The current one is not what is moved.
+    try app.check();
+    try expectEqual(before, brightness(x.window, area));
+    try mouse(&x.s, x.window, x.at(25, "14:00")[0], x.at(25, "14:00")[1], false);
+    try app.check();
+    try expectEqual(null, x.told_day);
+    try x.expectTimes(1, momentOf(25, "14:00"), momentOf(25, "14:00"));
+    try expectEqual(1, p.current);
+    try expectEqual(null, p.occurrence);
+    // For one that repeats it is the first of them.
+    x.carried = 0;
+    try t.drop(x.at(23, "11:00"));
+    try expectEqual(day(2026, 12, 21), x.told_day);
+    try x.expectTimes(0, momentOf(23, "11:00"), momentOf(23, "12:00"));
+    try expectEqual(day(2026, 12, 23), p.occurrence);
+    // The program hears the times of the zone of the entry.
+    const tokyo = calendar.Zone.fromRule("Asia/Tokyo", "JST-9").?;
+    p.zone = &calendar.Zone.utc;
+    x.list.items[1].zone = &tokyo;
+    x.carried = 1;
+    p.entriesChanged();
+    try app.check();
+    try t.drop(x.at(22, "16:00"));
+    try x.expectTimes(1, momentOf(23, "01:00"), momentOf(23, "01:00"));
+}
+
+test "dragging from a list into a month of a planner, and to other days" {
+    var t: DragTest = undefined;
+    try t.begin();
+    const x = &t.x;
+    defer x.finish();
+    const p = x.p;
+    const window = x.window;
+    const delay = calendar.Planner.turn_delay;
+    defer calendar.Planner.turn_delay = delay;
+    calendar.Planner.turn_delay = 0.2;
+    try t.putTask();
+    p.kind = .month;
+    p.showDay(day(2026, 12, 23));
+    p.entriesChanged();
+    try app.check();
+    const middle = struct {
+        fn of(planner: *const calendar.Planner, d: flitz.Date) [2]i32 {
+            const r = planner.columnRect(d.number() - planner.first.number());
+            return .{ r.centerX(), r.centerY() };
+        }
+    }.of;
+    try t.drop(middle(p, day(2026, 12, 16)));
+    try x.expectTimes(0, momentOf(16, "00:00"), momentOf(17, "00:00"));
+    try expect(x.list.items[0].all_day);
+    x.list.items[0].all_day = false;
+    x.list.items[0].start = momentOf(16, "22:00");
+    x.list.items[0].end = momentOf(17, "02:00");
+    t.showAll();
+    try app.check();
+    try t.drop(middle(p, day(2026, 12, 10)));
+    try x.expectTimes(0, momentOf(10, "22:00"), momentOf(11, "02:00"));
+
+    // Held at a side it goes to other days, where the mouse need not move for that.
+    p.kind = .days;
+    p.showDay(day(2026, 12, 23));
+    p.entriesChanged();
+    // Its places are not those of the window.
+    const beside = 60;
+    p.group.widget.resize(.init(beside, 0, 740, 400));
+    try app.check();
+    x.reasons.clearRetainingCapacity();
+    const place = [2]i32{ beside + x.at(23, "11:00")[0], x.at(23, "11:00")[1] };
+    try t.hold(place);
+    try expect(!try waitForPage(p, 0.4));
+    try moveTo(&x.s, window, beside + p.area.view.x + 5, place[1]);
+    try expect(!try waitForPage(p, 0.1));
+    try expect(try waitForPage(p, 2));
+    try expectEqual(day(2026, 12, 14), p.first);
+    try expectEqual(momentOf(14, "11:00").number(), p.offered.?.start);
+    // Outside of the planner it stops.
+    try moveTo(&x.s, window, DragTest.row[0], 300);
+    try expect(!try waitForPage(p, 0.5));
+    try moveTo(&x.s, window, place[0], place[1]);
+    try mouse(&x.s, window, place[0], place[1], false);
+    try x.expectTimes(0, momentOf(16, "11:00"), momentOf(16, "15:00"));
+    try x.expectReasons(&.{ .turned, .changed });
+    // Near the lower edge it scrolls.
+    try app.check();
+    const y = p.area.y;
+    try t.hold(.{ place[0], p.area.view.bottom() - 3 });
+    try app.wait(0.1);
+    try app.wait(0.1);
+    try expect(y < p.area.y);
+    // It may go away meanwhile.
+    p.group.widget.destroy();
+    try mouse(&x.s, window, place[0], place[1], false);
+}
+
+test "dragging into a planner while a name is edited" {
+    var t: DragTest = undefined;
+    try t.begin();
+    const x = &t.x;
+    defer x.finish();
+    const p = x.p;
+    try x.put(22, "10:00", 22, "12:00", "Call");
+    try t.putTask();
+    x.carried = 1;
+    // Else a click in the list would end the editing.
+    t.list.group.widget.flags.click_to_focus = false;
+    p.setCurrent(0);
+    try app.check();
+    try expect(p.group.widget.takeFocus());
+    try x.key(.f2, .{});
+    try app.check();
+    try typeText(&x.s, x.window, "Talk");
+    // The field takes the text itself.
+    try expect(p.renaming != null);
+    const r = p.editor.?.widget.rect;
+    try t.hold(.{ r.centerX(), r.centerY() });
+    try expect(p.renaming != null);
+    try expectEqual(null, p.arriving);
+    const place = x.at(24, "11:00");
+    try moveTo(&x.s, x.window, place[0], place[1]);
+    try expect(p.arriving != null);
+    try mouse(&x.s, x.window, place[0], place[1], false);
+    try expectEqual(null, p.renaming);
+    try expectText("Talk", x.list.items[0].name);
+    try x.expectTimes(1, momentOf(24, "00:00"), momentOf(25, "00:00"));
 }
 
 fn brightness(window: *flitz.Window, r: flitz.Rectangle) usize {
