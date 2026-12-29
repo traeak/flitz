@@ -2364,13 +2364,13 @@ test "every style is in the list for themes" {
 }
 
 const RemindersTest = struct {
-    const Told = struct { entry: usize, minutes: i32, start: calendar.Moment };
+    const Told = struct { entry: usize, minutes: ?i32, start: calendar.Moment };
 
     list: std.ArrayList(calendar.Planner.Entry) = .empty,
     r: calendar.Reminders,
     told: std.ArrayList(Told) = .empty,
     asked: usize = 0,
-    then: enum { nothing, add, end } = .nothing,
+    then: enum { nothing, add, again, end } = .nothing,
 
     fn start(x: *RemindersTest, now: calendar.Moment) !void {
         x.* = .{ .r = .init(tell, x) };
@@ -2398,6 +2398,10 @@ const RemindersTest = struct {
             .nothing => {},
             .add => {
                 x.list.append(testing.allocator, x.list.items[0]) catch unreachable;
+                x.r.entriesChanged() catch unreachable;
+            },
+            .again => {
+                x.list.items[due[0].entry].again = x.r.again(due[0], 5);
                 x.r.entriesChanged() catch unreachable;
             },
             .end => x.r.deinit(),
@@ -2524,6 +2528,66 @@ test "reminders of what repeats, and in other zones" {
     try x.r.look();
 }
 
+test "reminders that are put off" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    var x: RemindersTest = undefined;
+    try x.start(momentOf(1, "08:00"));
+    defer x.end();
+    const nine = momentOf(1, "09:00");
+    const daily: calendar.Planner.Entry = .{ .start = nine, .end = nine, .repeat = .{ .every = .day }, .reminders = &.{10} };
+    try x.put(.{ .start = nine, .end = nine });
+    try x.put(daily);
+    try x.at(momentOf(1, "08:00"), &.{});
+    x.then = .again;
+    try x.at(momentOf(2, "08:52"), &.{.{ .entry = 1, .minutes = 10, .start = momentOf(2, "09:00") }});
+    x.then = .nothing;
+    // It waits for it, from when the user put it off.
+    try x.r.look();
+    try expectEqual(calendar.Zone.user.toUtc(momentOf(2, "08:57")).?.number(), x.r.next.?);
+    // In another place by now, and once only.
+    _ = x.list.orderedRemove(0);
+    try x.r.entriesChanged();
+    try x.at(momentOf(2, "08:56"), &.{});
+    const second: RemindersTest.Told = .{ .entry = 0, .minutes = null, .start = momentOf(2, "09:00") };
+    try x.at(momentOf(2, "08:57"), &.{second});
+    try x.r.entriesChanged();
+    try x.at(momentOf(2, "08:58"), &.{});
+
+    // With another one that is due later or at the same time it is only the one.
+    const e = &x.list.items[0];
+    const due: calendar.Reminders.Due = .{ .entry = 0, .occurrence = day(2026, 12, 2), .start = nine, .end = nine, .all_day = false, .minutes = 10, .at = nine };
+    for ([_]*const [5]u8{ "08:49", "08:50", "08:51" }, [_]bool{ false, false, true }) |time, is_again| {
+        x.r.now = calendar.Zone.user.toUtc(momentOf(3, time));
+        e.again = x.r.again(due, 0);
+        e.again.?.at = x.r.now.?;
+        x.r.told = calendar.Zone.user.toUtc(momentOf(2, "12:00"));
+        try x.at(momentOf(3, "08:55"), &.{if (is_again) second else .{ .entry = 0, .minutes = 10, .start = momentOf(3, "09:00") }});
+    }
+    // At least a minute from now, or else it would never be told.
+    try expectEqual(x.r.now.?.addMinutes(1).?, x.r.again(due, 0).at);
+    // The user has removed this one, or it is on other days.
+    e.again = x.r.again(due, 5);
+    const except = [_]flitz.Date{day(2026, 12, 2)};
+    e.repeat.?.except = &except;
+    try x.at(momentOf(3, "09:30"), &.{});
+    // It does not repeat any more.
+    e.again = x.r.again(due, 5);
+    e.repeat = null;
+    try x.at(momentOf(3, "09:35"), &.{.{ .entry = 0, .minutes = null, .start = nine }});
+    // And the other way round.
+    e.again = .{ .at = x.r.now.?.addMinutes(5).? };
+    e.repeat = daily.repeat;
+    try x.at(momentOf(3, "09:40"), &.{.{ .entry = 0, .minutes = null, .start = nine }});
+    // A program that did not run for more than a month does not tell it.
+    e.repeat = null;
+    e.again = x.r.again(due, 5);
+    try x.at(.{ .date = day(2027, 1, 20) }, &.{});
+    x.r.told = calendar.Zone.user.toUtc(momentOf(3, "09:40"));
+    try x.at(.{ .date = day(2027, 1, 2) }, &.{.{ .entry = 0, .minutes = null, .start = nine }});
+}
+
 test "reminders by themselves" {
     var s: Setup = undefined;
     try s.start();
@@ -2561,6 +2625,18 @@ test "reminders by themselves" {
     try expectEqual(1, x.told.items.len);
     try expectEqual(2, x.list.items.len);
     try expectEqual(null, x.r.next);
+
+    // If it is put off when nothing else is left, it wakes up for that.
+    x.told.clearRetainingCapacity();
+    x.list.items[0].again = .{ .at = calendar.Moment.fromNumber(calendar.Zone.utc.now().number() + 1).? };
+    x.then = .nothing;
+    try x.r.entriesChanged();
+    for (0..100) |_| {
+        if (0 < x.told.items.len) break;
+        try app.wait(0.05);
+    }
+    try expectEqual(1, x.told.items.len);
+    try expectEqual(null, x.told.items[0].minutes);
 
     // What a program stores, and gets back the next time. It is told in between, and may end all of it.
     const until = x.r.toldUntil();

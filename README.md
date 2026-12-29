@@ -691,6 +691,9 @@ fn tell(_: ?*anyopaque, due: []const calendar.Reminders.Due) void {
 - What is shown is up to the program, such as a `MessageBar` as in the example. It needs no window.
 - It knows the zones and what repeats. Whole days begin at midnight, so -540 is at 9 o'clock on the first one. "1 day before" is at the same
   time by the clocks, also if they are put forward or back in between.
+- If the user wants to be told again, put `reminders.again(d, 5)` into the `again` of the entry and call `entriesChanged`. It is told once more after
+  five minutes, with null for `d.minutes`. The entry may have another number by then, so find it by something of your own. It is not in
+  calendar files, so store it yourself if it should be there after the next start.
 - After the computer was asleep it tells what was due meanwhile, but only the last one for each entry.
 - It does not work while the program does not run. For catching up, store what `toldUntil` returns, and set `told` to it the next time.
   What is more than a month old is left out.

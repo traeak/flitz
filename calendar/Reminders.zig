@@ -52,8 +52,8 @@ pub const Due = struct {
     start: Moment,
     end: Moment,
     all_day: bool,
-    /// Which one of the reminders it is.
-    minutes: i32,
+    /// Which one of the reminders it is. Null if it was put off, see again().
+    minutes: ?i32,
     /// When it had to be told, in UTC. This is some time ago if the computer was asleep or the program did not run.
     at: Moment,
 };
@@ -102,6 +102,13 @@ pub fn entriesChanged(r: *Reminders) Error!void {
     try r.setSource(r.source);
 }
 
+/// For "again" of the entry, if the user wants to be told once more after so many minutes from now, but at least one. Then call
+/// entriesChanged(). The number of the entry may be another one by then, so look for it in a different way.
+pub fn again(r: *const Reminders, due: Due, minutes: u31) Planner.Again {
+    const now = r.present();
+    return .{ .at = now.addMinutes(@max(1, minutes)) orelse now, .occurrence = due.occurrence };
+}
+
 /// All up to this time was told, in UTC. A program can store it, and set "told" to it before setSource() the next time. Then it is
 /// told at once what was due meanwhile, but only the last one for each entry, and nothing that is older than a month.
 pub fn toldUntil(r: *Reminders) Moment {
@@ -147,6 +154,11 @@ pub fn look(r: *Reminders) Error!void {
                 after = f.at;
             }
         }
+        if (putOff(e)) |f| {
+            if (now < f.at) {
+                next = @min(next orelse f.at, f.at);
+            } else if (from < f.at and (last == null or last.?.at < f.at)) last = f;
+        }
         if (last) |f| if (dueOf(e, i, f)) |d| try all.append(app.gpa, d);
     }
     r.told = Moment.fromNumber(@max(told, now));
@@ -163,7 +175,18 @@ fn isEarlier(_: void, a: Due, b: Due) bool {
     return a.at.before(b.at);
 }
 
-const Found = struct { day: Date, minutes: i32, at: i64 };
+const Found = struct { day: Date, minutes: ?i32, at: i64 };
+
+/// What the user wants to be told again, if it is still there.
+fn putOff(e: Planner.Entry) ?Found {
+    const a = e.again orelse return null;
+    var day = e.start.date;
+    if (e.repeat) |*r| {
+        day = a.occurrence orelse day;
+        if (!r.includes(e.start.date, day)) return null;
+    }
+    return .{ .day = day, .minutes = null, .at = a.at.number() };
+}
 
 fn zoneOf(e: Planner.Entry) *const Zone {
     return if (e.all_day) &Zone.user else e.zone orelse &Zone.user;

@@ -84,10 +84,20 @@ pub const Entry = struct {
     /// begin at midnight: -9 * 60 is at 9 o'clock on the first day. The planner does not show them. They are for Reminders, and only
     /// have to be valid until the next entry is asked for.
     reminders: []const i32 = &.{},
+    /// The user was told and wants to know it again, see Reminders.again().
+    again: ?Again = null,
     /// If empty it is all of the above.
     tooltip: []const u8 = "",
     /// The user cannot change, rename or remove it.
     read_only: bool = false,
+};
+
+/// A reminder that was put off. It has to be told only once, so it may stay in the entry afterwards.
+pub const Again = struct {
+    /// In UTC.
+    at: Moment,
+    /// Which one, if it repeats, see Reminders.Due. It is not told if the entry does not begin on this day any more.
+    occurrence: ?Date = null,
 };
 
 /// The program has the entries, in any order. What is null here the user cannot do. All of these may add and remove entries,

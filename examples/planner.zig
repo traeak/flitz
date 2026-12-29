@@ -6,7 +6,8 @@
 //! A week with appointments. Drag over an empty place to add one, drag one to move it, and drag its edges to make it longer
 //! or shorter. The row above the hours is for whole days, and things can be dragged there and back. A double click
 //! opens a form for all of it, F2 changes only the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. It reads and writes
-//! the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than a minute.
+//! the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
+//! a minute, and says it again five minutes later if the user wants that.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -22,7 +23,29 @@ const fixed = flitz.layout.fixed;
 const grow = flitz.layout.grow;
 
 /// As it is in a calendar file, so that nothing is lost there.
-const Appointment = struct { event: calendar.ics.Event, color: flitz.Color };
+const Appointment = struct {
+    event: calendar.ics.Event,
+    color: flitz.Color,
+    /// The user wants to be told again. This is not in the file.
+    again: ?Planner.Again = null,
+
+    /// For the one of this day, if it does not repeat with the others any more.
+    fn againOn(a: Appointment, day: Date) ?Planner.Again {
+        const again = a.again orelse return null;
+        return if (std.meta.eql(again.occurrence, day)) again else null;
+    }
+};
+/// What the bar at the top says.
+const Told = struct {
+    /// These two are only the same for the same appointment, whatever its place in the list is.
+    uid: []const u8,
+    occurrence: ?Moment,
+    due: calendar.Reminders.Due,
+
+    fn isFor(t: Told, e: calendar.ics.Event) bool {
+        return std.mem.eql(u8, t.uid, e.uid) and std.meta.eql(t.occurrence, e.occurrence);
+    }
+};
 const colors = [_]flitz.Color{ .rgb(0x3b, 0x74, 0xc4), .rgb(0x4a, 0x9a, 0x55), .rgb(0xc4, 0x8a, 0x2a), .rgb(0xa8, 0x4a, 0x8c) };
 
 /// All that is planned, and the widgets that show it.
@@ -39,9 +62,8 @@ const Plan = struct {
     zones: *calendar.ZoneList,
     message: *flitz.MessageBar,
     reminders: calendar.Reminders,
-    /// The appointment in the message.
-    told_uid: []const u8 = "",
-    told_day: Date = undefined,
+    /// The appointments in the message.
+    told: std.ArrayList(Told) = .empty,
 
     fn from(context: *anyopaque) *Plan {
         return @ptrCast(@alignCast(context));
@@ -52,7 +74,7 @@ const Plan = struct {
     fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!Planner.Entry {
         const a = from(context).list.items[i];
         const e = a.event;
-        return .{ .start = e.start, .end = e.end, .name = e.name, .color = a.color, .all_day = e.all_day, .repeat = e.repeat, .zone = e.zone, .place = e.place, .about = e.about, .reminders = e.reminders };
+        return .{ .start = e.start, .end = e.end, .name = e.name, .color = a.color, .all_day = e.all_day, .repeat = e.repeat, .zone = e.zone, .place = e.place, .about = e.about, .reminders = e.reminders, .again = a.again };
     }
     fn add(context: *anyopaque, when: Planner.When) error{OutOfMemory}!?usize {
         const p = from(context);
@@ -75,6 +97,7 @@ const Plan = struct {
                 try p.leaveOut(a, when.occurrence.?);
                 var new = p.list.items[i];
                 new.event = single(new.event, when.occurrence.?);
+                new.again = new.againOn(when.occurrence.?);
                 new.event.start = when.start;
                 new.event.end = when.end;
                 new.event.all_day = when.all_day;
@@ -251,7 +274,7 @@ const Plan = struct {
             .done => |new| if (only) |day| {
                 try p.leaveOut(&p.list.items[i].event, day);
                 now = p.list.items.len;
-                try p.list.append(p.arena, .{ .event = new, .color = all.color });
+                try p.list.append(p.arena, .{ .event = new, .color = all.color, .again = all.againOn(day) });
             } else {
                 p.list.items[i].event = new;
             },
@@ -285,31 +308,51 @@ const Plan = struct {
         from(context.?).tell(due) catch |err| app.fail(err);
     }
     fn tell(p: *Plan, due: []const calendar.Reminders.Due) !void {
+        // Together with those that the user has not answered yet.
+        if (!p.message.isOpen()) p.told.clearRetainingCapacity();
+        for (due) |d| {
+            const e = p.list.items[d.entry].event;
+            for (p.told.items, 0..) |t, i| if (t.isFor(e)) {
+                _ = p.told.orderedRemove(i);
+                break;
+            };
+            try p.told.append(p.arena, .{ .uid = e.uid, .occurrence = e.occurrence, .due = d });
+        }
         var text: std.Io.Writer.Allocating = .init(app.gpa);
         defer text.deinit();
-        for (due, 0..) |d, i| {
-            const e = p.list.items[d.entry].event;
+        for (p.told.items) |t| {
+            const e = p.list.items[p.find(t) orelse continue].event;
+            const start = t.due.start;
             var date: [10]u8 = undefined;
             var time: [11]u8 = undefined;
-            const separator = if (i == 0) "" else "; ";
-            text.writer.print("{s}{s}: {s}", .{ separator, e.name, d.start.date.write(&date) }) catch return error.OutOfMemory;
-            if (!d.all_day) text.writer.print(" {s}", .{d.start.time.write(&time, false)}) catch return error.OutOfMemory;
+            const separator = if (text.written().len == 0) "" else "; ";
+            text.writer.print("{s}{s}: {s}", .{ separator, e.name, start.date.write(&date) }) catch return error.OutOfMemory;
+            if (!t.due.all_day) text.writer.print(" {s}", .{start.time.write(&time, false)}) catch return error.OutOfMemory;
             if (0 < e.place.len) text.writer.print(", {s}", .{e.place}) catch return error.OutOfMemory;
-            p.told_uid = e.uid;
-            p.told_day = d.start.date;
         }
-        try p.message.open(text.written(), .{ .buttons = &.{"Sho&w"} });
+        try p.message.open(text.written(), .{ .buttons = &.{ "Sho&w", "&Again in 5 minutes" } });
+    }
+    /// It may be gone, or in another place in the list.
+    fn find(p: *const Plan, t: Told) ?usize {
+        return for (p.list.items, 0..) |a, i| {
+            if (t.isFor(a.event)) break i;
+        } else null;
     }
     fn messageClosed(_: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
-        if (p.message.chosen == null) return;
-        // It may be gone, or in another place in the list.
-        for (p.list.items, 0..) |a, i| if (std.mem.eql(u8, a.event.uid, p.told_uid)) {
-            p.showDays(p.told_day);
-            p.planner.setCurrent(i);
-            p.planner.show(i);
-            break;
-        };
+        const chosen = p.message.chosen orelse return;
+        if (chosen == 0) {
+            // The last one, as only one can be selected.
+            const last = p.told.items[p.told.items.len - 1];
+            if (p.find(last)) |i| {
+                p.showDays(last.due.start.date);
+                p.planner.setCurrent(i);
+                p.planner.show(i);
+            }
+        } else for (p.told.items) |t| {
+            if (p.find(t)) |i| p.list.items[i].again = p.reminders.again(t.due, 5);
+        }
+        // The reminders get to know it here, too.
         p.update() catch |err| app.fail(err);
     }
 
