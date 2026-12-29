@@ -64,6 +64,8 @@ const Plan = struct {
     reminders: calendar.Reminders,
     /// The appointments in the message.
     told: std.ArrayList(Told) = .empty,
+    /// The days in the planner when the calendar was last told of them.
+    shown: ?Date.Period = null,
 
     fn from(context: *anyopaque) *Plan {
         return @ptrCast(@alignCast(context));
@@ -394,8 +396,16 @@ const Plan = struct {
             const start = p.planner.shownMonth();
             shown = .init(start, start.addDays(Date.daysIn(start.year, start.month) - 1).?);
         }
-        const date = p.calendar.date orelse shown.first;
-        if (!shown.contains(date)) p.calendar.setDate(shown.first);
+        if (p.calendar.date) |date| if (!shown.contains(date)) p.calendar.setDate(shown.first);
+        // Only when the planner has turned, as the user may be looking at another month there.
+        if (!std.meta.eql(p.shown, @as(?Date.Period, shown))) {
+            p.shown = shown;
+            const page = p.calendar.page;
+            const start = Date.init(page.year, page.month, 1).?;
+            const end = Date.init(page.year, page.month, Date.daysIn(page.year, page.month)).?;
+            // It may already show some of these days.
+            if (end.before(shown.first) or shown.last.before(start)) p.calendar.showMonth(shown.first);
+        }
         var buffer: [100]u8 = undefined;
         const month = shown.first.month;
         const name = flitz.Calendar.month_names[month - 1];
