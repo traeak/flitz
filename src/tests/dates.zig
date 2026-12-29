@@ -1062,3 +1062,31 @@ test "a field for a period" {
     try expect(!period_asked.late);
     try expectText("2026-12-08 - 2026-12-11", d.input.text());
 }
+
+test "a date field that can be empty tells that, too" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 60, "test");
+    defer window.destroy();
+    const d: *flitz.DateInput = try .create(&window.group, .init(50, 10, 120, 24), "");
+    var calls: usize = 0;
+    d.group.widget.when = .{ .changed = true };
+    d.group.widget.setCallback(struct {
+        fn count(_: *flitz.Widget, data: ?*anyopaque) void {
+            @as(*usize, @ptrCast(@alignCast(data.?))).* += 1;
+        }
+    }.count, &calls);
+    // An empty one and half of a date are both no value.
+    for ([_]bool{ false, true }) |allows_none| {
+        d.allows_none = allows_none;
+        try d.setValue(null);
+        calls = 0;
+        for ([_][]const u8{ "2026-", "2026-12-", " ", "2026-12-24", "" }, [_]usize{ 1, 1, 2, 3, 4 }, [_]usize{ 0, 0, 0, 1, 2 }) |text, with, without| {
+            d.input.select(0, d.input.text().len);
+            try d.input.insert(text);
+            try expectEqual(if (allows_none) with else without, calls);
+            try expectEqual(std.mem.trim(u8, text, " ").len == 0, d.isEmpty());
+        }
+    }
+}

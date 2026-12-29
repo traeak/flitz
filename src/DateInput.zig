@@ -35,8 +35,12 @@ limits: Calendar.Limits = .{},
 is_period: bool = false,
 /// If a period can go over days that the limits do not allow, such as weekends. Its ends are never such days.
 crosses: bool = true,
+/// If the program takes an empty field as an answer, see isEmpty(). Then it also calls back when that is another one while there is no
+/// date.
+allows_none: bool = false,
 /// What the program was told last.
 told: ?Date.Period = null,
+told_empty: bool = true,
 
 const Base = fields.Of(DateInput);
 const from = Base.from;
@@ -81,6 +85,11 @@ pub fn period(d: *const DateInput) ?Date.Period {
     return if (d.limits.allowsPeriod(p, d.crosses)) p else null;
 }
 
+/// Tells an empty field from a text that is no date.
+pub fn isEmpty(d: *const DateInput) bool {
+    return std.mem.trim(u8, d.input.text(), " ").len == 0;
+}
+
 /// Whatever the limits are.
 fn written(d: *const DateInput) ?Date.Period {
     if (d.is_period) return .parse(d.input.text());
@@ -98,6 +107,7 @@ pub fn setPeriod(d: *DateInput, to: ?Date.Period) Error!void {
     _ = app.cancelPendingCallback(&d.group.widget);
     try d.write(to);
     d.told = d.period();
+    d.told_empty = d.isEmpty();
 }
 
 fn write(d: *DateInput, to: ?Date.Period) Error!void {
@@ -109,8 +119,10 @@ fn write(d: *DateInput, to: ?Date.Period) Error!void {
 /// This may call back, so do nothing after it.
 fn notify(d: *DateInput) void {
     const now = d.period();
-    if (std.meta.eql(now, d.told)) return;
+    const empty = d.isEmpty();
+    if (std.meta.eql(now, d.told) and (!d.allows_none or empty == d.told_empty)) return;
     d.told = now;
+    d.told_empty = empty;
     const w = &d.group.widget;
     w.tellChange();
 }

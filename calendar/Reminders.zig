@@ -28,9 +28,12 @@ const Error = flitz.Widget.Error;
 pub const Texts = struct {
     none: []const u8 = "Never",
     at_start: []const u8 = "When it begins",
+    /// For a task.
+    at_due: []const u8 = "When it is due",
     /// Behind "10 minutes".
     before: []const u8 = "before",
     after: []const u8 = "after it begins",
+    after_due: []const u8 = "after it is due",
     /// If it is only one, and if there are more.
     one: [4][]const u8 = .{ "week", "day", "hour", "minute" },
     several: [4][]const u8 = .{ "weeks", "days", "hours", "minutes" },
@@ -276,6 +279,15 @@ fn pass(r: *Reminders) Error!void {
 
 /// Such as "10 minutes before", or for whole days "The day before at 09:00". See Planner.Entry.reminders.
 pub fn describe(to: *std.Io.Writer, minutes: i32, all_day: bool) std.Io.Writer.Error!void {
+    return describeWith(to, minutes, all_day, texts.at_start, texts.after);
+}
+
+/// The same before a task is due.
+pub fn describeDue(to: *std.Io.Writer, minutes: i32, all_day: bool) std.Io.Writer.Error!void {
+    return describeWith(to, minutes, all_day, texts.at_due, texts.after_due);
+}
+
+fn describeWith(to: *std.Io.Writer, minutes: i32, all_day: bool, at: []const u8, after: []const u8) std.Io.Writer.Error!void {
     const later = -@as(i64, minutes);
     if (all_day) {
         const days = @divFloor(later, 24 * 60);
@@ -289,7 +301,7 @@ pub fn describe(to: *std.Io.Writer, minutes: i32, all_day: bool) std.Io.Writer.E
         const time = Time.fromNumber(@intCast(@mod(later, 24 * 60) * 60)).?;
         return to.print(" {s}", .{time.write(&buffer, false)});
     }
-    if (minutes == 0) return to.writeAll(texts.at_start);
+    if (minutes == 0) return to.writeAll(at);
     const n = @abs(later);
     // The largest one that fits.
     const units = [4]u32{ 7 * 24 * 60, 24 * 60, 60, 1 };
@@ -297,5 +309,5 @@ pub fn describe(to: *std.Io.Writer, minutes: i32, all_day: bool) std.Io.Writer.E
         if (n % u == 0) break i;
     } else unreachable;
     const many = n / units[i];
-    try to.print("{d} {s} {s}", .{ many, if (many == 1) texts.one[i] else texts.several[i], if (later < 0) texts.before else texts.after });
+    try to.print("{d} {s} {s}", .{ many, if (many == 1) texts.one[i] else texts.several[i], if (later < 0) texts.before else after });
 }

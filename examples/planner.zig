@@ -5,8 +5,8 @@
 
 //! A week with appointments. Drag over an empty place to add one, drag one to move it, and drag its edges to make it longer
 //! or shorter. The row above the hours is for whole days, and things can be dragged there and back. A double click
-//! opens a form for all of it, F2 changes only the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. Below the calendar are tasks: type a new one, and
-//! check those that are done. It reads and writes the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
+//! opens a form for all of it, F2 changes only the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. Below the calendar are tasks: type a new one,
+//! check those that are done, and change all else with the button behind them. It reads and writes the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
 //! a minute, and says it again five minutes later if the user wants that.
 
 const std = @import("std");
@@ -62,7 +62,6 @@ const Plan = struct {
     days: *flitz.Menu,
     zone: *calendar.ZoneInput,
     zones: *calendar.ZoneList,
-    /// Those that were canceled are at the end, and are not shown.
     tasks: std.ArrayList(Task) = .empty,
     task_list: *flitz.Browser,
     new_task: *flitz.Input,
@@ -190,33 +189,50 @@ const Plan = struct {
 
     fn taskRows(context: *anyopaque, path: []const u32) ?usize {
         if (0 < path.len) return null;
-        var n: usize = 0;
-        for (from(context).tasks.items) |t| n += @intFromBool(t.state != .canceled);
-        return n;
+        return from(context).tasks.items.len;
     }
     fn taskItem(context: *anyopaque, _: []const u32) error{OutOfMemory}!*flitz.Widget {
         return from(context).task_item;
     }
     fn createTask(context: *anyopaque, group: *flitz.Group) error{OutOfMemory}!*flitz.Widget {
-        const done: *flitz.Button = try .createCheck(group, .{}, "");
+        const line: *flitz.Group = try .create(group, .{}, "");
+        const done: *flitz.Button = try .createCheck(line, .{}, "");
         done.widget.flags.raw_label = true;
         done.widget.setCallback(taskDone, context);
-        return &done.widget;
+        const all: *flitz.Button = try .createHighlight(line, .{}, "\u{2026}");
+        all.widget.tooltip = "All about this task";
+        all.widget.setCallback(taskChosen, context);
+        try line.setLayout(row(&.{ grow(done), fixed(all) }), .{ .border = 0 });
+        return &line.widget;
     }
     fn fillTask(context: *anyopaque, path: []const u32, w: *flitz.Widget) error{OutOfMemory}!void {
         const p = from(context);
         const t = p.tasks.items[path[0]];
         var date: [10]u8 = undefined;
-        const text = if (t.due) |due| try std.fmt.allocPrint(app.gpa, "{s}, {s}", .{ t.name, due.date.write(&date) }) else try app.gpa.dupe(u8, t.name);
+        const due = if (t.due) |due| due.date.write(&date) else "";
+        const text = try std.mem.concat(app.gpa, u8, &.{ t.name, if (due.len == 0) "" else ", ", due, if (t.state == .canceled) ", canceled" else "" });
         defer app.gpa.free(text);
-        try w.copyLabel(text);
-        _ = w.setState(t.state == .done);
+        const done = w.asGroup().?.children.items[0];
+        try done.copyLabel(text);
+        _ = done.setState(t.state == .done);
     }
     const task_vtable: flitz.Browser.Source.VTable = .{ .children = taskRows, .item = taskItem, .widgets = &.{ .create = createTask, .fill = fillTask } };
 
     fn taskDone(w: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
         p.tasks.items[p.task_list.find(w).?.path()[0]].setDone(app.io, w.flags.state);
+    }
+    fn taskChosen(w: *flitz.Widget, data: ?*anyopaque) void {
+        const p = from(data.?);
+        p.editTask(p.task_list.find(w).?.path()[0]) catch |err| app.fail(err);
+    }
+    fn editTask(p: *Plan, i: usize) !void {
+        switch (try calendar.TaskForm.ask(p.arena, "Task", p.tasks.items[i], p.zones, .{ .can_remove = true })) {
+            .canceled => return,
+            .remove => _ = p.tasks.orderedRemove(i),
+            .done => |new| p.tasks.items[i] = new,
+        }
+        p.sortTasks();
     }
     fn taskTyped(_: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
@@ -564,7 +580,7 @@ pub fn main(process: std.process.Init) !void {
     plan.task_list.source = .{ .context = &plan, .vtable = &Plan.task_vtable, .flat = true };
     plan.task_list.group.widget.flags.align_top = true;
     plan.task_list.group.widget.flags.align_left = true;
-    plan.task_list.rows = 4;
+    plan.task_list.rows = 6;
     plan.new_task.widget.tooltip = "Type a new task, and press enter.";
     plan.new_task.widget.when = .{ .enter_key = true };
     plan.new_task.widget.setCallback(Plan.taskTyped, &plan);

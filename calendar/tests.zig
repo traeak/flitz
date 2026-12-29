@@ -2620,6 +2620,8 @@ fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     try again_each.setValue(.{ .every = .week, .times = 5 });
     const appointment: *calendar.AppointmentForm = try .create(g, .{}, "", &zones);
     try appointment.setEvent(.{ .start = momentOf(23, "09:00"), .end = momentOf(23, "10:00"), .name = "Meeting", .repeat = .{ .every = .week } });
+    const task_form: *calendar.TaskForm = try .create(g, .{}, "", &zones);
+    try task_form.setTask(.{ .start = momentOf(23, "09:00"), .due = momentOf(24, "10:00"), .name = "Book a room", .state = .started, .percent = 40, .priority = 5 });
     const again_monthly: *calendar.RepeatInput = try .create(g, .{}, "");
     try again_monthly.setFirst(day(2026, 12, 23));
     try again_monthly.setValue(.{ .every = .month, .interval = 2, .until = day(2027, 12, 1) });
@@ -2631,6 +2633,7 @@ fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(again_each),
         fixed(again_monthly),
         fixed(appointment),
+        fixed(task_form),
         fixed(ok),
     };
     try helpers.checkCells(window, &cells, &ok.widget, change);
@@ -3024,4 +3027,318 @@ test "the reminder in an appointment form" {
     try expectEqual(last, f.reminder.group.children.items.len);
     try x.toggle(f.all_day);
     try Do.expectChosen(f, &.{}, "Never");
+}
+
+test "the words for a reminder of a task" {
+    for ([_]struct { i32, bool, []const u8 }{
+        .{ 0, false, "When it is due" },
+        .{ 60, false, "1 hour before" },
+        .{ -120, false, "2 hours after it is due" },
+        .{ -540, true, "On the day at 09:00" },
+    }) |c| {
+        var buffer: [60]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buffer);
+        try calendar.Reminders.describeDue(&w, c[0], c[1]);
+        try expectText(c[2], w.buffered());
+    }
+}
+
+const TaskTest = struct {
+    s: Setup,
+    zones: calendar.ZoneList,
+    window: *flitz.Window,
+    f: *calendar.TaskForm,
+
+    fn start(x: *TaskTest) !void {
+        try x.s.start();
+        errdefer flitz.deinit();
+        x.zones = .init(testing.allocator, testing.io);
+        errdefer x.zones.deinit();
+        try x.zones.add("Europe/Berlin", "Germany", "CET-1CEST,M3.5.0,M10.5.0/3");
+        try x.zones.add("Asia/Tokyo", "Japan", "JST-9");
+        x.window = try .create(0, 0, "test");
+        x.f = try .create(&x.window.group, .{}, "", &x.zones);
+        try x.window.group.setLayout(flitz.layout.column(&.{grow(x.f)}), .{});
+        calls = 0;
+        x.f.group.widget.setCallback(countCall, null);
+        try x.window.show();
+        try x.s.headless.post(x.window, .focus_in);
+        try app.check();
+    }
+    fn end(x: *TaskTest) void {
+        x.window.destroy();
+        x.zones.deinit();
+        flitz.deinit();
+    }
+    fn timed(x: *TaskTest) calendar.ics.Task {
+        return .{ .start = momentOf(23, "09:00"), .due = momentOf(24, "10:30"), .name = "Book", .place = "Room 2", .about = "One\nTwo", .uid = "a", .zone = x.zones.get(0), .reminders = &.{10} };
+    }
+    /// As if the user had typed all of it.
+    fn typeIn(_: *TaskTest, i: *flitz.Input, text: []const u8) !void {
+        i.select(0, i.text().len);
+        try i.insert(text);
+        try app.check();
+    }
+    fn toggle(_: *TaskTest, b: *flitz.Button) !void {
+        _ = b.widget.setState(!b.value());
+        b.widget.doCallback();
+        try app.check();
+    }
+    fn choose(_: *TaskTest, m: *flitz.Menu, i: usize) !void {
+        m.choose(m.group.children.items[i]);
+        try app.check();
+    }
+    fn expectDates(x: *TaskTest, a: ?calendar.Moment, b: ?calendar.Moment) !void {
+        const t = x.f.task();
+        try expectEqual(a, t.start);
+        try expectEqual(b, t.due);
+    }
+    fn expectState(x: *TaskTest, state: calendar.ics.Task.State, percent: u8) !void {
+        const t = x.f.task();
+        try expectEqual(state, t.state);
+        try expectEqual(percent, t.percent);
+        try expectEqual(state == .done, t.done_at != null);
+        // The fields say the same.
+        try expectEqual(@as(usize, @backingInt(state)), x.f.state.value().?);
+        try expectEqual(@as(f64, @floatFromInt(percent)), x.f.percent.value());
+    }
+    fn expectProblem(x: *TaskTest, wanted: ?calendar.TaskForm.Problem) !void {
+        try expectEqual(wanted, x.f.problem());
+        try expectEqual(wanted == null, x.f.isComplete());
+        try expectText(if (wanted) |p| calendar.TaskForm.texts.problems[@backingInt(p)] else " ", x.f.note.label);
+    }
+};
+
+test "a task form changes only what the user does" {
+    var x: TaskTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.f;
+    const own: calendar.Zone = .fixed("Mars", 37);
+    const timed = x.timed();
+    var exact = timed;
+    // The fields show no seconds.
+    exact.start.?.time.second = 30;
+    exact.due = exact.start;
+    exact.due.?.time.second = 45;
+    exact.zone = &own;
+    var only_start = timed;
+    only_start.due = null;
+    only_start.zone = null;
+    only_start.zone_name = "Nowhere/Nothing";
+    var only_due = timed;
+    only_due.start = null;
+    only_due.reminders = &.{ 1440, 7 };
+    const all_day: calendar.ics.Task = .{ .start = momentOf(23, "00:00"), .due = momentOf(23, "00:00"), .all_day = true, .reminders = &.{-540}, .color = .gray75 };
+    for ([_]calendar.ics.Task{
+        .{},
+        .{ .name = "Water", .priority = 200, .repeats = true, .other = "RRULE:FREQ=DAILY" },
+        timed,
+        exact,
+        only_start,
+        only_due,
+        all_day,
+        .{ .state = .done, .percent = 20, .done_at = momentOf(20, "12:34") },
+        .{ .state = .done, .percent = 100 },
+        .{ .state = .started, .percent = 43, .priority = 3 },
+        .{ .state = .canceled, .percent = 43, .priority = 7 },
+        .{ .state = .open, .percent = 5, .priority = 5 },
+    }) |t| {
+        try f.setTask(t);
+        try app.check();
+        try testing.expectEqualDeep(t, f.task());
+        try expect(f.isComplete());
+        try expectEqual(0, calls);
+        try x.typeIn(f.place, "Elsewhere");
+        var wanted = t;
+        wanted.place = "Elsewhere";
+        try testing.expectEqualDeep(wanted, f.task());
+        // The same item again changes nothing either.
+        try x.choose(f.priority, f.priority.value().?);
+        try x.choose(f.state, f.state.value().?);
+        try testing.expectEqualDeep(wanted, f.task());
+        if (t.due) |due| {
+            try x.typeIn(f.due_day.input, "2026-12-29");
+            wanted.due = .{ .date = day(2026, 12, 29), .time = due.time };
+            try testing.expectEqualDeep(wanted, f.task());
+        }
+        calls = 0;
+    }
+    try f.setTask(.{ .repeats = true });
+    try expectText(calendar.TaskForm.texts.repeats, f.note.label);
+}
+
+test "the dates of a task form can be empty" {
+    var x: TaskTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.f;
+    try expect(f.all_day.value() and !f.reminder.widget().reallyActive());
+    // The first one that comes is a day.
+    try x.typeIn(f.due_day.input, "2026-12-");
+    try x.expectProblem(.due);
+    try x.expectDates(null, null);
+    try expectEqual(1, calls);
+    try x.typeIn(f.due_day.input, "");
+    try x.expectProblem(null);
+    try expectEqual(2, calls);
+    try x.typeIn(f.due_day.input, "2026-12-29");
+    try x.expectProblem(null);
+    try x.expectDates(null, momentOf(29, "00:00"));
+    try expect(f.task().all_day and f.reminder.widget().reallyActive() and !f.zone.group.widget.reallyActive());
+    try expect(!f.due_time.group.widget.visible());
+    // With a time, and only that date has one.
+    try x.toggle(f.all_day);
+    try x.expectDates(null, momentOf(29, "17:00"));
+    try expect(f.due_time.group.widget.visible() and !f.start_time.group.widget.visible() and f.zone.group.widget.reallyActive());
+    try x.typeIn(f.due_time.input, "12:15");
+    try x.typeIn(f.start_day.input, "2026-12-29");
+    try x.expectDates(momentOf(29, "09:00"), momentOf(29, "12:15"));
+    try x.typeIn(f.start_time.input, "13:00");
+    try x.expectProblem(.due_first);
+    // For whole days this is no problem, and the times come back.
+    try x.toggle(f.all_day);
+    try x.expectProblem(null);
+    try x.expectDates(momentOf(29, "00:00"), momentOf(29, "00:00"));
+    try x.typeIn(f.start_day.input, "2026-12-30");
+    try x.expectProblem(.due_first);
+    try x.typeIn(f.start_day.input, "2026-12-28");
+    try x.toggle(f.all_day);
+    try x.expectDates(momentOf(28, "13:00"), momentOf(29, "12:15"));
+    // Letter by letter, until it has none.
+    try x.typeIn(f.due_day.input, "2026-1");
+    try x.expectProblem(.due);
+    try x.expectDates(momentOf(28, "13:00"), momentOf(29, "12:15"));
+    try x.typeIn(f.due_day.input, "");
+    try x.expectProblem(null);
+    try x.expectDates(momentOf(28, "13:00"), null);
+    // A time that is missing matters only as long as there is a day for it.
+    try x.typeIn(f.start_time.input, "");
+    try x.expectProblem(.start);
+    try x.typeIn(f.start_day.input, "");
+    try x.expectProblem(null);
+    try x.typeIn(f.start_day.input, "2026-12-28");
+    try x.expectDates(momentOf(28, "09:00"), null);
+    try x.expectProblem(null);
+    // The zone is for a time.
+    try x.typeIn(f.zone.input, "Tok");
+    try x.expectProblem(.zone);
+    try x.typeIn(f.zone.input, "Tokyo");
+    try expectEqual(x.zones.get(1), f.task().zone);
+    try x.toggle(f.all_day);
+    try expectEqual(null, f.task().zone);
+    try x.toggle(f.all_day);
+    try expectEqual(x.zones.get(1), f.task().zone);
+    try x.typeIn(f.start_day.input, "");
+    try expectEqual(null, f.task().zone);
+    try expect(!f.zone.group.widget.reallyActive());
+    try x.typeIn(f.color.input, "re");
+    try x.expectProblem(.color);
+}
+
+test "how far a task is, in its form" {
+    var x: TaskTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.f;
+    // A part of it is started, and all of it is done.
+    try x.typeIn(f.percent.input, "40");
+    try x.expectState(.started, 40);
+    try x.choose(f.state, 2);
+    try x.expectState(.done, 100);
+    // Back to where it was.
+    try x.choose(f.state, 1);
+    try x.expectState(.started, 40);
+    try x.typeIn(f.percent.input, "100");
+    try x.expectState(.done, 100);
+    try x.typeIn(f.percent.input, "60");
+    try x.expectState(.started, 60);
+    try x.typeIn(f.percent.input, "100");
+    try x.choose(f.state, 0);
+    try x.expectState(.open, 0);
+    try x.typeIn(f.percent.input, "101");
+    try x.expectProblem(.percent);
+    try expectEqual(0, f.task().percent);
+    try x.typeIn(f.percent.input, "70");
+    try x.expectProblem(null);
+    try x.choose(f.state, 3);
+    try x.expectState(.canceled, 70);
+    try expect(!f.percent.group.widget.reallyActive());
+    try x.choose(f.state, 2);
+    try x.expectState(.done, 100);
+    try expect(f.percent.group.widget.reallyActive());
+    // One that was done before is done since then.
+    const old: calendar.ics.Task = .{ .state = .done, .percent = 100, .done_at = momentOf(20, "12:34") };
+    try f.setTask(old);
+    try x.choose(f.state, 3);
+    try x.expectState(.canceled, 0);
+    try x.choose(f.state, 2);
+    try testing.expectEqualDeep(old, f.task());
+    // But not the next one.
+    try f.setTask(.{});
+    try x.choose(f.state, 2);
+    try expect(!f.task().done_at.?.eql(old.done_at.?));
+
+    // Every other class has a number of its own.
+    for ([_]u8{ 1, 5, 9, 0 }, [_]usize{ 1, 2, 3, 0 }) |number, i| {
+        try x.choose(f.priority, i);
+        try expectEqual(number, f.task().priority);
+    }
+}
+
+test "the reminder in a task form" {
+    var x: TaskTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.f;
+    var t = x.timed();
+    t.reminders = &.{0};
+    try f.setTask(t);
+    try expectText("When it is due", f.reminder.current().?.label);
+    try x.choose(f.reminder, 3);
+    try expectEqualSlices(i32, &.{10}, f.task().reminders);
+    try x.choose(f.reminder, 1);
+    // With only a start it is before that.
+    try x.typeIn(f.due_day.input, "");
+    try expectText("When it begins", f.reminder.current().?.label);
+    try expectEqualSlices(i32, &.{0}, f.task().reminders);
+    // Without any date there can be none, but it comes back.
+    try x.typeIn(f.start_day.input, "");
+    try expectEqualSlices(i32, &.{}, f.task().reminders);
+    try expect(!f.reminder.widget().reallyActive());
+    try x.typeIn(f.due_day.input, "2026-12-29");
+    try expectText("When it is due", f.reminder.current().?.label);
+    try expectEqualSlices(i32, &.{0}, f.task().reminders);
+    try x.toggle(f.all_day);
+    try expectText("On the day at 09:00", f.reminder.current().?.label);
+    try expectEqualSlices(i32, &.{-540}, f.task().reminders);
+    try x.toggle(f.all_day);
+    try expectEqualSlices(i32, &.{0}, f.task().reminders);
+}
+
+test "asking for a task" {
+    var x: TaskTest = undefined;
+    try x.start();
+    defer x.end();
+    const TaskForm = calendar.TaskForm;
+    const gpa = testing.allocator;
+    var a: Answer = .{ .s = &x.s, .text = "N", .key = .enter };
+    try a.later();
+    // The old name is selected.
+    const done = (try TaskForm.ask(gpa, "Task", x.timed(), &x.zones, .{})).done;
+    defer for ([_][]const u8{ done.name, done.place, done.about }) |text| gpa.free(text);
+    var wanted = x.timed();
+    wanted.name = "N";
+    try testing.expectEqualDeep(wanted, done);
+    a = .{ .s = &x.s, .key = .escape };
+    try a.later();
+    try expectEqual(.canceled, try TaskForm.ask(gpa, "Task", .{}, &x.zones, .{}));
+    a = .{ .s = &x.s, .x = 30 };
+    try a.later();
+    try expectEqual(.remove, try TaskForm.ask(gpa, "Task", .{}, &x.zones, .{ .can_remove = true }));
+    // The callback may destroy it.
+    const f: *TaskForm = try .create(&x.window.group, .{}, "", &x.zones);
+    f.group.widget.setCallback(destroyOther, &f.group.widget);
+    f.all_day.widget.doCallback();
+    try expectEqual(1, x.window.group.children.items.len);
 }

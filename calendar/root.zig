@@ -22,6 +22,8 @@ pub const RepeatInput = @import("RepeatInput.zig");
 pub const Reminders = @import("Reminders.zig");
 /// All about one appointment.
 pub const AppointmentForm = @import("AppointmentForm.zig");
+/// All about one thing to do.
+pub const TaskForm = @import("TaskForm.zig");
 /// Days with their hours, and what is to happen in them.
 pub const Planner = @import("Planner.zig");
 /// Calendar files.
@@ -32,6 +34,7 @@ pub const styles = flitz.Theme.stylesOf(&.{
     .{ "AppointmentForm", AppointmentForm },
     .{ "Planner", Planner },
     .{ "RepeatInput", RepeatInput },
+    .{ "TaskForm", TaskForm },
     .{ "ZoneInput", ZoneInput },
 });
 

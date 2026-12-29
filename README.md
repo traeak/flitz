@@ -476,6 +476,8 @@ d.limits = .{ .minimum = .today(), .accepts = isWorkday }; // Others are gray, a
 if (d.value()) |date| ...; // Null while the text is no date, or not within the limits.
 ```
 
+If the field may be left empty set `allows_none`, and ask `isEmpty()`, which tells an empty field from a text that is no date.
+
 `DateInput.createPeriod` is for all from one date to another:
 
 ```zig
@@ -698,6 +700,25 @@ switch (try calendar.AppointmentForm.ask(gpa, "Appointment", event, &zones, .{ .
 - As a widget among others, use `create`, `setEvent` and `event`. It calls back for each change, and `problem` tells what is wrong.
 - If only one of those that repeat should be changed, give it one with an `occurrence`, without the `repeat`. See `edit` in the example.
 - `AppointmentForm.texts` has the words for other languages.
+
+`TaskForm` is the same for a `calendar.ics.Task`, with `create`, `setTask`, `task` and `ask`:
+
+```zig
+switch (try calendar.TaskForm.ask(gpa, "Task", file.tasks[i], &zones, .{ .can_remove = true })) {
+    .canceled => {}, // The user has changed nothing. A task that will not be done has the state .canceled.
+    .remove => ...,
+    .done => |new| ...,
+}
+```
+
+- Both dates can be left empty. A new date is a whole day, until the user turns "All day" off. A date that is typed only in part, or a task that is
+  due before it can begin, is a problem, which a line below shows.
+- The state and how much is done go together: 100 percent is done, and less is started. A task that was done keeps its `done_at` if the user sets it to done
+  again.
+- The priority is none, high, medium or low, as most programs show it. The exact number stays unless the user chooses another one.
+- The reminder is before the time when it is due, or before the start if there is only that.
+- If the task `repeats` the form says that it is for all of its days.
+- `TaskForm.texts` has the words for other languages.
 
 `Reminders` tells the program some time before something begins. It takes the same source as a planner, and looks at the `reminders` of its
 entries, which are minutes before the start:
@@ -1731,7 +1752,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
-  Planner, AppointmentForm, ZoneInput and RepeatInput.
+  Planner, AppointmentForm, TaskForm, ZoneInput and RepeatInput.
 - Images in other formats, such as WebP, TIFF and SVG.
 - The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,

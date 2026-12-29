@@ -10,7 +10,7 @@ const std = @import("std");
 const flitz = @import("flitz");
 const app = flitz.app;
 const boxes = flitz.boxes;
-const dialog = flitz.dialog;
+const forms = @import("forms.zig");
 const ics = @import("ics.zig");
 const layouts = flitz.layout;
 const Button = flitz.Button;
@@ -21,13 +21,11 @@ const Group = flitz.Group;
 const Input = flitz.Input;
 const Menu = flitz.Menu;
 const Moment = @import("Moment.zig");
-const Reminders = @import("Reminders.zig");
 const RepeatInput = @import("RepeatInput.zig");
 const Style = flitz.Style;
 const Time = flitz.Time;
 const TimeInput = flitz.TimeInput;
 const Widget = flitz.Widget;
-const Window = flitz.Window;
 const Zone = @import("Zone.zig");
 const ZoneInput = @import("ZoneInput.zig");
 const ZoneList = @import("ZoneList.zig");
@@ -82,7 +80,7 @@ end_day: *DateInput,
 end_time: *TimeInput,
 zone: *ZoneInput,
 repeat: *RepeatInput,
-/// The first one is for none, then come those of offered(), and at last the given ones if they are not among them.
+/// The first one is for none, then come those that are offered, and at last the given ones if they are not among them.
 reminder: *Menu,
 /// Empty if it has none of its own.
 color: *ColorInput,
@@ -242,16 +240,10 @@ pub fn problem(f: *const AppointmentForm) ?Problem {
     if (end_day.before(start_day)) return .ends_first;
     // The fields leave out the seconds.
     if (!all_day and f.given.end.before(f.given.start)) return .ends_first;
-    if (!all_day and !f.isZoneKnown()) return .zone;
+    if (!all_day and !forms.isZoneKnown(f.zone, f.given.zone, f.given.zone_name)) return .zone;
     if (f.repeat.group.widget.visible() and !f.repeat.isComplete()) return .repeat;
     if (f.color.value() == null and !f.color.isEmpty()) return .color;
     return null;
-}
-
-/// Also true for one that only the program knows, or not even that, as long as the user leaves it alone.
-fn isZoneKnown(f: *const AppointmentForm) bool {
-    if (f.zone.isEmpty() or f.zone.value() != null) return true;
-    return std.mem.eql(u8, f.zone.input.text(), if (f.given.zone) |z| z.name else f.given.zone_name);
 }
 
 /// Of whole days.
@@ -270,50 +262,8 @@ fn showEnd(f: *AppointmentForm) Error!void {
     if (!f.given.all_day) try f.end_time.setValue(f.given.end.time);
 }
 
-/// Minutes before the start, see Planner.Entry.reminders.
-fn offered(all_day: bool) []const i32 {
-    const day = 24 * 60;
-    // On the day at 9 o'clock, and some days before at the same time.
-    const nine = -9 * 60;
-    return if (all_day) &.{ nine, nine + day, nine + 2 * day, nine + 7 * day } else &.{ 0, 5, 10, 15, 30, 60, 2 * 60, day, 2 * day, 7 * day };
-}
-
 fn showReminders(f: *AppointmentForm) Error!void {
-    const m = f.reminder;
-    const all_day = f.given.all_day;
-    const now = f.given.reminders;
-    m.item = null;
-    m.group.clear();
-    _ = try m.add(Reminders.texts.none, null, null);
-    var index: ?usize = if (now.len == 0) 0 else null;
-    var text: std.Io.Writer.Allocating = .init(app.gpa);
-    defer text.deinit();
-    for (offered(all_day), 1..) |minutes, i| {
-        if (now.len == 1 and now[0] == minutes) index = i;
-        text.clearRetainingCapacity();
-        Reminders.describe(&text.writer, minutes, all_day) catch return error.OutOfMemory;
-        _ = try m.add(text.written(), null, null);
-    }
-    f.given_reminders = &.{};
-    if (index == null) {
-        f.given_reminders = now;
-        text.clearRetainingCapacity();
-        for (now, 0..) |minutes, i| {
-            if (0 < i) text.writer.writeAll(", ") catch return error.OutOfMemory;
-            Reminders.describe(&text.writer, minutes, all_day) catch return error.OutOfMemory;
-        }
-        _ = try m.add(text.written(), null, null);
-        index = m.group.children.items.len - 1;
-    }
-    m.setValue(index);
-    m.widget().relayout();
-}
-
-fn chosenReminders(f: *const AppointmentForm) []const i32 {
-    const i = f.reminder.value() orelse 0;
-    const all = offered(f.given.all_day);
-    if (i == 0) return &.{};
-    return if (i <= all.len) all[i - 1 ..][0..1] else f.given_reminders;
+    f.given_reminders = try forms.showReminders(f.reminder, f.given.reminders, f.given.all_day, .start);
 }
 
 /// All that follows from the others.
@@ -356,7 +306,7 @@ fn take(f: *AppointmentForm, w: *Widget) Error!void {
     } else if (w == &f.repeat.group.widget) {
         e.repeat = f.repeat.value();
     } else if (w == f.reminder.widget()) {
-        e.reminders = f.chosenReminders();
+        e.reminders = forms.chosenReminders(f.reminder, e.all_day, f.given_reminders);
     } else if (w == &f.color.group.widget) {
         const color = f.color.value();
         if (color != null or f.color.isEmpty()) e.color = color;
@@ -387,11 +337,7 @@ fn takeAllDay(f: *AppointmentForm, on: bool) Error!void {
         if (!e.start.before(e.end)) e.end = e.start.addMinutes(60) orelse e.start;
     }
     e.all_day = on;
-    // Ten minutes before a whole day would be in the night.
-    const old = e.reminders;
-    const usual_one = offered(on)[if (on) 0 else 2..][0..1];
-    e.reminders = f.other_reminders orelse if (old.len == 0) old else usual_one;
-    f.other_reminders = old;
+    e.reminders = forms.otherReminders(e.reminders, &f.other_reminders, on);
     try f.showStart();
     try f.showEnd();
     try f.showReminders();
@@ -410,68 +356,10 @@ pub const Options = struct {
     can_remove: bool = false,
 };
 
-pub const Answer = union(enum) {
-    canceled,
-    /// The program should remove it.
-    remove,
-    /// The user is done with it. The name, the place and the text are new, and all else that it points to is what was given.
-    done: ics.Event,
-};
-
-const Question = struct {
-    form: *AppointmentForm,
-    ok: *Button,
-    remove: ?*Button = null,
-    chosen: enum { canceled, remove, done } = .canceled,
-
-    fn update(_: *Widget, data: ?*anyopaque) void {
-        const q: *Question = @ptrCast(@alignCast(data.?));
-        if (q.form.isComplete()) q.ok.widget.activate() else q.ok.widget.deactivate();
-    }
-
-    fn push(w: *Widget, data: ?*anyopaque) void {
-        const q: *Question = @ptrCast(@alignCast(data.?));
-        if (w == &q.ok.widget) q.chosen = .done;
-        if (q.remove) |b| if (w == &b.widget) {
-            q.chosen = .remove;
-        };
-        w.topWindow().?.hide();
-    }
-};
+pub const Answer = forms.Answer(ics.Event);
 
 /// Waits until the user is done with it, in a window with this title. The allocator is for the texts of the answer, see
 /// ics.Event.
 pub fn ask(gpa: std.mem.Allocator, title: []const u8, about: ics.Event, zones: *ZoneList, options: Options) app.Error!Answer {
-    const window: *Window = try .create(0, 0, title);
-    defer window.destroy();
-    const g = &window.group;
-    var q: Question = .{ .form = try .create(g, .{}, "", zones), .ok = undefined };
-    try q.form.setEvent(about);
-    q.form.group.widget.setCallback(Question.update, &q);
-    if (options.can_remove) q.remove = try .create(g, .{}, texts.remove);
-    q.ok = try .createReturn(g, .{}, dialog.ok);
-    const cancel: *Button = try .create(g, .{}, dialog.cancel);
-    var all = [_]*Widget{ &q.ok.widget, &cancel.widget, undefined };
-    if (q.remove) |b| all[2] = &b.widget;
-    const buttons = all[0..if (q.remove == null) 2 else 3];
-    for (buttons) |b| b.setCallback(Question.push, &q);
-    try layouts.sameWidth(buttons);
-    const end = [_]layouts.Cell{ layouts.grow(layouts.space), layouts.fixed(q.ok), layouts.fixed(cancel) };
-    const row = if (q.remove) |b| layouts.row(&(.{layouts.fixed(b)} ++ end)) else layouts.row(&end);
-    try g.setLayout(layouts.column(&.{ layouts.grow(q.form), layouts.fixed(row) }), .{ .spacing = 10, .border = 10 });
-    Question.update(&q.form.group.widget, &q);
-    q.form.name.select(q.form.name.text().len, 0);
-    try window.exec();
-    switch (q.chosen) {
-        .canceled => return .canceled,
-        .remove => return .remove,
-        .done => {},
-    }
-    var e = q.form.event();
-    e.name = try gpa.dupe(u8, e.name);
-    errdefer gpa.free(e.name);
-    e.place = try gpa.dupe(u8, e.place);
-    errdefer gpa.free(e.place);
-    e.about = try gpa.dupe(u8, e.about);
-    return .{ .done = e };
+    return forms.ask(AppointmentForm, ics.Event, setEvent, event, gpa, title, about, zones, if (options.can_remove) texts.remove else null);
 }
