@@ -176,7 +176,7 @@ The icon files of the system, which FLTK 2 could load, are not used.
 ```zig
 const i: *flitz.ColorInput = try .create(&window.group, .{}, "&Background:");
 try i.setValue(.white);
-if (i.value()) |color| ...; // Null while the field is empty, or the text is no color.
+if (i.value()) |color| ...; // Null while the field is empty, or the text is no color. isEmpty() tells which.
 ```
 
 The user can type #ff8000, with or without the #, or one of the names that the web has for colors, such as steelblue. Alt and the
@@ -659,7 +659,7 @@ entry.repeat = again.value(); // In its callback.
 - While the last day is no date yet, `value()` has the one before, and `isComplete()` is false. It calls back for that, too.
 - `RepeatInput.texts` has the words for other languages. The names of the months and the first day of the week are those of the `Calendar`.
 
-`AppointmentForm` has fields for all about one appointment: name, place, start and end, time zone, repeat, reminder and a text. In a window of
+`AppointmentForm` has fields for all about one appointment: name, place, start and end, time zone, repeat, reminder, color and a text. In a window of
 its own:
 
 ```zig
@@ -675,6 +675,7 @@ switch (try calendar.AppointmentForm.ask(gpa, "Appointment", event, &zones, .{ .
   "All day" off again the times are back.
 - The user chooses one reminder from a list, which is another one for whole days. If the event has several, or another one, these are in the
   list, too, and stay unless the user chooses something else.
+- The color can be left empty. Then `color` is null, for that of the calendar or whatever the program takes.
 - If something is not complete, or it ends before it begins, a line below says so, and OK is gray.
 - As a widget among others, use `create`, `setEvent` and `event`. It calls back for each change, and `problem` tells what is wrong.
 - If only one of those that repeat should be changed, give it one with an `occurrence`, without the `repeat`. See `edit` in the example.

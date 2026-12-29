@@ -34,6 +34,7 @@ input: *Input,
 allows_none: bool = false,
 /// What the program was told last.
 told: ?Color = null,
+told_empty: bool = true,
 
 const Base = fields.Of(ColorInput);
 const from = Base.from;
@@ -48,8 +49,8 @@ const vtable: Widget.VTable = .{
     .prefers_focus = true,
 };
 
-/// The label goes to the left of it. This calls back when value() is another one, also when it becomes null; with
-/// when.release only when the user is done with it.
+/// The label goes to the left of it. This calls back when value() is another one, also when it becomes null, and when isEmpty() is
+/// another one while there is none; with when.release only when the user is done with it.
 pub fn create(parent: *Group, rect: Rectangle, label: []const u8) Error!*ColorInput {
     const i = try Base.create(parent, rect, label, &vtable, &default_style, notify, .{ .group = undefined, .input = undefined });
     i.input.columns = 9;
@@ -62,11 +63,17 @@ pub fn value(i: *const ColorInput) ?Color {
     return parse(i.input.text());
 }
 
+/// Tells an empty field from a text that is no color.
+pub fn isEmpty(i: *const ColorInput) bool {
+    return std.mem.trim(u8, i.input.text(), " ").len == 0;
+}
+
 /// Null makes the field empty. Does not call back.
 pub fn setValue(i: *ColorInput, to: ?Color) Error!void {
     _ = app.cancelPendingCallback(&i.group.widget);
     try i.show(to);
     i.told = i.value();
+    i.told_empty = i.isEmpty();
 }
 
 /// Only what is complete, so that typing #ff8000 does not go through #ff8.
@@ -94,8 +101,10 @@ fn show(i: *ColorInput, color: ?Color) Error!void {
 fn notify(i: *ColorInput) void {
     const now = i.value();
     i.group.widget.redraw();
-    if (now == i.told) return;
+    const empty = i.isEmpty();
+    if (now == i.told and empty == i.told_empty) return;
     i.told = now;
+    i.told_empty = empty;
     const w = &i.group.widget;
     w.tellChange();
 }

@@ -2075,7 +2075,9 @@ test "a field for a time zone" {
     try typeText(&x.s, x.window, "ew");
     try x.expectList(&.{.{ "New York", "United States  10:20" }});
     try expectEqual(null, z.value());
-    try expectEqual(0, calls);
+    // It is not empty any more.
+    try expectEqual(1, calls);
+    calls = 0;
     try press(&x.s, x.window, .down, "");
     try press(&x.s, x.window, .enter, "");
     try expectText("New York", z.input.text());
@@ -2324,7 +2326,10 @@ test "an appointment form changes only what the user does" {
     var instead = x.meeting();
     instead.zone = &calendar.Zone.utc;
     instead.occurrence = momentOf(22, "09:00");
-    for ([_]calendar.ics.Event{ x.meeting(), exact, short, whole, odd, strange, other, instead }) |e| {
+    // The field shows what this color is now.
+    var colored = x.meeting();
+    colored.color = .gray75;
+    for ([_]calendar.ics.Event{ x.meeting(), colored, exact, short, whole, odd, strange, other, instead }) |e| {
         try f.setEvent(e);
         try app.check();
         try testing.expectEqualDeep(e, f.event());
@@ -2416,6 +2421,64 @@ test "the times of an appointment form" {
     // The days follow the first one.
     try x.typeIn(f.start_day.input, "2026-12-25");
     try expect(f.repeat.days[4].value() and !f.repeat.days[2].value());
+}
+
+test "emptying a field of an appointment form letter by letter" {
+    var x: FormTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.f;
+    // Between these there is a text that is no zone.
+    try x.typeIn(f.zone.input, "Tok");
+    try x.expectProblem(.zone);
+    try x.typeIn(f.zone.input, "");
+    try x.expectProblem(null);
+    try expectEqual(null, f.event().zone);
+    try x.typeIn(f.zone.input, "T");
+    try x.expectProblem(.zone);
+    // It is told once.
+    calls = 0;
+    try x.typeIn(f.zone.input, "To");
+    try expectEqual(0, calls);
+    // The other one that may be empty.
+    const before = f.event().color;
+    try x.typeIn(f.zone.input, "");
+    try x.typeIn(f.color.input, "re");
+    try x.expectProblem(.color);
+    try expectEqual(before, f.event().color);
+    try x.typeIn(f.color.input, "");
+    try x.expectProblem(null);
+    calls = 0;
+    try x.typeIn(f.color.input, "x");
+    try x.typeIn(f.color.input, "xy");
+    try expectEqual(1, calls);
+}
+
+test "the color in an appointment form" {
+    var x: FormTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.f;
+    try expect(f.color.isEmpty());
+    try x.typeIn(f.color.input, "steelblue");
+    try expectEqual(flitz.Color.named("steelblue"), f.event().color);
+    try expectEqual(1, calls);
+    try x.typeIn(f.color.input, "#3b74c4");
+    try expectEqual(flitz.Color.rgb(0x3b, 0x74, 0xc4), f.event().color.?);
+    // What is not finished changes nothing, and without one it is that of its calendar.
+    try x.typeIn(f.color.input, "#3b74");
+    try x.expectProblem(.color);
+    try expectEqual(flitz.Color.rgb(0x3b, 0x74, 0xc4), f.event().color.?);
+    try x.typeIn(f.color.input, "");
+    try x.expectProblem(null);
+    try expectEqual(null, f.event().color);
+    // It is that of the one that is shown, also after another one.
+    var e = x.meeting();
+    e.color = .rgb(0xff, 0x63, 0x47);
+    try f.setEvent(e);
+    try expectText("#ff6347", f.color.input.text());
+    try f.setEvent(x.meeting());
+    try expect(f.color.isEmpty());
 }
 
 test "whole days in an appointment form" {

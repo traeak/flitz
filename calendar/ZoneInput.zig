@@ -42,6 +42,7 @@ shows_time: bool = true,
 now: ?Moment = null,
 /// What the program was told last.
 told: ?*const Zone = null,
+told_empty: bool = true,
 /// The list is for those with the clocks of the user.
 offers_near: bool = false,
 
@@ -59,7 +60,8 @@ const vtable: Widget.VTable = .{
 };
 
 /// The label goes to the left of it. The list has to stay longer than the field, and several fields can have the same. This
-/// calls back when value() is another one, also when it becomes null; with when.release only when the user is done with it.
+/// calls back when value() is another one, also when it becomes null, and when isEmpty() is another one while there is none; with
+/// when.release only when the user is done with it.
 pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneList) Error!*ZoneInput {
     const z = try Base.create(parent, rect, label, &vtable, &default_style, notify, .{ .group = undefined, .input = undefined, .zones = zones });
     errdefer z.group.widget.destroy();
@@ -87,14 +89,17 @@ pub fn setValue(z: *ZoneInput, name: []const u8) Error!void {
     _ = app.cancelPendingCallback(&z.group.widget);
     try z.input.setText(if (index) |i| z.zones.textOf(i) else name);
     z.told = z.value();
+    z.told_empty = z.isEmpty();
     z.group.widget.redraw();
 }
 
 /// This may call back, so do nothing after it.
 fn notify(z: *ZoneInput) void {
     const zone = z.value();
-    if (zone == z.told) return;
+    const empty = z.isEmpty();
+    if (zone == z.told and empty == z.told_empty) return;
     z.told = zone;
+    z.told_empty = empty;
     const w = &z.group.widget;
     w.redraw();
     w.tellChange();

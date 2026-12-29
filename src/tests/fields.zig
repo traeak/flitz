@@ -508,8 +508,12 @@ test "a field for a color" {
     try expectText("", i.input.text());
     try expectEqual(0, shared.calls);
     _ = i.input.widget.takeFocus();
-    // Once, when it is complete.
-    try typeText(&s, window, "#ff8000");
+    // When it is not empty any more, and when it is complete.
+    try typeText(&s, window, "#ff80");
+    try expectEqual(1, shared.calls);
+    try expect(!i.isEmpty());
+    shared.calls = 0;
+    try typeText(&s, window, "00");
     try expectEqual(1, shared.calls);
     try expectEqual(0xff8000, i.value().?.pixel());
     try press(&s, window, .backspace, "");

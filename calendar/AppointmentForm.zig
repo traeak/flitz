@@ -4,7 +4,7 @@
 // see COPYING at the top of the repository.
 
 //! All about one appointment, to look at and to change: its name and place, when it is and in which time zone, how it repeats,
-//! how long before somebody wants to know, and a text. It has an event of a calendar file, see ics.zig, and what it does not show stays as it is.
+//! how long before somebody wants to know, its color, and a text. It has an event of a calendar file, see ics.zig, and what it does not show stays as it is.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -14,6 +14,7 @@ const dialog = flitz.dialog;
 const ics = @import("ics.zig");
 const layouts = flitz.layout;
 const Button = flitz.Button;
+const ColorInput = flitz.ColorInput;
 const Date = flitz.Date;
 const DateInput = flitz.DateInput;
 const Group = flitz.Group;
@@ -45,16 +46,18 @@ pub const Texts = struct {
     all_day: []const u8 = "&All day",
     zone: []const u8 = "Time &zone",
     reminder: []const u8 = "R&emind me",
+    color: []const u8 = "Co&lor",
     about: []const u8 = "Te&xt",
     /// For the button of ask().
     remove: []const u8 = "&Delete",
     /// What is wrong, in the order of Problem.
-    problems: [5][]const u8 = .{
+    problems: [6][]const u8 = .{
         "It is not clear when it begins",
         "It is not clear when it ends",
         "It ends before it begins",
         "This time zone is not known",
         "It is not clear until when it repeats",
+        "This color is not known",
     },
     /// See ics.Event.repeats_more.
     repeats_more: []const u8 = "It also repeats in a way that cannot be shown here",
@@ -63,7 +66,7 @@ pub var texts: Texts = .{};
 
 pub var default_style: Style = .{ .parent = &Style.default, .box = &boxes.none.symbol, .color = .gray75 };
 
-pub const Problem = enum { start, end, ends_first, zone, repeat };
+pub const Problem = enum { start, end, ends_first, zone, repeat, color };
 
 group: Group,
 /// What the user has not changed is as it was given. The texts are in the fields instead.
@@ -81,6 +84,8 @@ zone: *ZoneInput,
 repeat: *RepeatInput,
 /// The first one is for none, then come those of offered(), and at last the given ones if they are not among them.
 reminder: *Menu,
+/// Empty if it has none of its own.
+color: *ColorInput,
 about: *Input,
 /// What is wrong, or else nothing.
 note: *Widget,
@@ -121,6 +126,7 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneLi
         .zone = undefined,
         .repeat = undefined,
         .reminder = undefined,
+        .color = undefined,
         .about = undefined,
         .note = undefined,
     };
@@ -143,6 +149,8 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneLi
     f.zone = try .create(g, .{}, texts.zone, zones);
     f.repeat = try .create(g, .{}, "");
     f.reminder = try .create(.choice, g, .{}, texts.reminder);
+    f.color = try .create(g, .{}, texts.color);
+    f.color.allows_none = true;
     f.about = try .create(g, .{}, texts.about);
     f.about.kind = .word_wrap;
     f.about.rows = 4;
@@ -152,7 +160,7 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneLi
     for ([_]*Widget{
         &f.name.widget,          &f.place.widget,          &f.start_day.group.widget, &f.start_time.group.widget, &f.all_day.widget,
         &f.end_day.group.widget, &f.end_time.group.widget, &f.zone.group.widget,      &f.repeat.group.widget,     f.reminder.widget(),
-        &f.about.widget,
+        &f.color.group.widget,   &f.about.widget,
     }) |c| c.setCallback(changed, f);
     try g.setLayout(layouts.column(&.{
         layouts.fixed(f.name),
@@ -161,7 +169,7 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneLi
         layouts.fixed(layouts.row(&.{ layouts.fixed(f.end_day), layouts.fixed(f.end_time), layouts.grow(layouts.space) })),
         layouts.fixed(f.zone),
         layouts.fixed(f.repeat),
-        layouts.fixed(layouts.row(&.{ layouts.fixed(f.reminder), layouts.grow(layouts.space) })),
+        layouts.fixed(layouts.row(&.{ layouts.fixed(f.reminder), layouts.fixed(f.color), layouts.grow(layouts.space) })),
         layouts.grow(f.about),
         layouts.fixed(f.note),
     }), .{ .border = 0 });
@@ -201,6 +209,7 @@ pub fn setEvent(f: *AppointmentForm, to: ics.Event) Error!void {
     try f.repeat.setFirst(to.start.date);
     try f.repeat.setValue(to.repeat);
     f.other_reminders = null;
+    try f.color.setValue(to.color);
     try f.showReminders();
     try f.refresh();
 }
@@ -235,6 +244,7 @@ pub fn problem(f: *const AppointmentForm) ?Problem {
     if (!all_day and f.given.end.before(f.given.start)) return .ends_first;
     if (!all_day and !f.isZoneKnown()) return .zone;
     if (f.repeat.group.widget.visible() and !f.repeat.isComplete()) return .repeat;
+    if (f.color.value() == null and !f.color.isEmpty()) return .color;
     return null;
 }
 
@@ -347,6 +357,9 @@ fn take(f: *AppointmentForm, w: *Widget) Error!void {
         e.repeat = f.repeat.value();
     } else if (w == f.reminder.widget()) {
         e.reminders = f.chosenReminders();
+    } else if (w == &f.color.group.widget) {
+        const color = f.color.value();
+        if (color != null or f.color.isEmpty()) e.color = color;
     }
     const is_start = w == &f.start_day.group.widget or w == &f.start_time.group.widget;
     if (is_start and !e.start.eql(old)) {
