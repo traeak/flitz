@@ -146,11 +146,12 @@ pub const Task = struct {
         t.percent = if (done) 100 else 0;
     }
 
-    /// For a source of Reminders, which then tell about it, also together with entries of a Planner. The entry begins and ends when the
-    /// task is due, or when it can begin if it has only that. If the task is done or canceled, or has no date, there is nothing to tell,
-    /// also not what the user has put off; "again" is for that. If it repeats the later ones are told, too, also while this one is not done. But if it
+    /// For the source of a Planner, of Reminders, or of both. The entry begins and ends when the task is due, or when it can begin if it
+    /// has only that. In a planner it has a box for finish() or setDone(), and all else is up to the program. It is hidden if it has no date
+    /// or is canceled. If the task is done or canceled, or has no date, there is nothing to tell,
+    /// also not what the user has put off; "again" is for that. If it repeats the later ones are shown and told, too, also while this one is not done. But if it
     /// begins on another day than it is due it is only this one until finish().
-    pub fn reminderEntry(t: Task, again: ?Planner.Again) Planner.Entry {
+    pub fn entry(t: Task, again: ?Planner.Again) Planner.Entry {
         const at = t.due orelse t.start;
         const is_told = at != null and (t.state == .open or t.state == .started);
         const when: Moment = at orelse .{ .date = .{ .year = 1970, .month = 1, .day = 1 } };
@@ -166,6 +167,9 @@ pub const Task = struct {
             .color = t.color,
             .reminders = if (is_told) t.reminders else &.{},
             .again = if (is_told) again else null,
+            .read_only = true,
+            .check = t.state == .done,
+            .hidden = at == null or t.state == .canceled,
         };
     }
 

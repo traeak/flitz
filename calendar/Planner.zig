@@ -10,6 +10,8 @@
 //! An entry may go over midnight, and is then seen in both days. Those at the same time are beside each other. Entries for whole
 //! days are in rows of their own above the hours. One that repeats is seen on all days on which it happens.
 //!
+//! One that is a task has a box in front of its name, which the user checks when it is done.
+//!
 //! An entry can have a time zone of its own, and is shown at the time that it is in the one of the planner then.
 //!
 //! It can also show a month, with the weeks below each other and each entry as one line, or a list of what is to happen from a
@@ -88,8 +90,13 @@ pub const Entry = struct {
     again: ?Again = null,
     /// If empty it is all of the above.
     tooltip: []const u8 = "",
-    /// The user cannot change, rename or remove it.
+    /// The user cannot change, rename or remove it, but still check it.
     read_only: bool = false,
+    /// For a task: if it is done. Then there is a box in front of the name, see Source.VTable.check. If it repeats only that of the first
+    /// one can be checked, as the program goes on to the next one then, see ics.Task.finish().
+    check: ?bool = null,
+    /// It is not shown, such as a task without a date, but still counts, so that the others keep their numbers. Reminders tell it.
+    hidden: bool = false,
 };
 
 /// A reminder that was put off. It has to be told only once, so it may stay in the entry afterwards.
@@ -119,6 +126,8 @@ pub const Source = struct {
         remove: ?*const fn (*anyopaque, entry: usize, occurrence: ?Date) Error!bool = null,
         /// Keep the name, or return false if it cannot be used; then the field stays open. The text is gone afterwards.
         rename: ?*const fn (*anyopaque, entry: usize, name: []const u8) Error!bool = null,
+        /// The user has clicked on the box of an entry with a "check", or pressed the space key. Returns its number as "change" does.
+        check: ?*const fn (*anyopaque, entry: usize, checked: bool) Error!?usize = null,
     };
 };
 
@@ -132,6 +141,8 @@ pub const Reason = enum {
     /// The current one is at another time.
     changed,
     removed,
+    /// The current one is done now, or not any more.
+    checked,
     /// Other days are shown.
     turned,
     /// In an agenda a click on the name of a day. In a month one on its number, or on how many of its entries have no room there. The program could show only
@@ -204,6 +215,8 @@ const Piece = struct {
     /// If these are the ends of the entry.
     starts: bool,
     ends: bool,
+    /// It repeats, and this is not the first one.
+    is_later: bool = false,
     /// Which one of those that are beside each other, and how many these are. For whole days it is the row. In an agenda it is the
     /// line, where the names of the days are lines, too.
     lane: i32 = 0,
@@ -242,6 +255,8 @@ const Sizes = struct {
     row: i32 = 1,
     /// The width of the number of a day in a month.
     number: i32 = 0,
+    /// Of the box of a task.
+    check: i32 = 0,
 };
 
 const Push = enum {
@@ -250,6 +265,8 @@ const Push = enum {
     hold,
     hold_start,
     hold_end,
+    /// On the box of a task.
+    check,
     /// Beside the entries.
     empty,
     move,
@@ -555,6 +572,30 @@ fn remove(p: *Planner, entry: usize) Error!void {
     p.tell(.removed);
 }
 
+/// The same. False if there is no box, or none that can be checked.
+fn checkCurrent(p: *Planner) Error!bool {
+    const s = p.source orelse return false;
+    const call = s.vtable.check orelse return false;
+    const i = p.current orelse return false;
+    const e = try p.entryAt(i) orelse return false;
+    const is_checked = e.check orelse return false;
+    if (isLater(e, p.occurrence)) return false;
+    const now = try call(s.context, i, !is_checked);
+    p.entriesChanged();
+    p.current = now orelse return true;
+    // It may be on another day now.
+    p.occurrence = null;
+    p.tell(.checked);
+    return true;
+}
+
+/// For an entry as the source has it.
+fn isLater(e: Entry, occurrence: ?Date) bool {
+    const r = e.repeat orelse return false;
+    const first = r.next(e.start.date, e.start.date) orelse return false;
+    return !first.eql(occurrence orelse return false);
+}
+
 // Days
 
 /// Shows this day, if it is not shown yet. With seven days it is the week that it is in, see Calendar.first_day, and with "month"
@@ -617,6 +658,7 @@ pub fn show(p: *Planner, entry: usize) void {
 
 fn showOne(p: *Planner, entry: usize, occurrence: ?Date) Error!void {
     const first = try p.entryAt(entry) orelse return;
+    if (first.hidden) return;
     const day = occurrence orelse if (first.repeat) |r| r.next(first.start.date, p.first) else null;
     const e = (try p.entryOn(entry, day)).?;
     const span: Span = .of(e);
@@ -654,6 +696,7 @@ fn place(p: *Planner) Error!void {
     defer whole.deinit(app.gpa);
     for (0..n) |i| {
         const e = try p.entryAt(i) orelse break;
+        if (e.hidden) continue;
         const r = e.repeat orelse {
             try p.placeOne(&whole, i, null, .of(p.converted(e)), shortest);
             continue;
@@ -665,7 +708,11 @@ fn place(p: *Planner) Error!void {
         var from_day = Date.fromNumber(@intCast(start)) orelse continue;
         while (r.next(e.start.date, from_day)) |day| {
             if (p.first.number() + p.columnCount() + 2 <= day.number()) break;
+            const before = [_]usize{ p.pieces.items.len, whole.items.len };
             try p.placeOne(&whole, i, day, .of(p.converted(onDay(e, day))), shortest);
+            if (isLater(e, day)) for ([_][]Piece{ p.pieces.items[before[0]..], whole.items[before[1]..] }) |new| for (new) |*piece| {
+                piece.is_later = true;
+            };
             from_day = day.addDays(1) orelse break;
         }
     }
@@ -959,6 +1006,47 @@ pub fn occurrenceRect(p: *const Planner, entry: usize, day: Date) ?Rectangle {
     return if (p.isHidden(piece)) null else p.rectOf(piece);
 }
 
+/// The box of a task in the first part of it that is shown, in the widget now. Null if there is none, or no room for it.
+pub fn checkRect(p: *const Planner, entry: usize) Error!?Rectangle {
+    const piece = p.pieceOf(entry) orelse return null;
+    if (p.isHidden(piece)) return null;
+    return p.checkOf(piece, try p.entryAt(entry) orelse return null);
+}
+
+fn checkOf(p: *const Planner, piece: Piece, e: Entry) ?Rectangle {
+    if (e.check == null or !piece.starts) return null;
+    const r = p.rectOf(piece);
+    const side = @min(p.sizes.check, r.h - 2);
+    const x = if (p.kind == .agenda) p.sizes.side else 2 * p.sizes.pad;
+    if (side <= 0 or r.w < x + side) return null;
+    const top = if (p.kind == .agenda) r.y + @divTrunc(r.h - side, 2) else p.textTop(piece, r) + 1 + @divTrunc(p.sizes.line - side, 2);
+    return Widget.placedIn(.init(r.x + x, top, side, side), r);
+}
+
+/// If it begins above what is seen the text is where the rest of it begins.
+fn textTop(p: *const Planner, piece: Piece, r: Rectangle) i32 {
+    return if (piece.all_day) r.y else @max(r.y, @min(p.area.view.y, r.bottom() - 2 - p.sizes.line));
+}
+
+/// The one whose box is at the mouse, if the user can check it.
+fn checkAtMouse(p: *const Planner) Error!?Piece {
+    const s = p.source orelse return null;
+    if (s.vtable.check == null) return null;
+    const piece = p.pieceAt(app.current.x, app.current.y) orelse return null;
+    if (piece.is_later) return null;
+    const r = p.checkOf(piece, try p.entryAt(piece.entry) orelse return null) orelse return null;
+    // It is small, so beside it is near enough.
+    return if (Widget.eventInside(r.inset(-2))) piece else null;
+}
+
+fn drawCheck(p: *const Planner, c: *Canvas, r: Rectangle, piece: Piece, e: Entry) Error!void {
+    const saved = c.flags;
+    defer c.flags = saved;
+    const can = if (p.source) |s| s.vtable.check != null and !piece.is_later else false;
+    c.flags.inactive_r = !can or !p.group.widget.reallyActive();
+    try flitz.drawCheckMark(c, r, e.check.?);
+}
+
 fn pieceOn(p: *const Planner, entry: usize, occurrence: ?Date) ?Piece {
     for (p.pieces.items) |piece| if (piece.entry == entry and std.meta.eql(piece.occurrence, occurrence)) return piece;
     return null;
@@ -1039,6 +1127,7 @@ fn sizesNow(p: *const Planner) Error!Sizes {
         .side = if (p.kind == .month and !p.shows_weeks) 0 else @as(i32, @intFromFloat(@ceil(widest))) + 2 * pad,
         .hour = @max(1, p.hour_height orelse 3 * line),
         .row = line + 3,
+        .check = @min(line, @as(i32, @intFromFloat(size)) + 2),
         .number = @as(i32, @intFromFloat(@ceil(try app.fonts.width(font.bold(), size, "30")))) + 2 * pad,
     };
 }
@@ -1358,7 +1447,7 @@ fn canChange(p: *const Planner, entry: usize) Error!bool {
 
 /// If the mouse is at an end of an entry that can be moved.
 fn edgeAtMouse(p: *const Planner) Error!?enum { start, end } {
-    if (p.kind == .agenda) return null;
+    if (p.kind == .agenda or try p.checkAtMouse() != null) return null;
     const piece = p.pieceAt(app.current.x, app.current.y) orelse return null;
     const r = p.rectOf(piece);
     // The larger part of it stays for moving it.
@@ -1403,6 +1492,10 @@ fn pushed(p: *Planner) Error!void {
     if (!p.isCurrent(piece)) app.current.clicks = 0;
     p.push = .hold;
     if (try p.edgeAtMouse()) |edge| p.push = if (edge == .start) .hold_start else .hold_end;
+    if (try p.checkAtMouse() != null) {
+        p.push = .check;
+        app.current.clicks = 0;
+    }
     p.pushed_at -= Span.of(try p.entryOn(piece.entry, piece.occurrence) orelse return).start;
     p.select(piece);
 }
@@ -1560,6 +1653,14 @@ fn released(p: *Planner) Error!void {
         if (std.meta.eql(old, to) or !std.meta.eql(p.held, @as(?Span, old))) return;
         return p.changeTo(i, to);
     }
+    if (was == .check) {
+        app.current.is_click = false;
+        try p.layoutNow();
+        // As with a button, elsewhere it does nothing.
+        const piece = try p.checkAtMouse() orelse return;
+        if (p.isCurrent(piece)) _ = try p.checkCurrent();
+        return;
+    }
     if (was == .nothing or !app.current.is_click or app.current.clicks == 0) return;
     // Else a third click would be another double click.
     app.current.is_click = false;
@@ -1654,6 +1755,8 @@ fn timesText(buffer: *[30]u8, span: Span) []const u8 {
     var other: [11]u8 = undefined;
     const start = Moment.fromNumber(span.start) orelse return "";
     const end = Moment.fromNumber(span.end) orelse return "";
+    // Only when something is due.
+    if (span.start == span.end) return std.fmt.bufPrint(buffer, "{s}", .{start.time.write(&one, false)}) catch unreachable;
     return std.fmt.bufPrint(buffer, "{s} - {s}", .{ start.time.write(&one, false), end.time.write(&other, false) }) catch unreachable;
 }
 
@@ -1698,6 +1801,7 @@ fn handleKey(p: *Planner) Error!bool {
             return true;
         },
         .f2 => return if (p.current) |i| p.startRename(i) else false,
+        .space => return p.checkCurrent(),
         .delete => {
             try p.remove(p.current orelse return false);
             return true;
@@ -2006,8 +2110,11 @@ fn drawAgenda(p: *Planner, c: *Canvas, moment: Moment) Error!void {
         var buffer: [30]u8 = undefined;
         c.color = text_color.lerp(face, 0.3);
         try label_text.drawText(c, partText(&buffer, piece, e), Widget.placedIn(.init(r.x + 2 * pad, r.y, p.sizes.side - 2 * pad, r.h), r), sides);
-        c.color = text_color;
-        const place_ = Widget.placedIn(.init(r.x + p.sizes.side, r.y, r.w - p.sizes.side - pad, r.h), r);
+        c.color = if (e.check orelse false) text_color.lerp(face, 0.4) else text_color;
+        const box = p.checkOf(piece, e);
+        if (box) |b| try p.drawCheck(c, b, piece, e);
+        const before = p.sizes.side + if (box) |b| b.w + pad else 0;
+        const place_ = Widget.placedIn(.init(r.x + before, r.y, r.w - before - pad, r.h), r);
         if (0 < place_.w) {
             try c.pushClip(place_);
             defer c.popClip();
@@ -2227,12 +2334,15 @@ fn drawPiece(p: *Planner, c: *Canvas, piece: Piece, e: Entry, span: ?Span, is_fa
     if (piece.starts or !piece.all_day) c.fillRect(stripe);
     c.background = face;
     const ink = if (chosen) w.style.get(.selection_text_color).contrast(face) else w.style.get(.text_color).contrast(face);
-    c.color = if (is_faint or !w.reallyActive()) ink.lerp(face, 0.5) else ink;
+    const is_done = e.check orelse false;
+    c.color = if (is_faint or !w.reallyActive()) ink.lerp(face, 0.5) else if (is_done) ink.lerp(face, 0.4) else ink;
+    const box = if (span == null) p.checkOf(piece, e) else null;
+    if (box) |b| try p.drawCheck(c, b, piece, e);
+    const before = 2 * pad + if (box) |b| b.w + pad else 0;
     // As much as there is room for, without halves of lines.
-    // If it begins above what is seen the text is where the rest of it begins.
-    const top = if (piece.all_day) r.y else @max(r.y, @min(p.area.view.y, r.bottom() - 2 - p.sizes.line));
+    const top = p.textTop(piece, r);
     const lines = @max(1, @divTrunc(r.bottom() - top - 2, p.sizes.line));
-    var text = Widget.placedIn(.init(r.x + 2 * pad, top + 1, r.w - 2 * pad - 1, lines * p.sizes.line), r);
+    var text = Widget.placedIn(.init(r.x + before, top + 1, r.w - before - 1, lines * p.sizes.line), r);
     if (0 < text.w) {
         try c.pushClip(text);
         defer c.popClip();

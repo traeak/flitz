@@ -78,7 +78,7 @@ fn momentOf(d: i32, text: []const u8) calendar.Moment {
 
 const PlannerTest = struct {
     const Planner = calendar.Planner;
-    const Kept = struct { start: calendar.Moment, end: calendar.Moment, name: []const u8 = "", read_only: bool = false, all_day: bool = false, repeat: ?calendar.Repeat = null, zone: ?*const calendar.Zone = null, place: []const u8 = "", about: []const u8 = "", color: ?flitz.Color = null };
+    const Kept = struct { start: calendar.Moment, end: calendar.Moment, name: []const u8 = "", read_only: bool = false, all_day: bool = false, repeat: ?calendar.Repeat = null, zone: ?*const calendar.Zone = null, place: []const u8 = "", about: []const u8 = "", color: ?flitz.Color = null, check: ?bool = null, hidden: bool = false };
 
     s: Setup,
     window: *flitz.Window,
@@ -104,7 +104,20 @@ const PlannerTest = struct {
         const x = from(context);
         x.asked += 1;
         const k = x.list.items[i];
-        return .{ .start = k.start, .end = k.end, .name = k.name, .read_only = k.read_only, .all_day = k.all_day, .repeat = k.repeat, .zone = k.zone, .place = k.place, .about = k.about, .color = k.color };
+        return .{ .start = k.start, .end = k.end, .name = k.name, .read_only = k.read_only, .all_day = k.all_day, .repeat = k.repeat, .zone = k.zone, .place = k.place, .about = k.about, .color = k.color, .check = k.check, .hidden = k.hidden };
+    }
+    fn check(context: *anyopaque, i: usize, checked: bool) error{OutOfMemory}!?usize {
+        const x = from(context);
+        if (x.refuses) return null;
+        const k = &x.list.items[i];
+        if (k.repeat) |r| {
+            // It goes on to the next one.
+            const rest = r.rest(k.start.date, k.start.date.addDays(1).?).?;
+            k.start.date = rest.first;
+            k.end.date = rest.first;
+            k.repeat = rest.repeat;
+        } else k.check = checked;
+        return i;
     }
     fn add(context: *anyopaque, when: Planner.When) error{OutOfMemory}!?usize {
         const x = from(context);
@@ -158,7 +171,7 @@ const PlannerTest = struct {
         x.reasons.append(testing.allocator, x.p.reason) catch unreachable;
         x.seen_day = x.p.occurrence;
     }
-    const all: Planner.Source.VTable = .{ .count = count, .entry = entry, .add = add, .change = change, .remove = remove, .rename = rename };
+    const all: Planner.Source.VTable = .{ .count = count, .entry = entry, .add = add, .change = change, .remove = remove, .rename = rename, .check = check };
     const fixed_ones: Planner.Source.VTable = .{ .count = count, .entry = entry };
 
     /// The week from the 21st to the 27th of December 2026, with 40 pixels for an hour, from 8 o'clock on.
@@ -327,6 +340,133 @@ test "where the entries of a planner are" {
     p.showDay(day(2026, 12, 23));
     p.showDay(day(2026, 12, 25));
     try expectEqual(day(2026, 12, 23), p.first);
+}
+
+fn brightness(window: *flitz.Window, r: flitz.Rectangle) usize {
+    var sum: usize = 0;
+    for (0..@intCast(r.h)) |y| for (0..@intCast(r.w)) |x| {
+        const v: u32 = @bitCast(window.surface.at(@intCast(@as(usize, @intCast(r.x)) + x), @intCast(@as(usize, @intCast(r.y)) + y)));
+        sum += v & 0xff;
+    };
+    return sum;
+}
+
+test "tasks in a planner" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    const click = struct {
+        fn click(t: *PlannerTest, r: flitz.Rectangle) !void {
+            try mouse(&t.s, t.window, r.centerX(), r.centerY(), true);
+            try mouse(&t.s, t.window, r.centerX(), r.centerY(), false);
+        }
+    }.click;
+    try x.put(22, "10:30", 22, "10:30", "Call");
+    try x.put(21, "09:00", 21, "10:00", "Meeting");
+    try x.put(24, "00:00", 24, "00:00", "Water");
+    try x.put(23, "09:00", 23, "09:00", "Not now");
+    x.list.items[0].check = false;
+    x.list.items[0].read_only = true;
+    x.list.items[2].check = false;
+    x.list.items[2].all_day = true;
+    x.list.items[2].repeat = .{ .every = .day, .interval = 2 };
+    x.list.items[3].hidden = true;
+    for ([_]calendar.Planner.Kind{ .days, .month, .agenda }) |kind| {
+        p.kind = kind;
+        p.entriesChanged();
+        p.showDay(day(2026, 12, 21));
+        p.setCurrent(null);
+        x.list.items[0].check = false;
+        x.list.items[2].start.date = day(2026, 12, 24);
+        x.list.items[2].end.date = day(2026, 12, 24);
+        try app.check();
+        // Only tasks have a box, inside of what is drawn for them.
+        try expectEqual(null, try p.checkRect(1));
+        try expectEqual(null, try p.checkRect(3));
+        try expectEqual(null, p.entryRect(3));
+        const r = (try p.checkRect(0)).?;
+        try expectEqual(r, r.intersect(p.entryRect(0).?));
+        const before = brightness(x.window, r);
+        try click(&x, r);
+        try expectEqual(true, x.list.items[0].check.?);
+        try expectEqual(0, p.current.?);
+        try x.expectReasons(&.{ .selected, .checked });
+        try app.check();
+        try expect(brightness(x.window, r) < before);
+        // Clicking twice is not a double click, but turns it off and on again.
+        try click(&x, r);
+        try click(&x, r);
+        try expectEqual(true, x.list.items[0].check.?);
+        try x.expectReasons(&.{ .checked, .checked });
+        try x.key(.space, .{});
+        try expectEqual(false, x.list.items[0].check.?);
+        try x.expectReasons(&.{.checked});
+        // Not if the button goes up elsewhere, and this does not move it.
+        try x.drag(.{ r.centerX(), r.centerY() }, .{ r.centerX(), r.centerY() + 60 });
+        try expectEqual(false, x.list.items[0].check.?);
+        try expectEqual(momentOf(22, "10:30"), x.list.items[0].start);
+        // Nor if the program does not want it.
+        x.refuses = true;
+        try click(&x, r);
+        try expectEqual(false, x.list.items[0].check.?);
+        try x.expectReasons(&.{});
+        x.refuses = false;
+
+        // Of those that repeat only the first one can be checked. Here it is on another day then.
+        const later = p.occurrenceRect(2, day(2026, 12, 26)).?;
+        const first = p.occurrenceRect(2, day(2026, 12, 24)).?;
+        const box = (try p.checkRect(2)).?;
+        const beside = flitz.Rectangle.init(later.x + box.x - first.x, later.y + box.y - first.y, box.w, box.h);
+        try click(&x, beside);
+        try expectEqual(day(2026, 12, 26), p.occurrence.?);
+        try expectEqual(day(2026, 12, 24), x.list.items[2].start.date);
+        try x.expectReasons(&.{.selected});
+        // As anywhere else on it, a double click is for the program.
+        try click(&x, beside);
+        try x.expectReasons(&.{.activated});
+        try x.key(.space, .{});
+        try x.expectReasons(&.{});
+        try click(&x, box);
+        try app.check();
+        try expectEqual(day(2026, 12, 26), x.list.items[2].start.date);
+        try expectEqual(day(2026, 12, 26), p.occurrence.?);
+        try x.expectReasons(&.{ .selected, .checked });
+        // An appointment has none.
+        p.setCurrent(1);
+        try app.check();
+        try x.key(.space, .{});
+        try x.expectReasons(&.{});
+    }
+    // One that is hidden is on no day.
+    p.kind = .days;
+    p.entriesChanged();
+    p.showDay(day(2027, 3, 1));
+    p.show(3);
+    try expectEqual(day(2027, 3, 1), p.first);
+    // From right to left the box is at the right.
+    p.showDay(day(2026, 12, 21));
+    app.setRightToLeft(true);
+    defer app.setRightToLeft(false);
+    try app.check();
+    try expect(p.entryRect(0).?.centerX() < (try p.checkRect(0)).?.x);
+    try click(&x, (try p.checkRect(0)).?);
+    try expectEqual(true, x.list.items[0].check.?);
+    // There is only one time in the tooltip.
+    const saved = flitz.Tooltip.delay;
+    defer flitz.Tooltip.delay = saved;
+    flitz.Tooltip.delay = 0;
+    const r = p.entryRect(0).?;
+    try moveTo(&x.s, x.window, r.centerX(), r.centerY());
+    try app.wait(1);
+    try expectText("Call\n10:30", tipText().?);
+    // Without a function for it the box only shows what it is.
+    p.setSource(.{ .context = &x, .vtable = &PlannerTest.fixed_ones });
+    try app.check();
+    x.reasons.clearRetainingCapacity();
+    try click(&x, (try p.checkRect(0)).?);
+    try x.expectReasons(&.{.selected});
+    try expectEqual(true, x.list.items[0].check.?);
 }
 
 test "moving and adding with the mouse in a planner" {
@@ -2972,12 +3112,12 @@ test "reminders of tasks" {
     const due = momentOf(24, "10:00");
     var both: calendar.ics.Task = .{ .start = nine, .due = due, .reminders = &.{30} };
     const tokyo: calendar.Zone = .fixed("Tokyo", 9 * 60);
-    try x.put(both.reminderEntry(null));
-    try x.put((calendar.ics.Task{ .start = nine, .reminders = &.{30} }).reminderEntry(null));
-    try x.put((calendar.ics.Task{ .due = momentOf(24, "00:00"), .all_day = true, .zone = &tokyo, .reminders = &.{-540} }).reminderEntry(null));
+    try x.put(both.entry(null));
+    try x.put((calendar.ics.Task{ .start = nine, .reminders = &.{30} }).entry(null));
+    try x.put((calendar.ics.Task{ .due = momentOf(24, "00:00"), .all_day = true, .zone = &tokyo, .reminders = &.{-540} }).entry(null));
     // Without any date there is nothing to count from.
-    try x.put((calendar.ics.Task{ .reminders = &.{30} }).reminderEntry(.{ .at = nine }));
-    try x.put((calendar.ics.Task{ .due = calendar.Zone.user.convert(nine, &tokyo), .zone = &tokyo, .state = .started, .reminders = &.{10} }).reminderEntry(null));
+    try x.put((calendar.ics.Task{ .reminders = &.{30} }).entry(.{ .at = nine }));
+    try x.put((calendar.ics.Task{ .due = calendar.Zone.user.convert(nine, &tokyo), .zone = &tokyo, .state = .started, .reminders = &.{10} }).entry(null));
     // An appointment in the same source.
     try x.put(.{ .start = nine, .end = due, .reminders = &.{5} });
     try x.at(momentOf(23, "08:29"), &.{});
@@ -2989,17 +3129,28 @@ test "reminders of tasks" {
     try expectEqual(null, x.r.next);
 
     // If it repeats the next one is told although this one is not done.
-    x.list.items[0] = (calendar.ics.Task{ .due = nine, .reminders = &.{30}, .repeat = .{ .every = .day } }).reminderEntry(null);
+    x.list.items[0] = (calendar.ics.Task{ .due = nine, .reminders = &.{30}, .repeat = .{ .every = .day } }).entry(null);
     try x.at(momentOf(25, "08:30"), &.{.{ .entry = 0, .minutes = 30, .start = momentOf(25, "09:00") }});
     // But not if its rule is for the start on another day.
-    try expectEqual(null, (calendar.ics.Task{ .start = nine, .due = due, .repeat = .{ .every = .day } }).reminderEntry(null).repeat);
+    try expectEqual(null, (calendar.ics.Task{ .start = nine, .due = due, .repeat = .{ .every = .day } }).entry(null).repeat);
     x.r.told = calendar.Zone.user.toUtc(momentOf(24, "09:30"));
+
+    // In a planner it has a box, unless it is not there at all.
+    const Entry = calendar.Planner.Entry;
+    for ([_]Entry{
+        both.entry(null),
+        (calendar.ics.Task{ .due = due, .state = .done }).entry(null),
+        (calendar.ics.Task{ .start = nine, .state = .canceled }).entry(null),
+        (calendar.ics.Task{}).entry(null),
+    }, [_]bool{ false, true, false, false }, [_]bool{ false, false, true, true }) |e, check, hidden| {
+        try expect(e.check.? == check and e.hidden == hidden and e.read_only);
+    }
 
     // What was put off is not told either when it is done meanwhile.
     const again: calendar.Planner.Again = .{ .at = calendar.Zone.user.toUtc(momentOf(24, "09:40")).? };
     for ([_]calendar.ics.Task.State{ .done, .canceled, .started, .open }) |state| {
         both.state = state;
-        x.list.items[0] = both.reminderEntry(again);
+        x.list.items[0] = both.entry(again);
         x.r.told = calendar.Zone.user.toUtc(momentOf(24, "09:20"));
         const is_told = state == .started or state == .open;
         try x.at(momentOf(24, "09:35"), if (is_told) &.{.{ .entry = 0, .minutes = 30, .start = due }} else &.{});

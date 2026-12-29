@@ -6,7 +6,8 @@
 //! A week with appointments. Drag over an empty place to add one, drag one to move it, and drag its edges to make it longer
 //! or shorter. The row above the hours is for whole days, and things can be dragged there and back. A double click
 //! opens a form for all of it, F2 changes only the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. Below the calendar are tasks: type a new one,
-//! check those that are done, and change all else with the button behind them. It reads and writes the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
+//! check those that are done, and change all else with the button behind them. Those with a date are in the planner, too, with a box to check
+//! and the same form after a double click. It reads and writes the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
 //! a minute, and says it again five minutes later if the user wants that.
 
 const std = @import("std");
@@ -89,11 +90,20 @@ const Plan = struct {
     fn from(context: *anyopaque) *Plan {
         return @ptrCast(@alignCast(context));
     }
+    /// The appointments, and then the tasks. The planner and the reminders have the same numbers.
     fn count(context: *anyopaque) usize {
-        return from(context).list.items.len;
+        const p = from(context);
+        return p.list.items.len + p.tasks.items.len;
+    }
+    /// Null for an appointment.
+    fn todoAt(p: *const Plan, i: usize) ?*Todo {
+        const n = p.list.items.len;
+        return if (i < n) null else &p.tasks.items[i - n];
     }
     fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!Planner.Entry {
-        const a = from(context).list.items[i];
+        const p = from(context);
+        if (p.todoAt(i)) |todo| return todo.task.entry(todo.again);
+        const a = p.list.items[i];
         const e = a.event;
         return .{ .start = e.start, .end = e.end, .name = e.name, .color = e.color orelse a.color, .all_day = e.all_day, .repeat = e.repeat, .zone = e.zone, .place = e.place, .about = e.about, .reminders = e.reminders, .again = a.again };
     }
@@ -184,7 +194,14 @@ const Plan = struct {
         p.list.items[i].event.name = try p.arena.dupe(u8, text);
         return true;
     }
-    const vtable: Planner.Source.VTable = .{ .count = count, .entry = entry, .add = add, .change = change, .remove = remove, .rename = rename };
+    fn check(context: *anyopaque, i: usize, checked: bool) error{OutOfMemory}!?usize {
+        const p = from(context);
+        p.setDone(p.todoAt(i) orelse return null, checked);
+        p.task_list.rowsChanged();
+        return i;
+    }
+    /// Tasks are read only, so all but the check is for appointments.
+    const vtable: Planner.Source.VTable = .{ .count = count, .entry = entry, .add = add, .change = change, .remove = remove, .rename = rename, .check = check };
 
     /// So many days after the first one that is shown.
     fn put(p: *Plan, day: i32, from_hour: u32, from_minute: u32, minutes: i64, name: []const u8, color: usize) !void {
@@ -234,12 +251,16 @@ const Plan = struct {
     fn taskDone(w: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
         const todo = &p.tasks.items[p.task_list.find(w).?.path()[0]];
-        if (w.flags.state) {
-            // One that repeats goes on to its next day, and stays open. Days that were missed are left out.
-            if (todo.task.finish(app.io, Moment.now().date)) p.task_list.rowsChanged();
-            todo.again = null;
-        } else todo.task.setDone(app.io, false);
-        p.reminders.entriesChanged() catch |err| app.fail(err);
+        p.setDone(todo, w.flags.state);
+        if (todo.task.state != .done) p.task_list.rowsChanged();
+        p.planner.entriesChanged();
+        p.update() catch |err| app.fail(err);
+    }
+    fn setDone(_: *Plan, todo: *Todo, done: bool) void {
+        if (!done) return todo.task.setDone(app.io, false);
+        // One that repeats goes on to its next day, and stays open. Days that were missed are left out.
+        _ = todo.task.finish(app.io, Moment.now().date);
+        todo.again = null;
     }
     fn taskChosen(w: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
@@ -248,11 +269,15 @@ const Plan = struct {
     fn editTask(p: *Plan, i: usize) !void {
         switch (try calendar.TaskForm.ask(p.arena, "Task", p.tasks.items[i].task, p.zones, .{ .can_remove = true })) {
             .canceled => return,
-            .remove => _ = p.tasks.orderedRemove(i),
+            .remove => {
+                // The others get other numbers.
+                if (p.planner.current) |now| if (p.todoAt(now) != null) p.planner.setCurrent(null);
+                _ = p.tasks.orderedRemove(i);
+            },
             .done => |new| p.tasks.items[i].task = new,
         }
         p.sortTasks();
-        try p.reminders.entriesChanged();
+        try p.update();
     }
     fn taskTyped(_: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
@@ -268,6 +293,12 @@ const Plan = struct {
     }
     /// Those that are due first are at the top, and those that are done at the end. Not after each click, as they would jump away then.
     fn sortTasks(p: *Plan) void {
+        // The one that is chosen in the planner stays that.
+        const current: ?Told.Key = if (p.planner.current) |i| (if (p.todoAt(i) != null) p.keyOf(i) else null) else null;
+        defer {
+            if (current) |key| p.planner.setCurrent(p.find(key));
+            p.planner.entriesChanged();
+        }
         std.mem.sort(Todo, p.tasks.items, {}, struct {
             fn isBefore(_: void, x: Todo, y: Todo) bool {
                 const a = x.task;
@@ -307,6 +338,7 @@ const Plan = struct {
             error.OutOfMemory => return error.OutOfMemory,
             error.NotACalendar => return flitz.dialog.alert("{s} is no calendar.", .{result.path()}),
         };
+        p.planner.setCurrent(null);
         // Those that are here already are replaced.
         var new: std.StringHashMapUnmanaged(void) = .empty;
         for (file.events) |e| if (0 < e.uid.len) try new.put(p.arena, e.uid, {});
@@ -369,7 +401,9 @@ const Plan = struct {
 
     fn planned(_: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
-        if (p.planner.reason == .activated) if (p.planner.current) |i| p.edit(i) catch |err| app.fail(err);
+        if (p.planner.reason == .activated) if (p.planner.current) |i| {
+            (if (p.todoAt(i) != null) p.editTask(i - p.list.items.len) else p.edit(i)) catch |err| app.fail(err);
+        };
         if (p.planner.reason == .day) {
             p.days.setValue(0);
             p.showDays(p.planner.chosen_day.?);
@@ -429,31 +463,12 @@ const Plan = struct {
         p.update() catch |err| app.fail(err);
     }
 
-    /// Something begins soon. Usually this is only one.
-    /// The appointments, and then the tasks.
-    fn remindCount(context: *anyopaque) usize {
-        const p = from(context);
-        return p.list.items.len + p.tasks.items.len;
-    }
-    fn remindEntry(context: *anyopaque, i: usize) error{OutOfMemory}!Planner.Entry {
-        const p = from(context);
-        const n = p.list.items.len;
-        if (i < n) return entry(context, i);
-        const todo = p.tasks.items[i - n];
-        return todo.task.reminderEntry(todo.again);
-    }
-    const remind_vtable: Planner.Source.VTable = .{ .count = remindCount, .entry = remindEntry };
-
-    /// With the numbers of that source.
     fn keyOf(p: *const Plan, i: usize) Told.Key {
-        const n = p.list.items.len;
-        if (n <= i) {
-            const t = p.tasks.items[i - n].task;
-            return .{ .uid = t.uid, .is_task = true, .other = t.other };
-        }
+        if (p.todoAt(i)) |todo| return .{ .uid = todo.task.uid, .is_task = true, .other = todo.task.other };
         const e = p.list.items[i].event;
         return .{ .uid = e.uid, .is_task = false, .occurrence = e.occurrence };
     }
+    /// Something begins soon. Usually this is only one.
     fn remind(context: ?*anyopaque, due: []const calendar.Reminders.Due) void {
         from(context.?).tell(due) catch |err| app.fail(err);
     }
@@ -471,13 +486,13 @@ const Plan = struct {
         var text: std.Io.Writer.Allocating = .init(app.gpa);
         defer text.deinit();
         for (p.told.items) |t| {
-            const i = p.find(t) orelse continue;
-            const e = try remindEntry(p, i);
+            const i = p.find(t.of) orelse continue;
+            const e = try entry(p, i);
             const start = t.due.start;
             var date: [10]u8 = undefined;
             var time: [11]u8 = undefined;
             const separator = if (text.written().len == 0) "" else "; ";
-            const what = if (t.of.is_task and p.tasks.items[i - p.list.items.len].task.due != null) ", due" else ":";
+            const what = if (t.of.is_task and p.todoAt(i).?.task.due != null) ", due" else ":";
             text.writer.print("{s}{s}{s} {s}", .{ separator, e.name, what, start.date.write(&date) }) catch return error.OutOfMemory;
             if (!t.due.all_day) text.writer.print(" {s}", .{start.time.write(&time, false)}) catch return error.OutOfMemory;
             if (0 < e.place.len) text.writer.print(", {s}", .{e.place}) catch return error.OutOfMemory;
@@ -485,9 +500,9 @@ const Plan = struct {
         try p.message.open(text.written(), .{ .buttons = &.{ "Sho&w", "&Again in 5 minutes" } });
     }
     /// It may be gone, or in another place in the list.
-    fn find(p: *const Plan, t: Told) ?usize {
+    fn find(p: *const Plan, key: Told.Key) ?usize {
         return for (0..p.list.items.len + p.tasks.items.len) |i| {
-            if (t.of.eql(p.keyOf(i))) break i;
+            if (key.eql(p.keyOf(i))) break i;
         } else null;
     }
     fn messageClosed(_: *flitz.Widget, data: ?*anyopaque) void {
@@ -496,22 +511,22 @@ const Plan = struct {
         if (chosen == 0) {
             // The last one, as only one can be selected.
             const last = p.told.items[p.told.items.len - 1];
-            if (p.find(last)) |i| if (last.of.is_task) {
-                const row_of: flitz.Browser.Mark = .init(&.{@intCast(i - p.list.items.len)});
-                _ = p.task_list.selectOnly(row_of) catch |err| return app.fail(err);
-                p.task_list.reveal(row_of) catch |err| return app.fail(err);
-            } else {
+            if (p.find(last.of)) |i| {
+                if (last.of.is_task) {
+                    const row_of: flitz.Browser.Mark = .init(&.{@intCast(i - p.list.items.len)});
+                    _ = p.task_list.selectOnly(row_of) catch |err| return app.fail(err);
+                    p.task_list.reveal(row_of) catch |err| return app.fail(err);
+                }
                 p.showDays(last.due.start.date);
                 p.planner.setCurrent(i);
                 p.planner.show(i);
-            };
+            }
         } else for (p.told.items) |t| {
             const again = p.reminders.again(t.due, 5);
-            const n = p.list.items.len;
-            if (p.find(t)) |i| if (i < n) {
-                p.list.items[i].again = again;
+            if (p.find(t.of)) |i| if (p.todoAt(i)) |todo| {
+                todo.again = again;
             } else {
-                p.tasks.items[i - n].again = again;
+                p.list.items[i].again = again;
             };
         }
         // The reminders get to know it here, too.
@@ -541,6 +556,8 @@ const Plan = struct {
     fn repeatChosen(_: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
         const i = p.planner.current orelse return;
+        // That of a task is in its form.
+        if (p.todoAt(i) != null) return;
         p.list.items[i].event.repeat = p.repeats.value();
         p.planner.entriesChanged();
         p.update() catch |err| app.fail(err);
@@ -579,6 +596,21 @@ const Plan = struct {
             p.repeats.group.widget.deactivate();
             return p.about.setText("");
         };
+        if (p.todoAt(i)) |todo| {
+            try p.repeats.setValue(null);
+            p.repeats.group.widget.deactivate();
+            const e = todo.task.entry(null);
+            var at = e.start;
+            if (p.planner.occurrence) |day| at.date = day;
+            if (e.zone) |zone| if (!e.all_day) {
+                at = zone.convert(at, p.planner.shownZone()) orelse at;
+            };
+            var date: [10]u8 = undefined;
+            var time: [11]u8 = undefined;
+            return p.about.setText(std.fmt.bufPrint(&buffer, "{s} {s} {s}", .{
+                if (todo.task.due == null) "From" else "Due", at.date.write(&date), if (e.all_day) "" else at.time.write(&time, false),
+            }) catch "");
+        }
         var a = p.list.items[i].event;
         if (p.planner.occurrence) |day| {
             a.end.date = a.end.date.addDays(day.number() - a.start.date.number()) orelse return;
@@ -714,7 +746,7 @@ pub fn main(process: std.process.Init) !void {
             t.task.reminders = &.{15};
         };
         plan.sortTasks();
-        try plan.reminders.setSource(.{ .context = &plan, .vtable = &Plan.remind_vtable });
+        try plan.reminders.setSource(.{ .context = &plan, .vtable = &Plan.vtable });
     }
     plan.planner.all_day_row = true;
     plan.planner.setSource(.{ .context = &plan, .vtable = &Plan.vtable });

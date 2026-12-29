@@ -10,7 +10,7 @@
 //!     defer reminders.deinit();
 //!     try reminders.setSource(source);
 //!
-//! Tasks can be in the source, too, see ics.Task.reminderEntry().
+//! Tasks can be in the source, too, see ics.Task.entry().
 //!
 //! It only works while the program runs, but it can catch up, see toldUntil().
 

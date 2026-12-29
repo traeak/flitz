@@ -119,6 +119,7 @@ pub const Item = @import("items.zig").Item;
 pub const Submenu = @import("items.zig").Submenu;
 pub const Divider = @import("items.zig").Divider;
 pub const drawArrow = @import("items.zig").drawArrow;
+pub const drawCheckMark = @import("items.zig").drawCheckMark;
 
 pub const Style = @import("Style.zig");
 pub const Theme = @import("Theme.zig");
