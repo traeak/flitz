@@ -120,6 +120,9 @@ var drag: ?Drag = null;
 var drop_target: ?*Widget = null;
 /// The innermost one so far.
 var drop_found: ?*Widget = null;
+/// If it is not the widget itself that takes it, but its "dropping".
+var target_drops = false;
+var found_drops = false;
 
 /// What the user is composing, and for which widget.
 var composed: platform.Composed = .{};
@@ -1333,8 +1336,23 @@ pub fn dragOver(window: *Window, x: i32, y: i32, dragged: event.Dragged) bool {
 pub fn dragLeave() void {
     const old = drop_target orelse return;
     drop_target = null;
-    _ = old.handle(.dnd_leave);
+    leftBy(old, target_drops);
 }
+
+fn leftBy(w: *Widget, drops: bool) void {
+    if (drops) w.redraw() else _ = w.handle(.dnd_leave);
+}
+
+/// Something is over this widget that its "dropping" would take.
+pub fn isOverDropping(w: *const Widget) bool {
+    return drop_target == w and target_drops;
+}
+
+/// It has just been dropped, and offer() has found out who takes it.
+pub fn dropsInto(w: *const Widget) bool {
+    return dropping_into == w;
+}
+var dropping_into: ?*const Widget = null;
 
 /// Nothing can be dropped on this widget and what is in it any more.
 pub fn leaveDropTarget(w: *Widget) void {
@@ -1352,8 +1370,10 @@ pub fn dropped(window: *Window, x: i32, y: i32, what: Dropped) bool {
 
 /// Widget.send() calls this for those that would take it, from the inside to the
 /// outside.
-pub fn foundDropTarget(w: *Widget) void {
-    if (drop_found == null) drop_found = w;
+pub fn foundDropTarget(w: *Widget, drops: bool) void {
+    if (drop_found != null) return;
+    drop_found = w;
+    found_drops = drops;
 }
 
 fn offer(window: *Window, x: i32, y: i32, dragged: event.Dragged, source: ?*Widget) bool {
@@ -1373,11 +1393,14 @@ fn offer(window: *Window, x: i32, y: i32, dragged: event.Dragged, source: ?*Widg
     // answered first.
     if (!grabbed and to.topWindow() == window) _ = to.send(.dnd_drag);
     const old = drop_target;
+    const old_drops = target_drops;
     drop_target = drop_found;
+    target_drops = drop_found != null and found_drops;
     drop_found = null;
-    if (old != drop_target) if (old) |w| {
-        _ = w.handle(.dnd_leave);
-    };
+    if (old != drop_target or old_drops != target_drops) {
+        if (target_drops) drop_target.?.redraw();
+        if (old) |w| leftBy(w, old_drops);
+    }
     return drop_target != null;
 }
 
@@ -1385,11 +1408,14 @@ fn give(window: *Window, x: i32, y: i32, what: Dropped, source: ?*Widget) bool {
     if (!offer(window, x, y, kindOf(what), source)) return false;
     const target = drop_target orelse return false;
     drop_target = null;
+    if (target_drops) target.redraw();
+    dropping_into = if (target_drops) target else null;
+    defer dropping_into = null;
     const joined: ?[]const u8 = switch (what) {
         .text => null,
         .files => |paths| std.mem.join(gpa, "\n", paths) catch |err| {
             fail(err);
-            _ = target.handle(.dnd_leave);
+            leftBy(target, target_drops);
             return false;
         },
     };

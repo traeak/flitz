@@ -151,6 +151,18 @@ pub const Task = struct {
         return true;
     }
 
+    /// It only has to be done some time, and is not in a planner any more, such as after the user has dragged it to a list. So it does not
+    /// repeat, and has no reminders.
+    pub fn removeDate(t: *Task) void {
+        t.start = null;
+        t.due = null;
+        t.all_day = false;
+        t.zone = null;
+        t.zone_name = "";
+        t.repeat = null;
+        t.reminders = &.{};
+    }
+
     /// Without the one of this day, which is over or a task of its own now. If that is the first one it goes on to the next. Null if no
     /// other is left. The days that are left out are allocated.
     pub fn without(t: Task, arena: Allocator, day: Date) error{OutOfMemory}!?Task {
@@ -2747,6 +2759,16 @@ test "moving a task" {
     t = .{ .start = nine, .due = testMoment("2026-12-31 01:00"), .repeat = .{ .every = .week, .weekdays = .initOne(.wednesday) } };
     try expect(try t.moveTo(arena, at("2026-12-31 20:00", false, null)));
     try testing.expectEqualDeep(Task{ .start = testMoment("2026-12-31 04:00"), .due = testMoment("2026-12-31 20:00"), .repeat = .{ .every = .week, .weekdays = .initOne(.thursday) } }, t);
+}
+
+test "taking the date from a task" {
+    var t: Task = .{ .uid = "a", .name = "Water", .place = "Here", .state = .started, .percent = 40, .start = testMoment("2026-12-30 09:00"), .due = testMoment("2026-12-31 09:00"), .zone = &Zone.utc, .zone_name = "UTC", .reminders = &.{10}, .repeat = .{ .every = .day } };
+    t.removeDate();
+    try testing.expectEqualDeep(Task{ .uid = "a", .name = "Water", .place = "Here", .state = .started, .percent = 40 }, t);
+    try expect(t.entry(null).hidden);
+    t = .{ .due = testMoment("2026-12-31 00:00"), .all_day = true };
+    t.removeDate();
+    try testing.expectEqualDeep(Task{}, t);
 }
 
 test "leaving out one day of a task" {

@@ -8,7 +8,7 @@
 //! opens a form for all of it, F2 changes only the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. Below the calendar are tasks: type a new one,
 //! check those that are done, and change all else with the button behind them. Those with a date are in the planner, too, with a box to check
 //! and the same form after a double click, and can be dragged like the appointments. A task can also be dragged from
-//! the list into the planner, such as to give it a date. It reads and writes the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
+//! the list into the planner, such as to give it a date, and back, which takes the date away. It reads and writes the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
 //! a minute, and says it again five minutes later if the user wants that.
 
 const std = @import("std");
@@ -79,8 +79,9 @@ const Plan = struct {
     tasks: std.ArrayList(Todo) = .empty,
     task_list: *flitz.Browser,
     new_task: *flitz.Input,
-    /// The task that was dragged last from the list.
+    /// The task that was dragged last from the list or the planner, and from which day if it repeats.
     carried: ?Told.Key = null,
+    carried_day: ?Date = null,
     /// The rows are widgets of their own, so this only says that they are not hidden.
     task_item: *flitz.Widget,
     message: *flitz.MessageBar,
@@ -163,13 +164,7 @@ const Plan = struct {
         if (when.occurrence) |day| switch (which("Change", t.name)) {
             .none => return null,
             .one => {
-                // A task of its own from now on.
-                var new = p.tasks.items[i];
-                new.task.repeat = null;
-                if (new.task.repeats_more) new.task.other = "";
-                new.task.repeats_more = false;
-                new.task.uid = try p.arena.dupe(u8, &calendar.ics.newUid(app.io));
-                new.again = null;
+                var new = try p.splitOff(p.tasks.items[i]);
                 var here = when;
                 here.occurrence = null;
                 if (!try new.task.moveTo(p.arena, here)) return null;
@@ -187,6 +182,16 @@ const Plan = struct {
         const now = p.find(key);
         if (now) |k| p.chooseTask(k - p.list.items.len);
         return now;
+    }
+    /// One of those that repeat is a task of its own from now on.
+    fn splitOff(p: *Plan, todo: Todo) error{OutOfMemory}!Todo {
+        var new = todo;
+        new.task.repeat = null;
+        if (new.task.repeats_more) new.task.other = "";
+        new.task.repeats_more = false;
+        new.task.uid = try p.arena.dupe(u8, &calendar.ics.newUid(app.io));
+        new.again = null;
+        return new;
     }
     /// In the list.
     fn chooseTask(p: *Plan, i: usize) void {
@@ -209,6 +214,42 @@ const Plan = struct {
         const p = from(context);
         if (app.current.dragged_from != &p.task_list.group.widget) return null;
         return p.find(p.carried orelse return null);
+    }
+    /// Out of the planner, such as back to the list. Only tasks, as appointments always have a date.
+    fn startDragOut(context: *anyopaque, planner: *Planner) app.Error!bool {
+        const p = from(context);
+        const i = planner.current orelse return false;
+        const todo = p.todoAt(i) orelse return false;
+        p.carried = p.keyOf(i);
+        p.carried_day = planner.occurrence;
+        try app.startDrag(&planner.group.widget, if (todo.task.name.len == 0) "Task" else todo.task.name);
+        return true;
+    }
+    fn acceptsTask(context: ?*anyopaque, _: *flitz.Widget) bool {
+        const p = from(context.?);
+        return app.current.dragged_from == &p.planner.group.widget and p.carried != null;
+    }
+    /// It has no date any more.
+    fn dropTask(context: ?*anyopaque, _: *flitz.Widget) app.Error!void {
+        const p = from(context.?);
+        const at = p.find(p.carried orelse return) orelse return;
+        const i = at - p.list.items.len;
+        var key = p.carried.?;
+        if (p.carried_day) |day| switch (which("Take the date from", p.tasks.items[i].task.name)) {
+            .none => return,
+            .one => {
+                var new = try p.splitOff(p.tasks.items[i]);
+                new.task.removeDate();
+                try p.leaveOutTask(i, day);
+                try p.tasks.append(p.arena, new);
+                key = .{ .uid = new.task.uid, .is_task = true, .other = new.task.other };
+            },
+            .all => p.tasks.items[i].task.removeDate(),
+        } else p.tasks.items[i].task.removeDate();
+        p.planner.setCurrent(null);
+        p.sortTasks();
+        if (p.find(key)) |k| p.chooseTask(k - p.list.items.len);
+        try p.update();
     }
     /// All of it if no other day is left.
     fn leaveOutTask(p: *Plan, i: usize, day: Date) error{OutOfMemory}!void {
@@ -761,6 +802,8 @@ pub fn main(process: std.process.Init) !void {
     plan.task_list.group.widget.flags.align_left = true;
     plan.task_list.rows = 6;
     plan.task_list.dragging = .{ .context = &plan, .start = Plan.startDrag };
+    plan.task_list.group.widget.dropping = .{ .context = &plan, .accepts = Plan.acceptsTask, .drop = Plan.dropTask };
+    plan.planner.dragging = .{ .context = &plan, .start = Plan.startDragOut };
     plan.task_list.group.widget.setCallback(Plan.listChosen, &plan);
     plan.new_task.widget.tooltip = "Type a new task, and press enter.";
     plan.new_task.widget.when = .{ .enter_key = true };

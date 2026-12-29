@@ -6,7 +6,7 @@
 //! One or more days beside each other with the hours down the side, and what is to happen in them. It asks the program for
 //! the entries. The user drags over an empty place to add one, drags one to move it, and drags its upper or lower edge to
 //! make it longer or shorter, if the source can do that. Held at a side it goes to other days. What is dragged from other widgets can
-//! be dropped here, too. FLTK 2 has no such widget.
+//! be dropped here, too, and an entry elsewhere. FLTK 2 has no such widget.
 //!
 //! An entry may go over midnight, and is then seen in both days. Those at the same time are beside each other. Entries for whole
 //! days are in rows of their own above the hours. One that repeats is seen on all days on which it happens.
@@ -135,6 +135,15 @@ pub const Source = struct {
         /// is dropped. This is asked again for every movement, and at the end, so it must not change anything.
         dragged: ?*const fn (*anyopaque) Error!?usize = null,
     };
+};
+
+/// For entries that can be dragged to other widgets and programs.
+pub const Dragging = struct {
+    context: *anyopaque,
+    /// The user has dragged the current entry out of the planner. Calls app.startDrag or app.startDragFiles with the widget of the planner.
+    /// False if this one stays here. If the user comes back with it, it is moved as if it had not been outside. So it is only the sides inside of
+    /// the planner that turn the page then.
+    start: *const fn (*anyopaque, *Planner) app.Error!bool,
 };
 
 pub const Reason = enum {
@@ -281,6 +290,8 @@ const Push = enum {
     new,
     /// Something from elsewhere, see "arriving".
     drop,
+    /// The current one is outside, see "dragging".
+    away,
     /// After the escape key.
     stopped,
 
@@ -295,6 +306,8 @@ const Push = enum {
 group: Group,
 /// Change it with setSource().
 source: ?Source = null,
+/// Also needs a "change" in the source.
+dragging: ?Dragging = null,
 /// The first day that is shown. Change it with showDay() or turn().
 first: Date,
 /// How many days are shown. Call group.widget.relayout() after setting this and the next ones.
@@ -424,7 +437,7 @@ pub fn setSource(p: *Planner, source: ?Source) void {
 /// now set "current", too. This ends the dragging, unless it is for Reason.turned.
 pub fn entriesChanged(p: *Planner) void {
     // What comes from elsewhere is not one of these.
-    if (p.push.isMoving() and p.push != .drop and turning != p) p.stopMoving();
+    if ((p.push == .away or p.push.isMoving() and p.push != .drop) and turning != p) p.stopMoving();
     p.placed = null;
     p.group.widget.relayout();
     p.group.widget.redraw();
@@ -490,7 +503,7 @@ fn currentEntry(p: *const Planner) Error!?Entry {
 pub fn setCurrent(p: *Planner, entry: ?usize) void {
     if (p.current == entry) return;
     // Else another one than before would move.
-    if (p.push.isMoving() and p.push != .drop) p.stopMoving();
+    if (p.push == .away or p.push.isMoving() and p.push != .drop) p.stopMoving();
     p.current = entry;
     p.occurrence = null;
     // This finds the day.
@@ -1365,6 +1378,8 @@ fn handleEvent(p: *Planner, e: Event) Error!bool {
         .dnd_drag => return if (p.editorAtMouse()) |i| i.send(e) else p.arrive(),
         .dnd_leave => {
             p.depart();
+            // The one that was outside already.
+            if (p.push == .move) p.goAway();
             return true;
         },
         .dnd_drop => return p.receive(),
@@ -1544,11 +1559,49 @@ fn dragged(p: *Planner) Error!void {
         Tooltip.exit();
         p.pointAt(if (to == .move) .move else if (p.pushed_row) .we else .ns);
     }
+    if (p.push == .move and !Widget.eventInside(.sized(p.group.widget.rect.w, p.group.widget.rect.h)) and p.dragOut()) return;
     try p.moveOn();
+}
+
+/// If the program began to drag it elsewhere. Then do nothing after it.
+fn dragOut(p: *Planner) bool {
+    const d = p.dragging orelse return false;
+    const offered = p.offered;
+    // This may already offer it to other widgets.
+    p.goAway();
+    p.pointAt(null);
+    const began = d.start(d.context, p) catch |err| failed: {
+        app.fail(err);
+        break :failed false;
+    };
+    if (began) return true;
+    // The program may have changed something.
+    if (p.push != .away) return true;
+    p.push = .move;
+    p.offered = offered;
+    p.pointAt(.move);
+    return false;
+}
+
+fn goAway(p: *Planner) void {
+    p.push = .away;
+    p.offered = null;
+    p.waited = 0;
+    p.group.widget.redraw();
+}
+
+/// If it is the one that was dragged out. There is no release then, but a drop.
+fn isBack(p: *const Planner) bool {
+    return app.current.dragged_from == &p.group.widget;
 }
 
 /// Something from elsewhere is over the planner. False if it cannot be dropped here.
 fn arrive(p: *Planner) Error!bool {
+    if (p.isBack()) {
+        if (p.push == .away) p.push = .move;
+        try p.moveOn();
+        return p.offered != null;
+    }
     const i = try p.entryFromElsewhere() orelse {
         p.depart();
         return false;
@@ -1606,6 +1659,11 @@ fn placeFor(p: *const Planner, e: Entry) ?Span {
 
 /// It is dropped. This may call back, so do nothing after it.
 fn receive(p: *Planner) Error!bool {
+    if (p.isBack()) {
+        const has_place = p.offered != null;
+        try p.released();
+        return has_place;
+    }
     const to = p.offered;
     p.depart();
     const span = to orelse return false;

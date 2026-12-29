@@ -512,6 +512,98 @@ test "a row that is dragged with a callback at the release" {
     try expectEqual(2, shared.calls);
 }
 
+test "dropping something on a widget of another kind" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
+    defer window.destroy();
+    const field: *flitz.Input = try .create(&window.group, .init(0, 0, 200, 24), "");
+    try field.setText("word");
+    const box: *flitz.Group = try .create(&window.group, .init(0, 40, 200, 100), "");
+    const inside: *flitz.Input = try .create(box, .init(100, 0, 90, 24), "");
+    const Place = struct {
+        accepts: bool = true,
+        dropped: u32 = 0,
+        x: i32 = 0,
+        y: i32 = 0,
+        destroys: bool = false,
+
+        fn accept(context: ?*anyopaque, _: *flitz.Widget) bool {
+            const p: *@This() = @ptrCast(@alignCast(context.?));
+            return p.accepts and app.current.dragged == .text;
+        }
+        fn drop(context: ?*anyopaque, w: *flitz.Widget) app.Error!void {
+            const p: *@This() = @ptrCast(@alignCast(context.?));
+            p.dropped += 1;
+            p.x = app.current.x;
+            p.y = app.current.y;
+            expectText("word", app.current.text) catch unreachable;
+            if (p.destroys) w.destroy();
+        }
+        fn corner(from: *flitz.Window) u32 {
+            return from.surface.row(1, 41, 1)[0];
+        }
+    };
+    var place: Place = .{};
+    box.widget.dropping = .{ .context = &place, .accepts = Place.accept, .drop = Place.drop };
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    _ = field.widget.takeFocus();
+    try app.check();
+    const from = [2]i32{ 10, 12 };
+    const to = [2]i32{ 30, 100 };
+    const plain = Place.corner(window);
+    // A frame shows that it takes it, and goes away again.
+    field.select(0, 4);
+    try holdTo(&s, window, from, to);
+    try app.check();
+    try expect(Place.corner(window) != plain);
+    try moveTo(&s, window, 30, 180);
+    try app.check();
+    try expectEqual(plain, Place.corner(window));
+    try moveTo(&s, window, to[0], to[1]);
+    try mouse(&s, window, to[0], to[1], false);
+    try app.check();
+    try expectEqual(1, place.dropped);
+    try expectEqual([2]i32{ 30, 60 }, [2]i32{ place.x, place.y });
+    try expectEqual(plain, Place.corner(window));
+    // A field in it takes it by itself, also when it was over the other one before.
+    try holdTo(&s, window, from, to);
+    try moveTo(&s, window, 120, 50);
+    try app.check();
+    try expectEqual(plain, Place.corner(window));
+    try mouse(&s, window, 120, 50, false);
+    try expectText("word", inside.text());
+    try expectEqual(1, place.dropped);
+    // The escape key.
+    _ = field.widget.takeFocus();
+    field.select(0, 4);
+    try holdTo(&s, window, from, to);
+    try press(&s, window, .escape, "");
+    try app.check();
+    try expectEqual(plain, Place.corner(window));
+    try mouse(&s, window, to[0], to[1], false);
+    try expectEqual(1, place.dropped);
+    // Where it is refused, or not active, there is no frame.
+    for (0..2) |i| {
+        place.accepts = i == 1;
+        if (i == 1) box.widget.deactivate();
+        try app.check();
+        const old = Place.corner(window);
+        try holdTo(&s, window, from, to);
+        try app.check();
+        try expectEqual(old, Place.corner(window));
+        try mouse(&s, window, to[0], to[1], false);
+        try expectEqual(1, place.dropped);
+    }
+    box.widget.activate();
+    // It may go away.
+    place.destroys = true;
+    try carry(&s, window, from, to, .{});
+    try expectEqual(2, place.dropped);
+}
+
 test "dragging files out of a widget" {
     var s: Setup = undefined;
     try s.start();

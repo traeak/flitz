@@ -513,6 +513,108 @@ test "dragging from a list into a planner" {
     try x.expectTimes(0, momentOf(21, "09:00"), momentOf(21, "23:30"));
 }
 
+/// What the list beside a planner takes.
+const Taken = struct {
+    count: u32 = 0,
+    asked: u32 = 0,
+    accepts: bool = true,
+    starts: bool = true,
+    started: u32 = 0,
+
+    fn start(context: *anyopaque, p: *calendar.Planner) app.Error!bool {
+        const t: *Taken = @ptrCast(@alignCast(context));
+        t.started += 1;
+        if (!t.starts) return false;
+        try app.startDrag(&p.group.widget, "Thing");
+        return true;
+    }
+    fn accept(context: ?*anyopaque, _: *flitz.Widget) bool {
+        const t: *Taken = @ptrCast(@alignCast(context.?));
+        t.asked += 1;
+        return t.accepts;
+    }
+    fn drop(context: ?*anyopaque, _: *flitz.Widget) app.Error!void {
+        const t: *Taken = @ptrCast(@alignCast(context.?));
+        t.count += 1;
+    }
+};
+
+test "dragging out of a planner" {
+    var t: DragTest = undefined;
+    try t.begin();
+    const x = &t.x;
+    defer x.finish();
+    const p = x.p;
+    const window = x.window;
+    const delay = calendar.Planner.turn_delay;
+    defer calendar.Planner.turn_delay = delay;
+    calendar.Planner.turn_delay = 0.2;
+    var taken: Taken = .{};
+    p.dragging = .{ .context = &taken, .start = Taken.start };
+    t.list.group.widget.dropping = .{ .context = &taken, .accepts = Taken.accept, .drop = Taken.drop };
+    try x.put(22, "10:00", 22, "11:00", "Thing");
+    const from = x.at(22, "10:30");
+    const outside = [2]i32{ 850, 200 };
+    // As long as it is inside it only moves.
+    try holdTo(&x.s, window, from, x.at(23, "12:30"));
+    try expectEqual(0, taken.started);
+    try expect(p.offered != null);
+    try moveTo(&x.s, window, outside[0], outside[1]);
+    try expectEqual(1, taken.started);
+    try expectEqual(null, p.offered);
+    // There it does not turn the page.
+    try expect(!try waitForPage(p, 0.5));
+    try mouse(&x.s, window, outside[0], outside[1], false);
+    try expectEqual(1, taken.count);
+    try x.expectTimes(0, momentOf(22, "10:00"), momentOf(22, "11:00"));
+    try x.expectReasons(&.{.selected});
+    // Back in the planner it goes on as before, from the place where it was held.
+    try holdTo(&x.s, window, from, outside);
+    const to = x.at(24, "13:30");
+    try moveTo(&x.s, window, to[0], to[1]);
+    try expectEqual(momentOf(24, "13:00").number(), p.offered.?.start);
+    try expectEqual(null, p.arriving);
+    // Also when it goes to and fro.
+    try moveTo(&x.s, window, outside[0], outside[1]);
+    try expectEqual(null, p.offered);
+    try moveTo(&x.s, window, to[0], to[1]);
+    try mouse(&x.s, window, to[0], to[1], false);
+    try x.expectTimes(0, momentOf(24, "13:00"), momentOf(24, "14:00"));
+    try x.expectReasons(&.{.changed});
+    try expectEqual(1, taken.count);
+    try expectEqual(2, taken.started);
+    try app.check();
+    // Held inside at a side it turns the page, and the escape key leaves it where it was.
+    try holdTo(&x.s, window, to, outside);
+    try moveTo(&x.s, window, p.area.view.x + 5, to[1]);
+    try expect(try waitForPage(p, 2));
+    try press(&x.s, window, .escape, "");
+    try expectEqual(null, p.offered);
+    try mouse(&x.s, window, to[0], to[1], false);
+    try x.expectTimes(0, momentOf(24, "13:00"), momentOf(24, "14:00"));
+    try x.expectReasons(&.{.turned});
+    p.showDay(day(2026, 12, 23));
+    try app.check();
+    // With other entries it is not known which one it is.
+    try holdTo(&x.s, window, to, outside);
+    p.entriesChanged();
+    try moveTo(&x.s, window, from[0], from[1]);
+    try expectEqual(null, p.offered);
+    try mouse(&x.s, window, from[0], from[1], false);
+    try x.expectTimes(0, momentOf(24, "13:00"), momentOf(24, "14:00"));
+    // The next one is an ordinary one again.
+    try x.drag(to, from);
+    try x.expectTimes(0, momentOf(22, "10:00"), momentOf(22, "11:00"));
+    try app.check();
+    // The program can keep it there. Then the place beside the planner is for other days.
+    taken.starts = false;
+    try holdTo(&x.s, window, from, outside);
+    try expect(p.offered != null);
+    try expect(try waitForPage(p, 2));
+    try mouse(&x.s, window, outside[0], outside[1], false);
+    try expectEqual(1, taken.count);
+}
+
 test "what cannot be dragged from a list into a planner" {
     var t: DragTest = undefined;
     try t.begin();

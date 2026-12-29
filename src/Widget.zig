@@ -119,6 +119,16 @@ pub const Callback = struct {
     data: ?*anyopaque = null,
 };
 
+/// For what the user drags here from other widgets and programs, without a widget of one's own for that.
+pub const Dropping = struct {
+    context: ?*anyopaque = null,
+    /// If it can be dropped here, see current.dragged_from and current.dragged. Only asked if neither this widget nor what is below the mouse in it
+    /// takes such things by itself. Must not change anything.
+    accepts: *const fn (?*anyopaque, *Widget) bool,
+    /// It was, see current.text and current.files. May destroy the widget.
+    drop: *const fn (?*anyopaque, *Widget) app.Error!void,
+};
+
 vtable: *const VTable,
 /// Relative to the parent.
 rect: Rectangle,
@@ -144,6 +154,8 @@ tooltip: []const u8 = "",
 /// Also for what is inside. Change it with setCursor(), or just set it while
 /// handling an event. It can be a picture that stays in its place.
 cursor: ?platform.Cursor = null,
+/// There is a frame around the widget while something is over it that it would take.
+dropping: ?Dropping = null,
 /// Where a PackedGroup puts it.
 side: Side = .top,
 /// Set these for another size than the one that suits the contents.
@@ -198,7 +210,14 @@ pub fn layout(w: *Widget) Error!void {
     return w.vtable.layout(w);
 }
 pub fn draw(w: *Widget, c: *Canvas) Error!void {
-    return w.vtable.draw(w, c);
+    try w.vtable.draw(w, c);
+    if (!app.isOverDropping(w)) return;
+    const line = @max(1, w.scaled(2));
+    c.color = w.style.get(.selection_color);
+    c.fillRect(.init(0, 0, w.rect.w, line));
+    c.fillRect(.init(0, w.rect.h - line, w.rect.w, line));
+    c.fillRect(.init(0, 0, line, w.rect.h));
+    c.fillRect(.init(w.rect.w - line, 0, line, w.rect.h));
 }
 
 // The tree
@@ -698,8 +717,19 @@ pub fn send(w: *Widget, e: Event) bool {
         },
         .shortcut => return !w.flags.inactive and w.handle(.shortcut),
         .dnd_drag => {
-            if (!w.takesEvents() or !w.handle(.dnd_drag)) return false;
-            app.foundDropTarget(w);
+            if (!w.takesEvents()) return false;
+            const by_itself = w.handle(.dnd_drag);
+            if (!by_itself) {
+                const d = w.dropping orelse return false;
+                if (!d.accepts(d.context, w)) return false;
+            }
+            app.foundDropTarget(w, !by_itself);
+            return true;
+        },
+        .dnd_drop => {
+            if (!w.takesEvents()) return false;
+            const d = (if (app.dropsInto(w)) w.dropping else null) orelse return w.handle(.dnd_drop);
+            d.drop(d.context, w) catch |err| app.fail(err);
             return true;
         },
         else => return w.takesEvents() and w.handle(e),

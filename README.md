@@ -589,6 +589,9 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   `app.current.dragged_from` is that list it returns the number of the entry that the user drags, which can be a `hidden` one without a date. The planner
   shows where it would be, and calls `change` when it is dropped. In a month it keeps its time, and is for the whole day if it has none. The list
   needs a `dragging`, see [Drag and drop](#drag-and-drop). Nothing can be dropped in an agenda.
+- With the `dragging` of the planner an entry can be dragged to other widgets, such as a task back to its list. The function in it is called when the
+  mouse leaves the planner, and calls `app.startDrag`, or returns false for an entry that stays. If the user comes back with it, it is moved as if it had not
+  been outside. Then it is only the sides inside of the planner that show other days, as beside it are the other widgets.
 - With `kind = .month` it shows a month instead, with the weeks below each other and every entry as a line. Those that are in several days
   go through all of these. The user drags them to other days, where they keep their time. If a day has more than there is room
   for they are counted, and the tooltip has their names. A click there or on the number of the day calls back with `.day`, so that
@@ -750,7 +753,7 @@ fn tell(_: ?*anyopaque, due: []const calendar.Reminders.Due) void {
 - Tasks can be in the source, too: return `task.entry(again)` for them, with null or what the user has put off. It is told before the task is due, or
   before it can begin if it has only that, and not when it is done or canceled. The same entry is for a planner: it is on the day when the task is due, with a box, or `hidden` if there is no date or the task is
   canceled. In the `change` of the source `task.moveTo(arena, when)` does
-  what the user has dragged: the start keeps its distance, and if it repeats all of them move. One without a date is due then. For only one of them there is `task.without(arena, day)`,
+  what the user has dragged: the start keeps its distance, and if it repeats all of them move. One without a date is due then, and `task.removeDate()` takes it away again. For only one of them there is `task.without(arena, day)`,
   which is the rest of them. With `read_only` in the entry they cannot be dragged, renamed or removed. If it repeats
   the later ones are shown and told, too, but if it begins on another day than it is due only after `finish`.
 - What is shown is up to the program, such as a `MessageBar` as in the example. It needs no window.
@@ -1614,6 +1617,19 @@ of the chooser. Where several files can be selected, those are dragged together.
 For the rows of a program's own `Browser` or `Table` set its `dragging`. The function in it calls one of the
 two above for what is selected; a table has `selectedText` for that. With `multiple` a row must be selected before
 it can be dragged, as dragging over others selects them.
+
+Any widget takes what is dragged there if its `dropping` is set. It gets a frame while something is over it that `accepts` returns true for. What the
+widget or a field in it takes by itself, as above, does not get to these:
+
+```zig
+list.group.widget.dropping = .{ .context = &data, .accepts = accepts, .drop = drop };
+fn accepts(_: ?*anyopaque, _: *flitz.Widget) bool {
+    return app.current.dragged_from == &planner.group.widget;
+}
+fn drop(_: ?*anyopaque, w: *flitz.Widget) flitz.app.Error!void {
+    // app.current.text, app.current.files
+}
+```
 
 ### Rows in another order
 
