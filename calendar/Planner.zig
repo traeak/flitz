@@ -5,7 +5,7 @@
 
 //! One or more days beside each other with the hours down the side, and what is to happen in them. It asks the program for
 //! the entries. The user drags over an empty place to add one, drags one to move it, and drags its upper or lower edge to
-//! make it longer or shorter, if the source can do that. FLTK 2 has no such widget.
+//! make it longer or shorter, if the source can do that. Held at a side it goes to other days. FLTK 2 has no such widget.
 //!
 //! An entry may go over midnight, and is then seen in both days. Those at the same time are beside each other. Entries for whole
 //! days are in rows of their own above the hours. One that repeats is seen on all days on which it happens.
@@ -147,6 +147,13 @@ pub const Kind = enum {
     /// A list with the days one after the other, but only those that have entries. It begins with the day of showDay().
     agenda,
 };
+
+/// How long the user has to hold an entry at a side before other days are shown, and then for each further page. In seconds.
+pub var turn_delay: f64 = 0.8;
+/// How often it looks where the mouse is meanwhile.
+const tick = 0.05;
+/// Turns the page by the mouse or the keys now, and tells the program. This does not end the dragging.
+var turning: ?*const Planner = null;
 
 /// What an agenda without entries says.
 pub var nothing_text: []const u8 = "Nothing is planned";
@@ -327,8 +334,14 @@ pushed_row: bool = false,
 /// Where the entry that is moved or added would be, and in which row if it is for whole days.
 offered: ?Span = null,
 offered_row: i32 = 0,
-/// If there is a timeout for scrolling.
+/// If there is a timeout for scrolling, or for turning the page.
 scrolls: bool = false,
+/// When it was where it is dragged from.
+held: ?Span = null,
+/// For how many ticks the mouse is at a side.
+waited: u32 = 0,
+/// If the mouse was elsewhere since the dragging began.
+was_inside: bool = false,
 renaming: ?usize = null,
 /// Made for the first one.
 editor: ?*Input = null,
@@ -380,9 +393,9 @@ pub fn setSource(p: *Planner, source: ?Source) void {
 }
 
 /// Call this when there are other entries than before, or if they are at other times. If the current one has another number
-/// now set "current", too.
+/// now set "current", too. This ends the dragging, unless it is for Reason.turned.
 pub fn entriesChanged(p: *Planner) void {
-    if (p.push.isMoving()) p.stopMoving();
+    if (p.push.isMoving() and turning != p) p.stopMoving();
     p.placed = null;
     p.group.widget.relayout();
     p.group.widget.redraw();
@@ -1267,7 +1280,7 @@ fn handleEvent(p: *Planner, e: Event) Error!bool {
         .mouse_wheel => if (p.kind == .month) {
             const by = if (app.current.dy != 0) app.current.dy else app.current.dx;
             if (by == 0) return false;
-            p.turnPage(if (by < 0) -1 else 1);
+            try p.turnPage(if (by < 0) -1 else 1);
             return true;
         } else return a.send(e) or a.turn(app.current.dx, app.current.dy),
         .push => {
@@ -1298,8 +1311,13 @@ fn handleEvent(p: *Planner, e: Event) Error!bool {
             p.scrolls = false;
             if (!p.push.isMoving()) return true;
             a.scrollBy(0, @floatFromInt(p.scrollAtMouse() * @divTrunc(p.sizes.hour, 4)));
-            try p.layoutNow();
             try p.moveOn();
+            const page = p.pageAtMouse();
+            if (page == 0) return true;
+            p.waited += 1;
+            if (@as(f64, @floatFromInt(p.waited)) * tick < turn_delay) return true;
+            p.waited = 0;
+            try p.turnPage(page);
             return true;
         },
         .key => return p.handleKey(),
@@ -1314,11 +1332,17 @@ fn handleEvent(p: *Planner, e: Event) Error!bool {
     }
 }
 
-/// By the user. This may call back, so do nothing after it.
-fn turnPage(p: *Planner, by: i32) void {
+/// By the user, who may be dragging something. This may call back, so do nothing after it.
+fn turnPage(p: *Planner, by: i32) Error!void {
+    const other = turning;
+    turning = p;
+    // The callback may destroy the planner, but not this.
+    defer turning = other;
     const old = p.first;
     p.turn(by);
-    if (!old.eql(p.first)) p.tell(.turned);
+    if (old.eql(p.first)) return;
+    if (p.push.isMoving()) try p.moveOn();
+    p.tell(.turned);
 }
 
 fn pointAt(p: *Planner, cursor: ?platform.Cursor) void {
@@ -1398,6 +1422,9 @@ fn dragged(p: *Planner) Error!void {
             if (s.vtable.add == null or (p.pushed_row and !p.all_day_row)) return;
         } else if (!try p.canChange(p.current orelse return)) return;
         p.push = to;
+        p.held = if (to == .new) null else .of(try p.currentEntry() orelse return);
+        p.waited = 0;
+        p.was_inside = false;
         Tooltip.exit();
         p.pointAt(if (to == .move) .move else if (p.pushed_row) .we else .ns);
     }
@@ -1424,6 +1451,8 @@ fn moveOn(p: *Planner) Error!void {
             .{ .start = start, .end = @max(start + step, -@divFloor(-at, step) * step) };
     } else moved: {
         const old: Span = .of(try p.currentEntry() orelse return p.stopMoving());
+        // The program has other entries now, and did not say which one this is.
+        if (!std.meta.eql(p.held, @as(?Span, old))) return p.stopMoving();
         const near = @divFloor(at + @divTrunc(step, 2), step) * step;
         const today = dayOf(at);
         const in_rows = app.current.y < p.area.view.y;
@@ -1455,9 +1484,39 @@ fn moveOn(p: *Planner) Error!void {
         p.offered_row = row;
         w.redraw();
     }
-    if (p.scrolls or p.scrollAtMouse() == 0) return;
-    try w.addTimeout(0.05);
+    const page = p.pageAtMouse();
+    if (page == 0) p.waited = 0;
+    if (p.scrolls or (page == 0 and p.scrollAtMouse() == 0)) return;
+    try w.addTimeout(tick);
     p.scrolls = true;
+}
+
+/// While something is dragged: -1 for the days before, if the mouse is where these would be, and 1 for those after. These are the
+/// sides, also over the hours, and in a month above and below, too.
+fn pageAtMouse(p: *Planner) i32 {
+    const view = p.area.view;
+    if (!p.push.isMoving() or p.offered == null or view.isEmpty()) return 0;
+    const side = @min(p.sizes.side, view.w);
+    const x = (if (app.right_to_left) view.right() - 1 - app.current.x else app.current.x - view.x) - side;
+    const y = app.current.y - view.y;
+    const is_month = p.kind == .month;
+    const outside = sideAt(y, view.h, 0);
+    if (is_month and outside != 0) return outside;
+    const beside = sideAt(x, view.w - side, 0);
+    if (beside != 0) return beside;
+    // There is nothing outside of the window if that is as large as the screen, so a narrow strip inside is for it, too.
+    const near = p.group.widget.scaled(8);
+    const day = p.columnRect(0);
+    const low = if (is_month) sideAt(y, view.h, @min(near, @divTrunc(day.h, 4))) else 0;
+    const at = if (low != 0) low else sideAt(x, view.w - side, @min(near, @divTrunc(day.w, 4)));
+    // But not for what was there when the dragging began.
+    if (at == 0) p.was_inside = true;
+    return if (p.was_inside) at else 0;
+}
+
+fn sideAt(at: i32, room: i32, near: i32) i32 {
+    if (at < near) return -1;
+    return if (room - near <= at) 1 else 0;
 }
 
 /// The nearest one for whole days.
@@ -1498,7 +1557,7 @@ fn released(p: *Planner) Error!void {
         if (was == .new) return p.add(to);
         const i = p.current orelse return;
         const old: Span = .of(try p.currentEntry() orelse return);
-        if (std.meta.eql(old, to)) return;
+        if (std.meta.eql(old, to) or !std.meta.eql(p.held, @as(?Span, old))) return;
         return p.changeTo(i, to);
     }
     if (was == .nothing or !app.current.is_click or app.current.clicks == 0) return;
@@ -1658,7 +1717,7 @@ fn handleKey(p: *Planner) Error!bool {
             p.select(to);
             return true;
         } else {
-            p.turnPage(if (key == .page_up) -1 else 1);
+            try p.turnPage(if (key == .page_up) -1 else 1);
             return true;
         },
         else => {},

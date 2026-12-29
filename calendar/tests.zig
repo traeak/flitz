@@ -876,6 +876,222 @@ fn pixelsIn(window: *flitz.Window, r: flitz.Rectangle) ![]u32 {
     return all;
 }
 
+/// Until other days are shown, or for a while if there should be none.
+fn waitForPage(p: *const calendar.Planner, seconds: f64) !bool {
+    const old = p.first;
+    const deadline = app.now() + @as(i96, @intFromFloat(seconds * std.time.ns_per_s));
+    while (app.now() < deadline) {
+        try app.wait(0.02);
+        if (!old.eql(p.first)) return true;
+    }
+    return false;
+}
+
+/// The program has only the entries that are shown, and the one that is dragged gets another number.
+fn loadMore(w: *flitz.Widget, data: ?*anyopaque) void {
+    const x = PlannerTest.from(data.?);
+    PlannerTest.told(w, data);
+    if (x.p.reason != .turned) return;
+    const k = x.list.items[x.p.current.?];
+    x.list.clearRetainingCapacity();
+    x.list.append(testing.allocator, .{ .start = k.start, .end = k.start, .name = "other" }) catch unreachable;
+    x.list.append(testing.allocator, k) catch unreachable;
+    if (!x.refuses) x.p.current = 1;
+    x.p.entriesChanged();
+}
+
+test "dragging to days that a planner does not show" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    const delay = calendar.Planner.turn_delay;
+    defer calendar.Planner.turn_delay = delay;
+    calendar.Planner.turn_delay = 0.2;
+    const window = x.window;
+    window.widget().resize(.sized(900, 500));
+    try app.check();
+    try x.put(22, "10:00", 22, "11:00", "a");
+
+    // Over the hours it is for the week before, but not at once.
+    const from = x.at(22, "10:30");
+    const left = [2]i32{ p.area.view.x + 5, from[1] };
+    try holdTo(&x.s, window, from, left);
+    try expect(!try waitForPage(p, 0.1));
+    // Nor if the mouse was elsewhere in between.
+    try moveTo(&x.s, window, from[0], from[1]);
+    try expect(!try waitForPage(p, 0.3));
+    try moveTo(&x.s, window, left[0], left[1]);
+    try expect(!try waitForPage(p, 0.1));
+    try expect(try waitForPage(p, 2));
+    try expectEqual(day(2026, 12, 14), p.first);
+    try x.expectReasons(&.{ .selected, .turned });
+    // It is there already, and goes on to the next one, after the same time.
+    try expectEqual(momentOf(14, "10:00").number(), p.offered.?.start);
+    try expect(!try waitForPage(p, 0.1));
+    try expect(try waitForPage(p, 2));
+    try expectEqual(momentOf(7, "10:00").number(), p.offered.?.start);
+    try x.expectTimes(0, momentOf(22, "10:00"), momentOf(22, "11:00"));
+    const on_wednesday = p.columnRect(2).centerX();
+    try moveTo(&x.s, window, on_wednesday, from[1]);
+    try expect(!try waitForPage(p, 0.4));
+    try mouse(&x.s, window, on_wednesday, from[1], false);
+    try x.expectTimes(0, momentOf(9, "10:00"), momentOf(9, "11:00"));
+    try x.expectReasons(&.{ .turned, .changed });
+    try expectEqual(day(2026, 12, 7), p.first);
+
+    // To the right, with a program that has other entries then.
+    p.group.widget.setCallback(loadMore, &x);
+    const right = [2]i32{ 850, from[1] };
+    try holdTo(&x.s, window, .{ on_wednesday, from[1] }, right);
+    try expect(try waitForPage(p, 2));
+    try expect(try waitForPage(p, 2));
+    try mouse(&x.s, window, right[0], right[1], false);
+    try x.expectTimes(0, momentOf(9, "10:00"), momentOf(9, "10:00"));
+    try x.expectTimes(1, momentOf(27, "10:00"), momentOf(27, "11:00"));
+    try x.expectReasons(&.{ .turned, .turned, .changed });
+    // If it does not say which one it is, none is changed.
+    x.refuses = true;
+    p.setCurrent(null);
+    x.list.items[1].start = momentOf(23, "10:00");
+    std.mem.swap(PlannerTest.Kept, &x.list.items[0], &x.list.items[1]);
+    p.entriesChanged();
+    try app.check();
+    try holdTo(&x.s, window, .{ on_wednesday, from[1] }, right);
+    try expect(try waitForPage(p, 2));
+    x.refuses = false;
+    try moveTo(&x.s, window, right[0] - 1, right[1]);
+    try expect(p.offered == null and p.push == .stopped);
+    try mouse(&x.s, window, right[0], right[1], false);
+    try expectEqual(momentOf(23, "10:00"), x.list.items[0].start);
+    try expectEqual(momentOf(23, "10:00"), x.list.items[1].start);
+    try expect(p.offered == null);
+    p.group.widget.setCallback(PlannerTest.told, &x);
+
+    // The escape key ends it, and the keys turn the page, too.
+    x.list.clearRetainingCapacity();
+    p.setCurrent(null);
+    p.showDay(day(2026, 12, 23));
+    try x.put(27, "10:00", 27, "11:00", "b");
+    x.reasons.clearRetainingCapacity();
+    const sunday = x.at(27, "10:30");
+    try holdTo(&x.s, window, sunday, right);
+    try x.key(.escape, .{});
+    try expect(!try waitForPage(p, 0.4));
+    try mouse(&x.s, window, right[0], right[1], false);
+    _ = p.group.widget.takeFocus();
+    try holdTo(&x.s, window, sunday, .{ sunday[0], sunday[1] + 40 });
+    try x.key(.page_up, .{});
+    try mouse(&x.s, window, sunday[0], sunday[1] + 40, false);
+    try x.expectTimes(0, momentOf(20, "11:00"), momentOf(20, "12:00"));
+    try x.expectReasons(&.{ .selected, .turned, .changed });
+    // If the program shows other days it ends.
+    try holdTo(&x.s, window, .{ sunday[0], sunday[1] + 40 }, from);
+    p.turn(1);
+    try expect(p.offered == null);
+    try mouse(&x.s, window, from[0], from[1], false);
+    try x.expectTimes(0, momentOf(20, "11:00"), momentOf(20, "12:00"));
+
+    // A new one from Sunday to the Monday behind it.
+    try holdTo(&x.s, window, x.at(27, "15:00"), right);
+    try expect(try waitForPage(p, 2));
+    try moveTo(&x.s, window, p.columnRect(0).centerX(), p.yOf(timeOf("09:00").number()));
+    try mouse(&x.s, window, p.columnRect(0).centerX(), p.yOf(timeOf("09:00").number()), false);
+    try press(&x.s, window, .escape, "");
+    try x.expectTimes(0, momentOf(27, "15:00"), momentOf(28, "09:00"));
+
+    // The end of a holiday is at the side already, so it only turns when the mouse leaves the days.
+    p.setCurrent(null);
+    x.list.clearRetainingCapacity();
+    try x.list.append(testing.allocator, .{ .start = momentOf(26, "00:00"), .end = momentOf(28, "00:00"), .name = "c", .all_day = true });
+    p.showDay(day(2026, 12, 23));
+    p.entriesChanged();
+    try app.check();
+    const r = p.entryRect(0).?;
+    const end = [2]i32{ r.right() - 2, r.centerY() };
+    try holdTo(&x.s, window, .{ end[0] - 1, end[1] }, .{ end[0], end[1] + 6 });
+    try expect(p.push == .end);
+    try expect(!try waitForPage(p, 0.4));
+    try moveTo(&x.s, window, p.columnRect(3).centerX(), end[1]);
+    try moveTo(&x.s, window, end[0], end[1]);
+    try expect(try waitForPage(p, 2));
+    try moveTo(&x.s, window, p.columnRect(1).centerX(), end[1]);
+    try mouse(&x.s, window, p.columnRect(1).centerX(), end[1], false);
+    try x.expectTimes(0, momentOf(26, "00:00"), momentOf(30, "00:00"));
+
+    // From right to left the sides are the other way round.
+    app.setRightToLeft(true);
+    defer app.setRightToLeft(false);
+    p.showDay(day(2026, 12, 23));
+    try app.check();
+    const other = p.entryRect(0).?;
+    try holdTo(&x.s, window, .{ other.centerX(), other.centerY() }, .{ p.area.view.right() - 3, other.centerY() });
+    try expect(try waitForPage(p, 2));
+    try expectEqual(day(2026, 12, 14), p.first);
+    try x.key(.escape, .{});
+    try mouse(&x.s, window, 5, 5, false);
+}
+
+test "dragging to another month of a planner" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    const delay = calendar.Planner.turn_delay;
+    defer calendar.Planner.turn_delay = delay;
+    calendar.Planner.turn_delay = 0.1;
+    p.kind = .month;
+    p.entriesChanged();
+    p.showDay(day(2026, 12, 23));
+    try x.put(9, "09:00", 9, "10:00", "a");
+    const view = p.area.view;
+    const from = p.entryRect(0).?;
+    const start = [2]i32{ from.centerX(), from.centerY() };
+    // Below, above and at both sides, with the wheel, and in the strip inside of it.
+    const Case = struct { [2]i32, i32 };
+    for ([_]Case{
+        .{ .{ start[0], view.bottom() + 30 }, 1 }, .{ .{ start[0], view.y - 3 }, 11 },       .{ .{ -20, start[1] }, 11 },
+        .{ .{ view.right() + 20, start[1] }, 1 },  .{ .{ start[0], view.bottom() - 2 }, 1 }, .{ .{ start[0], view.y + 2 }, 11 },
+        .{ .{ view.x + 2, start[1] }, 11 },        .{ .{ view.right() - 2, start[1] }, 1 },  .{ .{ -20, view.bottom() + 30 }, 1 },
+    }) |case| {
+        const to = case[0];
+        try mouse(&x.s, x.window, start[0], start[1], true);
+        try moveTo(&x.s, x.window, start[0] + 30, start[1] + 10);
+        try moveTo(&x.s, x.window, to[0], to[1]);
+        try expect(try waitForPage(p, 2));
+        try expectEqual(case[1], p.shownMonth().month);
+        try x.key(.escape, .{});
+        try mouse(&x.s, x.window, to[0], to[1], false);
+        p.showDay(day(2026, 12, 23));
+        try app.check();
+    }
+    try x.expectTimes(0, momentOf(9, "09:00"), momentOf(9, "10:00"));
+    x.reasons.clearRetainingCapacity();
+    try holdTo(&x.s, x.window, start, .{ start[0], start[1] + 100 });
+    try wheel(&x.s, x.window, start[0], start[1] + 100, 1);
+    try expectEqual(1, p.shownMonth().month);
+    const third = p.columnRect(10);
+    try moveTo(&x.s, x.window, third.centerX(), third.centerY());
+    try mouse(&x.s, x.window, third.centerX(), third.centerY(), false);
+    const to: calendar.Moment = .{ .date = day(2027, 1, 7), .time = timeOf("09:00") };
+    try x.expectTimes(0, to, to.addMinutes(60).?);
+    try x.expectReasons(&.{ .turned, .changed });
+    // Without a button nothing happens there, nor at the end of time.
+    try moveTo(&x.s, x.window, start[0], view.bottom() - 2);
+    try expect(!try waitForPage(p, 0.3));
+    x.list.clearRetainingCapacity();
+    p.setCurrent(null);
+    try x.list.append(testing.allocator, .{ .start = .{ .date = day(9999, 12, 9) }, .end = .{ .date = day(9999, 12, 9) } });
+    p.entriesChanged();
+    p.showDay(day(9999, 12, 9));
+    try app.check();
+    const last = p.entryRect(0).?;
+    try holdTo(&x.s, x.window, .{ last.centerX(), last.centerY() }, .{ start[0], view.bottom() + 5 });
+    try expect(!try waitForPage(p, 0.4));
+    try x.key(.escape, .{});
+    try mouse(&x.s, x.window, start[0], view.bottom() + 5, false);
+}
+
 test "a month in a planner" {
     var x: PlannerTest = undefined;
     try x.begin(true);

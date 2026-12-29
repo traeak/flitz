@@ -547,6 +547,10 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   of a new one. What the source does not have the user cannot do, and an entry can be `read_only`.
 - The program hears of a change once, when the mouse button goes up. The escape key ends the dragging before that. Times go
   to multiples of `step`, which is 15 minutes. Near the upper and lower edge it scrolls.
+- Holding what is dragged at the left or right side, or beside the days, shows the next ones after `Planner.turn_delay` (0.8 seconds), and so on
+  until the mouse goes back. In a month above and below are for that, too. The wheel (in a month) and page up and down do the same at once. The
+  planner calls back with `.turned` then, and a program that only has the entries of these days can get the others and call
+  `entriesChanged`. It has to keep the one that is dragged, and set `current` if that has another number now.
 - The arrow keys go to other entries. With alt they move the current one by a step or a day, and with alt and shift they
   move its end. Insert adds one behind it, and page up and down show other days.
 - An entry with `all_day` is above the hours, over all of its days, such as a holiday. With `all_day_row` the user can add some
