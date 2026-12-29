@@ -3,7 +3,7 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! All about one task, to look at and to change: its name and place, when it can begin and when it is due, how far and how important it is,
+//! All about one task, to look at and to change: its name and place, when it can begin and when it is due, how it repeats, how far and how important it is,
 //! how long before somebody wants to know, its color, and a text. It has a task of a calendar file, see ics.zig, and what it does not show stays
 //! as it is.
 
@@ -16,6 +16,7 @@ const ics = @import("ics.zig");
 const layouts = flitz.layout;
 const Button = flitz.Button;
 const ColorInput = flitz.ColorInput;
+const Date = flitz.Date;
 const DateInput = flitz.DateInput;
 const Group = flitz.Group;
 const Input = flitz.Input;
@@ -28,12 +29,14 @@ const ValueInput = flitz.ValueInput;
 const Widget = flitz.Widget;
 const ZoneInput = @import("ZoneInput.zig");
 const ZoneList = @import("ZoneList.zig");
+const RepeatInput = @import("RepeatInput.zig");
 const Rectangle = flitz.Rectangle;
 const TaskForm = @This();
 
 const Error = Widget.Error;
 
-/// Change these for another language, before the first one is created. Those for the reminder are in Reminders.texts.
+/// Change these for another language, before the first one is created. Those for the reminder are in Reminders.texts, and those for the
+/// repeat in RepeatInput.texts.
 pub const Texts = struct {
     name: []const u8 = "&Name",
     place: []const u8 = "&Place",
@@ -53,22 +56,25 @@ pub const Texts = struct {
     /// For the button of ask().
     remove: []const u8 = "&Delete",
     /// What is wrong, in the order of Problem.
-    problems: [6][]const u8 = .{
+    problems: [7][]const u8 = .{
         "It is not clear when it can begin",
         "It is not clear when it is due",
         "It is due before it can begin",
         "This time zone is not known",
+        "It is not clear until when it repeats",
         "How much is done goes from 0 to 100",
         "This color is not known",
     },
-    /// See ics.Task.repeats.
-    repeats: []const u8 = "It repeats, and this is for all of its days",
+    /// See ics.Task.repeats_more.
+    repeats_more: []const u8 = "It also repeats in a way that cannot be shown here",
+    /// If it repeats, but is done or canceled.
+    all_days: []const u8 = "This state is for all of its days",
 };
 pub var texts: Texts = .{};
 
 pub var default_style: Style = .{ .parent = &Style.default, .box = &boxes.none.symbol, .color = .gray75 };
 
-pub const Problem = enum { start, due, due_first, zone, percent, color };
+pub const Problem = enum { start, due, due_first, zone, repeat, percent, color };
 
 group: Group,
 /// What the user has not changed is as it was given. The texts are in the fields instead. Without any date all_day is for the
@@ -88,6 +94,8 @@ all_day: *Button,
 due_day: *DateInput,
 due_time: *TimeInput,
 zone: *ZoneInput,
+/// Only if there is a date.
+repeat: *RepeatInput,
 /// The items are those of ics.Task.State.
 state: *Menu,
 percent: *ValueInput,
@@ -134,6 +142,7 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneLi
         .due_day = undefined,
         .due_time = undefined,
         .zone = undefined,
+        .repeat = undefined,
         .state = undefined,
         .percent = undefined,
         .priority = undefined,
@@ -161,6 +170,7 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneLi
     f.start_day.allows_none = true;
     f.due_day.allows_none = true;
     f.zone = try .create(g, .{}, texts.zone, zones);
+    f.repeat = try .create(g, .{}, "");
     f.state = try .create(.choice, g, .{}, texts.state);
     for (texts.states) |text| _ = try f.state.add(text, null, null);
     f.percent = try .create(g, .{}, texts.percent);
@@ -181,7 +191,7 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneLi
     for ([_]*Widget{
         &f.name.widget,          &f.place.widget,          &f.start_day.group.widget, &f.start_time.group.widget, &f.all_day.widget,
         &f.due_day.group.widget, &f.due_time.group.widget, &f.zone.group.widget,      f.state.widget(),           &f.percent.group.widget,
-        f.priority.widget(),     f.reminder.widget(),      &f.color.group.widget,     &f.about.widget,
+        f.priority.widget(),     f.reminder.widget(),      &f.color.group.widget,     &f.about.widget,            &f.repeat.group.widget,
     }) |c| c.setCallback(changed, f);
     try g.setLayout(layouts.column(&.{
         layouts.fixed(f.name),
@@ -189,6 +199,7 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneLi
         layouts.fixed(layouts.row(&.{ layouts.fixed(f.start_day), layouts.fixed(f.start_time), layouts.grow(f.all_day) })),
         layouts.fixed(layouts.row(&.{ layouts.fixed(f.due_day), layouts.fixed(f.due_time), layouts.grow(layouts.space) })),
         layouts.fixed(f.zone),
+        layouts.fixed(f.repeat),
         layouts.fixed(layouts.row(&.{ layouts.fixed(f.state), layouts.fixed(f.percent), layouts.grow(layouts.space) })),
         layouts.fixed(layouts.row(&.{ layouts.fixed(f.priority), layouts.fixed(f.color), layouts.grow(layouts.space) })),
         layouts.fixed(layouts.row(&.{ layouts.fixed(f.reminder), layouts.grow(layouts.space) })),
@@ -228,6 +239,8 @@ pub fn setTask(f: *TaskForm, to: ics.Task) Error!void {
     try f.start_time.setValue(timeOf(f.given, to.start) orelse usual_start);
     try f.due_time.setValue(timeOf(f.given, to.due) orelse usual_due);
     try f.zone.setValue(if (to.zone) |z| z.name else to.zone_name);
+    if (f.firstDate()) |day| try f.repeat.setFirst(day);
+    try f.repeat.setValue(to.repeat);
     try f.showState();
     f.priority.setValue(classOf(to.priority));
     f.other_reminders = null;
@@ -251,6 +264,7 @@ pub fn task(f: *const TaskForm) ics.Task {
     if (!f.hasDate()) {
         t.all_day = false;
         t.reminders = &.{};
+        t.repeat = null;
     }
     if (!f.hasTime()) {
         t.zone = null;
@@ -273,6 +287,7 @@ pub fn problem(f: *const TaskForm) ?Problem {
         if (if (t.all_day) due.date.before(start.date) else due.before(start)) return .due_first;
     };
     if (f.hasTime() and !forms.isZoneKnown(f.zone, t.zone, t.zone_name)) return .zone;
+    if (f.canRepeat() and !f.repeat.isComplete()) return .repeat;
     if (f.typedPercent() == null) return .percent;
     if (f.color.value() == null and !f.color.isEmpty()) return .color;
     return null;
@@ -281,6 +296,17 @@ pub fn problem(f: *const TaskForm) ?Problem {
 fn isClear(f: *const TaskForm, day: *const DateInput, time: *const TimeInput) bool {
     if (day.isEmpty()) return true;
     return day.value() != null and (f.given.all_day or time.value() != null);
+}
+
+/// On which the repeat depends.
+fn firstDate(f: *const TaskForm) ?Date {
+    const m = f.given.start orelse f.given.due orelse return null;
+    return m.date;
+}
+
+/// One that is for a single day of another one does not repeat itself.
+fn canRepeat(f: *const TaskForm) bool {
+    return f.hasDate() and !f.given.isInstead();
 }
 
 fn hasDate(f: *const TaskForm) bool {
@@ -328,7 +354,9 @@ fn refresh(f: *TaskForm) void {
     for ([_]*Widget{ &f.zone.group.widget, f.reminder.widget(), &f.percent.group.widget }, [_]bool{ f.hasTime(), f.hasDate(), t.state != .canceled }) |w, on| {
         if (on) w.activate() else w.deactivate();
     }
-    const text = if (f.problem()) |p| texts.problems[@backingInt(p)] else if (t.repeats) texts.repeats else " ";
+    if (f.canRepeat()) f.repeat.group.widget.show() else f.repeat.group.widget.hide();
+    const is_over = t.state == .done or t.state == .canceled;
+    const text = if (f.problem()) |p| texts.problems[@backingInt(p)] else if (t.repeat == null) (if (t.repeats_more) texts.repeats_more else " ") else if (is_over and f.hasDate()) texts.all_days else " ";
     if (!std.mem.eql(u8, f.note.label, text)) f.note.setLabel(text);
 }
 
@@ -359,6 +387,8 @@ fn take(f: *TaskForm, w: *Widget) Error!void {
             t.zone = zone;
             t.zone_name = "";
         }
+    } else if (w == &f.repeat.group.widget) {
+        t.repeat = f.repeat.value();
     } else if (w == f.state.widget()) {
         if (f.state.value()) |i| f.setState(@fromBackingInt(@intCast(i)));
         try f.showState();
@@ -374,6 +404,7 @@ fn take(f: *TaskForm, w: *Widget) Error!void {
         const color = f.color.value();
         if (color != null or f.color.isEmpty()) t.color = color;
     }
+    if (f.firstDate()) |day| try f.repeat.setFirst(day);
     // The words are other ones.
     if (f.anchor() != old_anchor) try f.showReminders();
     f.refresh();

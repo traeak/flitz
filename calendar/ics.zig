@@ -81,15 +81,64 @@ pub const Task = struct {
     color: ?flitz.Color = null,
     /// Several can have the same one, for single days of a task that repeats.
     uid: []const u8 = "",
-    /// There is a rule for it in "other", which is written again. A program that sets such a task to done does that for all days.
-    repeats: bool = false,
+    /// When it has to be done again. The first day is that of the start, or when it is due if it has none. See finish().
+    repeat: ?Repeat = null,
+    /// As in an event, also if it has no date from which a rule could count.
+    repeats_more: bool = false,
     /// How many minutes before it is due, or before the start if it has only that.
     reminders: []const i32 = &.{},
     other: []const u8 = "",
 
     pub const State = enum { open, started, done, canceled };
 
-    /// It is done now, or not any more.
+    /// This one is done now. If it repeats it goes on to the next one, see next(), and returns true. Else it is done.
+    pub fn finish(t: *Task, io: std.Io, from: ?Date) bool {
+        t.* = t.next(from) orelse {
+            t.setDone(io, true);
+            return false;
+        };
+        return true;
+    }
+
+    /// The same task when it has to be done the next time: with later dates, and open. Those that are due before "from" are left out,
+    /// so with the day of today nobody has to catch up. Null if it does not repeat, or not any more, or in a way that is not known here.
+    pub fn next(t: Task, from: ?Date) ?Task {
+        const r = t.repeat orelse return null;
+        const first = t.firstDate() orelse return null;
+        const span = if (t.due) |m| m.date.number() - first.number() else 0;
+        var earliest = first.addDays(1) orelse return null;
+        if (from) |day| if (day.addDays(-span)) |d| {
+            if (earliest.before(d)) earliest = d;
+        };
+        const rest = r.rest(first, earliest) orelse return null;
+        var to = t.later(rest.first.number() - first.number()) orelse return null;
+        to.repeat = rest.repeat;
+        to.state = .open;
+        to.done_at = null;
+        to.percent = 0;
+        return to;
+    }
+
+    /// On which its rule depends.
+    fn firstDate(t: Task) ?Date {
+        const m = t.start orelse t.due orelse return null;
+        return m.date;
+    }
+
+    fn later(t: Task, days: i32) ?Task {
+        var to = t;
+        for ([_]*?Moment{ &to.start, &to.due }) |one| if (one.*) |*m| {
+            m.date = m.date.addDays(days) orelse return null;
+        };
+        return to;
+    }
+
+    /// It is for a single day of another one that repeats, with the same uid.
+    pub fn isInstead(t: Task) bool {
+        return Writer.hasOutermost(t.other, "RECURRENCE-ID");
+    }
+
+    /// It and all others are done now, or not any more. For only this one see finish().
     pub fn setDone(t: *Task, io: std.Io, done: bool) void {
         if (done == (t.state == .done)) return;
         t.state = if (done) .done else .open;
@@ -99,7 +148,8 @@ pub const Task = struct {
 
     /// For a source of Reminders, which then tell about it, also together with entries of a Planner. The entry begins and ends when the
     /// task is due, or when it can begin if it has only that. If the task is done or canceled, or has no date, there is nothing to tell,
-    /// also not what the user has put off; "again" is for that. Of a task that repeats it is only the date that is in here.
+    /// also not what the user has put off; "again" is for that. If it repeats the later ones are told, too, also while this one is not done. But if it
+    /// begins on another day than it is due it is only this one until finish().
     pub fn reminderEntry(t: Task, again: ?Planner.Again) Planner.Entry {
         const at = t.due orelse t.start;
         const is_told = at != null and (t.state == .open or t.state == .started);
@@ -108,6 +158,7 @@ pub const Task = struct {
             .start = when,
             .end = when,
             .all_day = t.all_day,
+            .repeat = if (when.date.eql(t.firstDate() orelse when.date)) t.repeat else null,
             .zone = t.zone,
             .name = t.name,
             .about = t.about,
@@ -443,6 +494,8 @@ const Parser = struct {
         var due_place: Place = .{};
         var duration: ?Duration = null;
         var has_state = false;
+        var rule: ?[]const u8 = null;
+        var is_plain = true;
         var it: Outermost = .{ .lines = lines };
         while (it.next()) |line| {
             if (line.is("DTSTART")) {
@@ -466,8 +519,11 @@ const Parser = struct {
                 t.percent = @intCast(@max(0, Rule.number(line.value, 100) orelse 0));
             } else if (line.is("PRIORITY")) {
                 t.priority = @intCast(@max(0, Rule.number(line.value, 9) orelse 0));
-            } else if (line.is("RRULE") or line.is("RDATE")) {
-                t.repeats = true;
+            } else if (line.is("RRULE")) {
+                if (rule != null) is_plain = false;
+                rule = line.value;
+            } else if (line.is("RDATE") or line.is("EXRULE")) {
+                t.repeats_more = true;
             } else try p.readText(line, &t);
         }
         // Not all programs write a state.
@@ -491,7 +547,20 @@ const Parser = struct {
                 m.time = .{};
             };
         };
-        t.other = try p.readOther(lines, &task_fields, true);
+        if (rule) |text| {
+            const at = t.start orelse t.due;
+            const r = if (at != null and is_plain) p.repeatOf(text, Writer.eventOf(t, at.?)) else null;
+            if (r) |one| {
+                t = t.later(one.first.number() - at.?.date.number()) orelse return null;
+                t.repeat = one.repeat;
+                const except = try p.readExcept(lines, Writer.eventOf(t, t.start orelse t.due.?));
+                if (t.repeat) |*to| to.except = except;
+            } else {
+                t.repeats_more = true;
+                is_plain = false;
+            }
+        }
+        t.other = try p.readOther(lines, &task_fields, !is_plain or rule == null);
         t.reminders = try p.remindersOf(t.other, t.anchor());
         return t;
     }
@@ -1349,15 +1418,20 @@ const Writer = struct {
             var some = false;
             for (r.except) |day| {
                 if (w.whole.get(e.uid) == index and w.replaced.contains(.{ index, day.number() })) continue;
-                if (!some) try w.beginTime("EXDATE", e);
-                try w.buffer.append(w.arena, if (some) ',' else ':');
-                try w.addStamp(.{ .date = day, .time = e.start.time }, e);
+                try w.addExcept(day, e, !some);
                 some = true;
             }
             if (some) try w.finish();
         }
         try w.writeRest(e, .start);
         try w.line("END:VEVENT", .{});
+    }
+
+    /// The line is not finished then.
+    fn addExcept(w: *Writer, day: Date, e: Event, is_first: bool) WriteError!void {
+        if (is_first) try w.beginTime("EXDATE", e);
+        try w.buffer.append(w.arena, if (is_first) ':' else ',');
+        try w.addStamp(.{ .date = day, .time = e.start.time }, e);
     }
 
     /// The end of an event or a task, but not the last line.
@@ -1371,14 +1445,20 @@ const Writer = struct {
 
     /// With what both have, at this time.
     fn eventOf(t: Task, at: Moment) Event {
-        return .{ .start = at, .end = at, .all_day = t.all_day, .zone = t.zone, .zone_name = t.zone_name, .name = t.name, .about = t.about, .place = t.place, .color = t.color, .reminders = t.reminders, .other = t.other };
+        return .{ .start = at, .end = at, .all_day = t.all_day, .repeat = if (t.firstDate() == null) null else t.repeat, .zone = t.zone, .zone_name = t.zone_name, .name = t.name, .about = t.about, .place = t.place, .color = t.color, .reminders = t.reminders, .other = t.other };
     }
 
     fn useTask(w: *Writer, t: Task) WriteError!void {
         for ([_]?Moment{ t.start, t.due }) |m| if (m) |at| try w.use(eventOf(t, at));
     }
 
-    fn writeTask(w: *Writer, t: Task, index: usize) WriteError!void {
+    fn writeTask(w: *Writer, given: Task, index: usize) WriteError!void {
+        var t = given;
+        if (t.firstDate()) |day| {
+            // In a file it always is the first one.
+            const first = firstDay(eventOf(t, t.start orelse t.due.?)) orelse day;
+            t = t.later(first.number() - day.number()) orelse t;
+        }
         // The time is only needed if there is one.
         const e = eventOf(t, t.start orelse t.due orelse w.stamp);
         try w.line("BEGIN:VTODO", .{});
@@ -1390,13 +1470,18 @@ const Writer = struct {
         } else {
             try w.escape(t.uid);
             // Two cannot have the same one, except for single days of the other.
-            if (!hasOutermost(t.other, "RECURRENCE-ID") and (try w.tasks.getOrPut(w.arena, t.uid)).found_existing) try w.buffer.print(w.arena, "-{d}", .{index + 1});
+            if (!t.isInstead() and (try w.tasks.getOrPut(w.arena, t.uid)).found_existing) try w.buffer.print(w.arena, "-{d}", .{index + 1});
         }
         try w.finish();
         var buffer: [16]u8 = undefined;
         try w.line("DTSTAMP:{s}", .{writeStamp(&buffer, w.stamp, .utc)});
         if (t.start) |m| try w.time("DTSTART", m, e);
         if (t.due) |m| try w.time("DUE", m, e);
+        if (e.repeat) |r| {
+            try w.writeRepeat(r, e);
+            for (r.except, 0..) |day, i| try w.addExcept(day, e, i == 0);
+            if (0 < r.except.len) try w.finish();
+        }
         try w.line("STATUS:{s}", .{switch (t.state) {
             .open => "NEEDS-ACTION",
             .started => "IN-PROCESS",
@@ -2364,8 +2449,19 @@ test "tasks in a calendar file" {
     try expectTask(&t, "DUE:20261230T090000\n" ++ alarms, .{ .due = nine, .reminders = &.{ 10, 60 }, .other = alarms });
     try expectTask(&t, "DTSTART:20261230T090000\n" ++ alarms, .{ .start = nine, .reminders = &.{10}, .other = alarms });
     try expectTask(&t, "DTSTART:20261230T090000\nDUE:20261230T090000\n" ++ alarms, .{ .start = nine, .due = nine, .reminders = &.{60}, .other = alarms });
-    // The rule stays as it is, and its days get another zone if they need one.
-    try expectTask(&t, "DTSTART:20261230T090000\nRRULE:FREQ=DAILY\nEXDATE;TZID=Europe/Berlin:20261231T090000", .{ .start = nine, .repeats = true, .other = "RRULE:FREQ=DAILY\nEXDATE:20261231T080000Z" });
+    // It repeats from when it begins, or else from when it is due.
+    const except = [_]Date{testDate("2026-12-31")};
+    try expectTask(&t, "DTSTART:20261230T090000\nRRULE:FREQ=DAILY\nEXDATE:20261231T090000", .{ .start = nine, .repeat = .{ .every = .day, .except = &except } });
+    try expectTask(&t, "RRULE:FREQ=WEEKLY;COUNT=3\nDUE;VALUE=DATE:20261230", .{ .due = day, .all_day = true, .repeat = .{ .every = .week, .times = 3 } });
+    // Both dates move to the first day that fits, here a Friday.
+    try expectTask(&t, "DTSTART;VALUE=DATE:20261230\nDUE;VALUE=DATE:20261231\nRRULE:FREQ=WEEKLY;BYDAY=FR", .{ .start = .{ .date = testDate("2027-01-01") }, .due = .{ .date = testDate("2027-01-02") }, .all_day = true, .repeat = .{ .every = .week } });
+    try expectTask(&t, "DUE:20261230T090000\nRRULE:FREQ=DAILY;UNTIL=20261201T000000", .{ .due = nine });
+    // What cannot be said here stays as it is, and its days get another zone if they need one.
+    const odd = "RRULE:FREQ=MONTHLY;BYMONTHDAY=1,15\n";
+    try expectTask(&t, "DTSTART:20261230T090000\n" ++ odd ++ "EXDATE;TZID=Europe/Berlin:20261231T090000", .{ .start = nine, .repeats_more = true, .other = odd ++ "EXDATE:20261231T080000Z" });
+    try expectTask(&t, "RRULE:FREQ=DAILY", .{ .repeats_more = true, .other = "RRULE:FREQ=DAILY" });
+    try expectTask(&t, "DUE:20261230T090000\nRRULE:FREQ=DAILY\nRRULE:FREQ=WEEKLY", .{ .due = nine, .repeats_more = true, .other = "RRULE:FREQ=DAILY\nRRULE:FREQ=WEEKLY" });
+    try expectTask(&t, "DUE:20261230T090000\nRRULE:FREQ=DAILY\nRDATE:20261230T120000", .{ .due = nine, .repeat = .{ .every = .day }, .repeats_more = true, .other = "RDATE:20261230T120000" });
     try expectTask(&t, "RECURRENCE-ID;TZID=Europe/Berlin:20261231T090000", .{ .other = "RECURRENCE-ID:20261231T080000Z" });
 
     // A time that is none, and no end.
@@ -2387,6 +2483,8 @@ test "writing tasks" {
         .{ .uid = "a", .state = .done, .done_at = nine, .percent = 20, .reminders = &.{5} },
         .{ .uid = "a", .state = .started, .percent = 20, .start = nine, .reminders = &.{5}, .other = "RECURRENCE-ID:20261230T000000Z\nBEGIN:VALARM\nTRIGGER:-PT9M\nEND:VALARM\nCLASS:PUBLIC" },
         .{ .uid = "b", .state = .canceled, .done_at = nine },
+        .{ .uid = "c", .start = nine, .due = nine.addMinutes(24 * 60), .repeat = .{ .every = .week, .weekdays = .initOne(.friday), .except = &.{ testDate("2027-01-08"), testDate("2027-01-15") } }, .other = "RRULE:FREQ=HOURLY" },
+        .{ .uid = "d", .repeat = .{ .every = .day }, .other = "RRULE:FREQ=HOURLY" },
     };
     try expectWritten(&.{}, options,
         \\BEGIN:VCALENDAR
@@ -2440,6 +2538,21 @@ test "writing tasks" {
         \\DTSTAMP:20261228T090000Z
         \\STATUS:CANCELLED
         \\END:VTODO
+        \\BEGIN:VTODO
+        \\UID:c
+        \\DTSTAMP:20261228T090000Z
+        \\DTSTART:20270101T090000
+        \\DUE:20270102T090000
+        \\RRULE:FREQ=WEEKLY;BYDAY=FR
+        \\EXDATE:20270108T090000,20270115T090000
+        \\STATUS:NEEDS-ACTION
+        \\END:VTODO
+        \\BEGIN:VTODO
+        \\UID:d
+        \\DTSTAMP:20261228T090000Z
+        \\STATUS:NEEDS-ACTION
+        \\RRULE:FREQ=HOURLY
+        \\END:VTODO
         \\END:VCALENDAR
         \\
     );
@@ -2453,7 +2566,7 @@ test "tasks are the same after reading them" {
     defer tasks.deinit(testing.allocator);
     var names: std.heap.ArenaAllocator = .init(testing.allocator);
     defer names.deinit();
-    const start = testMoment("2026-06-22 09:30");
+    const start = testMoment("2026-06-30 09:30");
     for ([_]?*const Zone{ null, &Zone.utc, t.zones.get(0), t.zones.get(1) }) |zone| for (std.enums.values(Task.State)) |state| for ([_]bool{ false, true }) |all_day| for (0..4) |times| {
         const at: Moment = if (all_day) .{ .date = start.date } else start;
         const has_time = times != 0;
@@ -2461,7 +2574,7 @@ test "tasks are the same after reading them" {
             .uid = try std.fmt.allocPrint(names.allocator(), "{d}", .{tasks.items.len}),
             .start = if (times & 1 != 0) at else null,
             // In winter, when the clocks are different.
-            .due = if (times & 2 != 0) .{ .date = testDate("2026-12-30"), .time = at.time } else null,
+            .due = if (times & 2 != 0) .{ .date = testDate("2026-12-31"), .time = at.time } else null,
             .all_day = all_day and has_time,
             .zone = if (all_day or !has_time) null else zone,
             .state = state,
@@ -2469,6 +2582,7 @@ test "tasks are the same after reading them" {
             .percent = if (state == .done) 100 else 30,
             .priority = 5,
             .name = "Name",
+            .repeat = if (has_time) .{ .every = .month, .last = true, .until = testDate("2027-08-31"), .except = &.{testDate("2027-02-28")} } else null,
         });
     };
     // The zones are described for tasks, too, also if nobody else knows them.
@@ -2494,4 +2608,41 @@ test "tasks are the same after reading them" {
     try expectEqual(when, task.done_at);
     task.setDone(testing.io, false);
     try expect(task.state == .open and task.done_at == null and task.percent == 0);
+}
+
+test "finishing a task that repeats" {
+    const io = testing.io;
+    const nine = testMoment("2026-12-30 09:00");
+    // It begins a day before it is due.
+    var t: Task = .{ .start = nine, .due = testMoment("2026-12-31 17:00"), .state = .started, .percent = 40, .name = "Water", .uid = "a", .reminders = &.{10}, .repeat = .{ .every = .week, .times = 4, .except = &.{testDate("2027-01-06")} } };
+    var wanted = t;
+    wanted.start = testMoment("2027-01-13 09:00");
+    wanted.due = testMoment("2027-01-14 17:00");
+    wanted.state = .open;
+    wanted.percent = 0;
+    // What is left out counts, too.
+    wanted.repeat.?.times = 2;
+    try expect(t.finish(io, null));
+    try testing.expectEqualDeep(wanted, t);
+    // The last one.
+    try expect(t.finish(io, testDate("2026-12-01")));
+    try expectEqual(testMoment("2027-01-21 17:00"), t.due.?);
+    try expect(!t.finish(io, null));
+    try expect(t.state == .done and t.done_at != null and t.due.?.eql(testMoment("2027-01-21 17:00")));
+
+    // Those that are due before a day are left out, but not that day itself, and it is at least the next one.
+    const daily: Task = .{ .due = nine, .repeat = .{ .every = .day } };
+    for ([_]*const [10]u8{ "2026-12-01", "2026-12-30", "2026-12-31", "2027-01-05" }, [_]*const [10]u8{ "2026-12-31", "2026-12-31", "2026-12-31", "2027-01-05" }) |from, due| {
+        try expectEqual(testDate(due), daily.next(testDate(from)).?.due.?.date);
+    }
+    var longer = daily;
+    longer.start = testMoment("2026-12-28 09:00");
+    try expectEqual(testDate("2027-01-05"), longer.next(testDate("2027-01-05")).?.due.?.date);
+    try expectEqual(testDate("2027-01-03"), longer.next(testDate("2027-01-05")).?.start.?.date);
+    // The others are done.
+    for ([_]Task{ .{}, .{ .due = nine }, .{ .repeat = .{ .every = .day } }, .{ .due = nine, .repeats_more = true, .other = "RRULE:FREQ=HOURLY" }, .{ .due = .{ .date = testDate("9999-12-31") }, .repeat = .{ .every = .day } } }) |one| {
+        var other = one;
+        try expect(!other.finish(io, null) and other.state == .done);
+        try expectEqual(one.due, other.due);
+    }
 }

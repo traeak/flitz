@@ -81,6 +81,32 @@ pub fn next(r: *const Repeat, first: Date, from: Date) ?Date {
     }
 }
 
+/// What is left of it.
+pub const Rest = struct { first: Date, repeat: Repeat };
+
+/// As if it had begun with the first time that is not before "from". Null if there is none.
+pub fn rest(r: Repeat, first: Date, from: Date) ?Rest {
+    const start = r.next(first, from) orelse return null;
+    var to = r;
+    // The fifth one is the last one, but the new first day may be the fourth.
+    if (r.by_weekday and 28 < first.day) to.last = true;
+    if (r.times) |times| {
+        var all = r;
+        all.except = &.{};
+        // Only counted here, up to the new first one.
+        all.times = null;
+        var day = first;
+        var gone: u32 = 0;
+        while (all.next(first, day)) |d| {
+            if (!d.before(start)) break;
+            gone += 1;
+            day = d.addDays(1) orelse break;
+        }
+        to.times = times - gone;
+    }
+    return .{ .first = start, .repeat = to };
+}
+
 /// If it happens on this day.
 pub fn includes(r: *const Repeat, first: Date, day: Date) bool {
     const d = r.next(first, day) orelse return false;
@@ -176,6 +202,37 @@ test Repeat {
             from = from.addDays(1).?;
         }
     };
+
+    // What is left goes on in the same way, wherever it is taken.
+    for ([_]Repeat{
+        .{ .every = .day, .interval = 3, .times = 9 },
+        .{ .every = .week, .interval = 2, .weekdays = .initMany(&.{ .monday, .thursday, .sunday }), .times = 9 },
+        .{ .every = .week, .until = day(2027, 3, 1), .except = &.{ day(2026, 12, 31), day(2027, 1, 14) }, .times = 9 },
+        .{ .every = .month },
+        .{ .every = .month, .last = true, .times = 9 },
+        .{ .every = .month, .by_weekday = true },
+        .{ .every = .year, .by_weekday = true, .times = 9 },
+    }) |r| {
+        const start = day(2026, 12, 31);
+        var from = start;
+        var left: Rest = .{ .first = start, .repeat = r };
+        for (0..9) |_| {
+            const one = r.rest(start, from);
+            // Step by step it is the same.
+            const other = left.repeat.rest(left.first, from);
+            try expectEqual(one == null, other == null);
+            left = one orelse break;
+            try std.testing.expectEqualDeep(left, other.?);
+            var d = left.first;
+            for (0..9) |_| {
+                const wanted = r.next(start, d);
+                try expectEqual(wanted, left.repeat.next(left.first, d));
+                d = (wanted orelse break).addDays(1).?;
+            }
+            from = left.first.addDays(1).?;
+        }
+        try std.testing.expect(from.number() - start.number() < 4000 and !from.eql(start));
+    }
 
     const moved = (Repeat{ .every = .week, .weekdays = .initMany(&.{ .monday, .sunday }), .until = first }).shifted(-1);
     try std.testing.expect(moved.weekdays.eql(.initMany(&.{ .sunday, .saturday })));

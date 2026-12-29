@@ -627,8 +627,11 @@ try calendar.ics.write(gpa, io, writer, events, .{ .name = "Work" });
   event loses nothing when it saves a file of another one.
 - `file.tasks` has the things to do. A `Task` may have a `start` and a time when it is `due`, both can be null, and with `all_day` they are
   days. `state`, `percent` and `priority` say how far and how important it is, and `setDone` changes what belongs to that. The `reminders` are
-  relative to when it is due. If a task `repeats` its rule is only kept. When writing they are in the options:
+  relative to when it is due. When writing they are in the options:
   `.{ .tasks = file.tasks }`.
+- A task can have a `repeat`, too, which counts from its start, or from when it is due if it has none. `task.finish(io, today)` is for one that is done:
+  if it repeats it gets the dates of the next time, not before today, and stays open, and else it is done. `next` only tells what that would be.
+  Single days of such a task that another program has changed are tasks of their own, and are not looked at for that.
 - A rule that a `Repeat` cannot say exactly, such as "on the 1st and the 15th", is not made into something similar. Then
   `repeats_more` is set, the event has its first time only, and the rule is in `other`. This is also set if there are single
   days besides a rule.
@@ -717,7 +720,8 @@ switch (try calendar.TaskForm.ask(gpa, "Task", file.tasks[i], &zones, .{ .can_re
   again.
 - The priority is none, high, medium or low, as most programs show it. The exact number stays unless the user chooses another one.
 - The reminder is before the time when it is due, or before the start if there is only that.
-- If the task `repeats` the form says that it is for all of its days.
+- The repeat is only there if the task has a date. If the user sets one that repeats to done, that is for all of its days, and the form says so. For only one
+  of them there is `task.finish`.
 - `TaskForm.texts` has the words for other languages.
 
 `Reminders` tells the program some time before something begins. It takes the same source as a planner, and looks at the `reminders` of its
@@ -736,8 +740,8 @@ fn tell(_: ?*anyopaque, due: []const calendar.Reminders.Due) void {
 - Call `entriesChanged` when the entries are others. It asks for all of them then and when something was due, and otherwise only looks at the clock,
   once a minute. If nothing is left to tell it does not wake up at all.
 - Tasks can be in the source, too: return `task.reminderEntry(again)` for them, with null or what the user has put off. It is told before the task is due, or
-  before it can begin if it has only that, and not when it is done or canceled. A planner and the reminders can have different sources. Of a task that
-  `repeats` only the date in it is told.
+  before it can begin if it has only that, and not when it is done or canceled. A planner and the reminders can have different sources. If it repeats
+  the later ones are told, too, but if it begins on another day than it is due only after `finish`.
 - What is shown is up to the program, such as a `MessageBar` as in the example. It needs no window.
 - It knows the zones and what repeats. Whole days begin at midnight, so -540 is at 9 o'clock on the first one. "1 day before" is at the same
   time by the clocks, also if they are put forward or back in between.

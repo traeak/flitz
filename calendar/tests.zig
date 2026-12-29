@@ -2621,7 +2621,7 @@ fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     const appointment: *calendar.AppointmentForm = try .create(g, .{}, "", &zones);
     try appointment.setEvent(.{ .start = momentOf(23, "09:00"), .end = momentOf(23, "10:00"), .name = "Meeting", .repeat = .{ .every = .week } });
     const task_form: *calendar.TaskForm = try .create(g, .{}, "", &zones);
-    try task_form.setTask(.{ .start = momentOf(23, "09:00"), .due = momentOf(24, "10:00"), .name = "Book a room", .state = .started, .percent = 40, .priority = 5 });
+    try task_form.setTask(.{ .start = momentOf(23, "09:00"), .due = momentOf(24, "10:00"), .name = "Book a room", .state = .started, .percent = 40, .priority = 5, .repeat = .{ .every = .week } });
     const again_monthly: *calendar.RepeatInput = try .create(g, .{}, "");
     try again_monthly.setFirst(day(2026, 12, 23));
     try again_monthly.setValue(.{ .every = .month, .interval = 2, .until = day(2027, 12, 1) });
@@ -2988,6 +2988,13 @@ test "reminders of tasks" {
     try x.at(momentOf(24, "09:30"), &.{.{ .entry = 0, .minutes = 30, .start = due }});
     try expectEqual(null, x.r.next);
 
+    // If it repeats the next one is told although this one is not done.
+    x.list.items[0] = (calendar.ics.Task{ .due = nine, .reminders = &.{30}, .repeat = .{ .every = .day } }).reminderEntry(null);
+    try x.at(momentOf(25, "08:30"), &.{.{ .entry = 0, .minutes = 30, .start = momentOf(25, "09:00") }});
+    // But not if its rule is for the start on another day.
+    try expectEqual(null, (calendar.ics.Task{ .start = nine, .due = due, .repeat = .{ .every = .day } }).reminderEntry(null).repeat);
+    x.r.told = calendar.Zone.user.toUtc(momentOf(24, "09:30"));
+
     // What was put off is not told either when it is done meanwhile.
     const again: calendar.Planner.Again = .{ .at = calendar.Zone.user.toUtc(momentOf(24, "09:40")).? };
     for ([_]calendar.ics.Task.State{ .done, .canceled, .started, .open }) |state| {
@@ -3172,7 +3179,9 @@ test "a task form changes only what the user does" {
     const all_day: calendar.ics.Task = .{ .start = momentOf(23, "00:00"), .due = momentOf(23, "00:00"), .all_day = true, .reminders = &.{-540}, .color = .gray75 };
     for ([_]calendar.ics.Task{
         .{},
-        .{ .name = "Water", .priority = 200, .repeats = true, .other = "RRULE:FREQ=DAILY" },
+        .{ .name = "Water", .priority = 200, .repeats_more = true, .other = "RRULE:FREQ=DAILY" },
+        .{ .due = momentOf(24, "10:30"), .state = .canceled, .repeat = .{ .every = .month, .last = true, .until = day(2027, 5, 1), .except = &.{day(2027, 1, 31)} } },
+        .{ .due = momentOf(24, "10:30"), .other = "RECURRENCE-ID:20261224T103000" },
         timed,
         exact,
         only_start,
@@ -3204,8 +3213,46 @@ test "a task form changes only what the user does" {
         }
         calls = 0;
     }
-    try f.setTask(.{ .repeats = true });
-    try expectText(calendar.TaskForm.texts.repeats, f.note.label);
+    try f.setTask(.{ .repeats_more = true });
+    try expectText(calendar.TaskForm.texts.repeats_more, f.note.label);
+}
+
+test "how a task repeats, in its form" {
+    var x: TaskTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.f;
+    // Only with a date.
+    try expect(!f.repeat.group.widget.visible());
+    try x.typeIn(f.due_day.input, "2026-12-24");
+    try expect(f.repeat.group.widget.visible());
+    try x.toggle(f.repeat.on);
+    try testing.expectEqualDeep(calendar.Repeat{ .every = .week }, f.task().repeat.?);
+    try expect(f.repeat.days[3].value());
+    // The days are those of the start, if there is one.
+    try x.typeIn(f.start_day.input, "2026-12-22");
+    try expect(f.repeat.days[1].value() and !f.repeat.days[3].value());
+    try x.typeIn(f.start_day.input, "");
+    try expect(f.repeat.days[3].value());
+    try x.toggle(f.repeat.has_until);
+    try x.typeIn(f.repeat.until.input, "2027-");
+    try x.expectProblem(.repeat);
+    try x.typeIn(f.repeat.until.input, "2027-02-01");
+    try x.expectProblem(null);
+    try expectEqual(day(2027, 2, 1), f.task().repeat.?.until.?);
+    for ([_]usize{ 2, 3 }) |state| {
+        try x.choose(f.state, state);
+        try expectText(calendar.TaskForm.texts.all_days, f.note.label);
+    }
+    try x.choose(f.state, 0);
+    try expectText(" ", f.note.label);
+    // Without a date it cannot, but it does again with one.
+    try x.typeIn(f.due_day.input, "");
+    try expect(f.task().repeat == null and !f.repeat.group.widget.visible());
+    try x.typeIn(f.due_day.input, "2026-12-25");
+    try expect(f.task().repeat != null and f.repeat.days[4].value());
+    try f.setTask(.{ .due = momentOf(24, "10:30"), .other = "RECURRENCE-ID:20261224T103000" });
+    try expect(!f.repeat.group.widget.visible());
 }
 
 test "the dates of a task form can be empty" {

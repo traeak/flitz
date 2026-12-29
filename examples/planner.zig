@@ -227,12 +227,18 @@ const Plan = struct {
         const done = w.asGroup().?.children.items[0];
         try done.copyLabel(text);
         _ = done.setState(t.state == .done);
+        done.tooltip = if (t.repeat != null and t.state != .done) "It repeats, and goes on to the next day when this one is done" else "";
     }
     const task_vtable: flitz.Browser.Source.VTable = .{ .children = taskRows, .item = taskItem, .widgets = &.{ .create = createTask, .fill = fillTask } };
 
     fn taskDone(w: *flitz.Widget, data: ?*anyopaque) void {
         const p = from(data.?);
-        p.tasks.items[p.task_list.find(w).?.path()[0]].task.setDone(app.io, w.flags.state);
+        const todo = &p.tasks.items[p.task_list.find(w).?.path()[0]];
+        if (w.flags.state) {
+            // One that repeats goes on to its next day, and stays open. Days that were missed are left out.
+            if (todo.task.finish(app.io, Moment.now().date)) p.task_list.rowsChanged();
+            todo.again = null;
+        } else todo.task.setDone(app.io, false);
         p.reminders.entriesChanged() catch |err| app.fail(err);
     }
     fn taskChosen(w: *flitz.Widget, data: ?*anyopaque) void {
@@ -691,6 +697,11 @@ pub fn main(process: std.process.Init) !void {
     try plan.addTask("Book a room", plan.planner.first.addDays(3));
     try plan.addTask("Send the invitations", plan.planner.first.addDays(1));
     plan.tasks.items[0].task.setDone(app.io, true);
+    for (plan.tasks.items) |*t| if (std.mem.startsWith(u8, t.task.name, "Water")) {
+        t.task.due = .{ .date = plan.planner.first.addDays(2).? };
+        t.task.all_day = true;
+        t.task.repeat = .{ .every = .day, .interval = 3 };
+    };
     plan.sortTasks();
     if (!common.isPicture()) {
         // The program tells it when the next minute begins.
