@@ -598,7 +598,9 @@ try calendar.ics.write(gpa, io, writer, events, .{ .name = "Work" });
 
 - An event also has a text (`about`), a `place` and a `uid`, by which another program knows it again. Keep that, and get one from
   `newUid` for a new event.
-- What has no field, such as alarms and guests, is in `other` as it was, and is written again. So a program that keeps the whole
+- `reminders` has the minutes before the start at which an alarm shows or plays something. Change the list, and `write` adds and leaves out
+  alarms for that. All others, such as those that send a mail, stay.
+- What has no field, such as guests, is in `other` as it was, and is written again. So a program that keeps the whole
   event loses nothing when it saves a file of another one.
 - A rule that a `Repeat` cannot say exactly, such as "on the 1st and the 15th", is not made into something similar. Then
   `repeats_more` is set, the event has its first time only, and the rule is in `other`. This is also set if there are single
@@ -650,7 +652,7 @@ entry.repeat = again.value(); // In its callback.
 - While the last day is no date yet, `value()` has the one before, and `isComplete()` is false. It calls back for that, too.
 - `RepeatInput.texts` has the words for other languages. The names of the months and the first day of the week are those of the `Calendar`.
 
-`AppointmentForm` has fields for all about one appointment: name, place, start and end, time zone, repeat and a text. In a window of
+`AppointmentForm` has fields for all about one appointment: name, place, start and end, time zone, repeat, reminder and a text. In a window of
 its own:
 
 ```zig
@@ -664,10 +666,35 @@ switch (try calendar.AppointmentForm.ask(gpa, "Appointment", event, &zones, .{ .
 - It is for a `calendar.ics.Event`, and changes only what the user changes, so alarms and guests from a calendar file stay.
 - The end moves with the start, so that it is as long as before. For whole days the end is the last day. If the user turns
   "All day" off again the times are back.
+- The user chooses one reminder from a list, which is another one for whole days. If the event has several, or another one, these are in the
+  list, too, and stay unless the user chooses something else.
 - If something is not complete, or it ends before it begins, a line below says so, and OK is gray.
 - As a widget among others, use `create`, `setEvent` and `event`. It calls back for each change, and `problem` tells what is wrong.
 - If only one of those that repeat should be changed, give it one with an `occurrence`, without the `repeat`. See `edit` in the example.
 - `AppointmentForm.texts` has the words for other languages.
+
+`Reminders` tells the program some time before something begins. It takes the same source as a planner, and looks at the `reminders` of its
+entries, which are minutes before the start:
+
+```zig
+var reminders: calendar.Reminders = .init(tell, null); // It must not move afterwards.
+defer reminders.deinit();
+try reminders.setSource(source);
+
+fn tell(_: ?*anyopaque, due: []const calendar.Reminders.Due) void {
+    for (due) |d| ...; // d.entry is its number, and d.start is by the clocks of the user.
+}
+```
+
+- Call `entriesChanged` when the entries are others. It asks for all of them then and when something was due, and otherwise only looks at the clock,
+  once a minute. If nothing is left to tell it does not wake up at all.
+- What is shown is up to the program, such as a `MessageBar` as in the example. It needs no window.
+- It knows the zones and what repeats. Whole days begin at midnight, so -540 is at 9 o'clock on the first one. "1 day before" is at the same
+  time by the clocks, also if they are put forward or back in between.
+- After the computer was asleep it tells what was due meanwhile, but only the last one for each entry.
+- It does not work while the program does not run. For catching up, store what `toldUntil` returns, and set `told` to it the next time.
+  What is more than a month old is left out.
+- `Reminders.describe` writes "10 minutes before", and `Reminders.texts` has the words for that.
 
 See examples/planner.zig.
 

@@ -47,6 +47,10 @@ pub const Event = struct {
     /// It happens on more days than those that are known here, as a Repeat cannot say all that a file can. The rule is in
     /// "other", and is written again unless "repeat" is set.
     repeats_more: bool = false,
+    /// How many minutes before the start, see Planner.Entry.reminders. These are from the alarms that show or play something at such a
+    /// time. The alarms are in "other", too, with all that is not known here, and write() leaves out those that are not in this list
+    /// any more.
+    reminders: []const i32 = &.{},
     /// All that has no field here, such as alarms and guests, with a "\n" between the lines.
     other: []const u8 = "",
 };
@@ -329,6 +333,12 @@ const Parser = struct {
             }
         }
         e.other = try p.readOther(lines, !is_plain or rule == null);
+        var reminders: std.ArrayList(i32) = .empty;
+        var alarms: Alarms = .{ .text = e.other };
+        while (alarms.next()) |alarm| if (alarm.minutes) |m| {
+            if (std.mem.indexOfScalar(i32, reminders.items, m) == null) try reminders.append(p.arena, m);
+        };
+        e.reminders = reminders.items;
         return found;
     }
 
@@ -512,6 +522,60 @@ fn unescaped(arena: Allocator, text: []const u8, several_lines: bool) error{OutO
     }
     return to[0..n];
 }
+
+/// Those that are in Event.other.
+const Alarms = struct {
+    text: []const u8,
+    index: usize = 0,
+
+    const Alarm = struct {
+        /// Where its first line begins, and the one behind it.
+        start: usize,
+        end: usize,
+        /// Before the start of the event. Null if it is at another time, or sends a mail, or runs something.
+        minutes: ?i32,
+    };
+
+    fn next(it: *Alarms) ?Alarm {
+        var depth: usize = 0;
+        var alarm: ?Alarm = null;
+        var is_shown = true;
+        while (it.index < it.text.len) {
+            const start = it.index;
+            const end = std.mem.indexOfScalarPos(u8, it.text, start, '\n') orelse it.text.len;
+            it.index = @min(end + 1, it.text.len);
+            const line = Line.init(it.text[start..end]) orelse continue;
+            if (line.is("BEGIN")) {
+                if (depth == 0 and line.begins("VALARM")) {
+                    alarm = .{ .start = start, .end = start, .minutes = null };
+                    is_shown = true;
+                }
+                depth += 1;
+            } else if (line.is("END")) {
+                depth -|= 1;
+                if (depth != 0) continue;
+                var a = alarm orelse continue;
+                a.end = it.index;
+                if (!is_shown) a.minutes = null;
+                return a;
+            } else if (depth == 1) if (alarm) |*a| {
+                if (line.is("ACTION")) is_shown = eqlName(line.value, "DISPLAY") or eqlName(line.value, "AUDIO");
+                if (line.is("TRIGGER")) a.minutes = minutesBefore(line);
+            };
+        }
+        return null;
+    }
+
+    fn minutesBefore(line: Line) ?i32 {
+        if (line.parameter("RELATED")) |to| if (!eqlName(to, "START")) return null;
+        const v = std.mem.trim(u8, line.value, " ");
+        const is_before = std.mem.startsWith(u8, v, "-");
+        const d = parseDuration(if (is_before) v[1..] else v) orelse return null;
+        if (@mod(d.seconds, 60) != 0) return null;
+        const minutes = @as(i64, d.days) * 24 * 60 + @divExact(d.seconds, 60);
+        return std.math.cast(i32, if (is_before) minutes else -minutes);
+    }
+};
 
 const Duration = struct { days: i32, seconds: i64 };
 
@@ -1146,11 +1210,22 @@ const Writer = struct {
     }
 
     fn writeOther(w: *Writer, e: Event) WriteError!void {
-        if (e.other.len == 0) return;
         const own_rule = e.repeat != null and hasRule(e.other);
+        var alarms: Alarms = .{ .text = e.other };
+        var alarm = alarms.next();
         var depth: usize = 0;
-        var lines = std.mem.splitScalar(u8, e.other, '\n');
-        while (lines.next()) |one| {
+        var index: usize = 0;
+        while (index < e.other.len) {
+            if (alarm) |a| if (a.start == index) {
+                alarm = alarms.next();
+                if (a.minutes) |m| if (std.mem.indexOfScalar(i32, e.reminders, m) == null) {
+                    index = a.end;
+                    continue;
+                };
+            };
+            const end = std.mem.indexOfScalarPos(u8, e.other, index, '\n') orelse e.other.len;
+            const one = e.other[index..end];
+            index = end + 1;
             const l = Line.init(one) orelse continue;
             if (l.is("END")) depth -|= 1;
             const is_rule = l.is("RRULE") or l.is("EXRULE") or l.is("EXDATE");
@@ -1158,6 +1233,29 @@ const Writer = struct {
             if (l.is("BEGIN")) depth += 1;
             if (!is_old) try w.line("{s}", .{one});
         }
+        for (e.reminders, 0..) |minutes, i| {
+            if (std.mem.indexOfScalar(i32, e.reminders[0..i], minutes) != null) continue;
+            alarms = .{ .text = e.other };
+            const is_there = while (alarms.next()) |a| {
+                if (a.minutes == minutes) break true;
+            } else false;
+            if (!is_there) try w.writeAlarm(minutes);
+        }
+    }
+
+    fn writeAlarm(w: *Writer, minutes: i32) WriteError!void {
+        try w.line("BEGIN:VALARM", .{});
+        try w.line("ACTION:DISPLAY", .{});
+        // There has to be one.
+        try w.line("DESCRIPTION:Reminder", .{});
+        const n = @abs(minutes);
+        const sign = if (0 < minutes) "-" else "";
+        if (n != 0 and n % (24 * 60) == 0) {
+            try w.line("TRIGGER:{s}P{d}D", .{ sign, n / (24 * 60) });
+        } else if (n != 0 and n % 60 == 0) {
+            try w.line("TRIGGER:{s}PT{d}H", .{ sign, n / 60 });
+        } else try w.line("TRIGGER:{s}PT{d}M", .{ sign, n });
+        try w.line("END:VALARM", .{});
     }
 
     fn hasRule(other: []const u8) bool {
@@ -1585,7 +1683,7 @@ test "writing a calendar file" {
     const except = [_]Date{ testDate("2027-01-06"), testDate("2027-01-13") };
     const start: Moment = testMoment("2026-12-30 09:00");
     const events = [_]Event{
-        .{ .uid = "a", .start = start, .end = testMoment("2026-12-30 10:00"), .zone = t.zones.get(0), .name = "Call; with, all \\ of them", .about = "One\nTwo\r", .place = "Here", .repeat = .{ .every = .week, .until = testDate("2027-07-07"), .except = &except }, .other = "BEGIN:VALARM\nTRIGGER:-PT10M\nEND:VALARM" },
+        .{ .uid = "a", .start = start, .end = testMoment("2026-12-30 10:00"), .zone = t.zones.get(0), .name = "Call; with, all \\ of them", .about = "One\nTwo\r", .place = "Here", .repeat = .{ .every = .week, .until = testDate("2027-07-07"), .except = &except }, .reminders = &.{ -540, 10, -540 }, .other = "BEGIN:VALARM\nTRIGGER:-PT10M\nEND:VALARM\nBEGIN:VALARM\nTRIGGER:-PT5M\nEND:VALARM\nCLASS:PUBLIC" },
         // Instead of the one on the 13th.
         .{ .uid = "a", .start = testMoment("2027-01-14 09:00"), .end = testMoment("2027-01-14 10:00"), .zone = &Zone.utc, .occurrence = testMoment("2027-01-13 08:00") },
         .{ .uid = "b", .start = .{ .date = testDate("2026-12-24") }, .end = .{ .date = testDate("2026-12-27") }, .all_day = true, .zone = t.zones.get(1), .repeat = .{ .every = .year, .times = 3, .until = testDate("2040-01-01") } },
@@ -1632,6 +1730,12 @@ test "writing a calendar file" {
         \\LOCATION:Here
         \\BEGIN:VALARM
         \\TRIGGER:-PT10M
+        \\END:VALARM
+        \\CLASS:PUBLIC
+        \\BEGIN:VALARM
+        \\ACTION:DISPLAY
+        \\DESCRIPTION:Reminder
+        \\TRIGGER:PT9H
         \\END:VALARM
         \\END:VEVENT
         \\BEGIN:VEVENT
@@ -1824,4 +1928,49 @@ test "bad calendar files" {
     var f = try ics.parse(testing.allocator, long, &t.zones);
     defer f.deinit();
     try expectEqual(50000, f.skipped);
+}
+
+test "reminders in a calendar file" {
+    var t: TestList = undefined;
+    try t.init();
+    defer t.zones.deinit();
+    const Case = struct { []const u8, ?i32 };
+    inline for ([_]Case{
+        .{ "TRIGGER:-PT10M", 10 },
+        .{ "TRIGGER;RELATED=START:-P1DT2H", 26 * 60 },
+        .{ "TRIGGER;RELATED=END:-PT10M", null },
+        .{ "TRIGGER:PT9H\nACTION:AUDIO", -540 },
+        .{ "TRIGGER:-P1W\nACTION:display", 7 * 24 * 60 },
+        .{ "TRIGGER:PT0S", 0 },
+        .{ "ACTION:EMAIL\nTRIGGER:-PT10M", null },
+        .{ "TRIGGER:-PT90S", null },
+        .{ "TRIGGER:-P4000000D", null },
+        .{ "TRIGGER;VALUE=DATE-TIME:20260701T100000Z", null },
+        .{ "TRIGGER:", null },
+        .{ "ACTION:DISPLAY", null },
+        .{ "BEGIN:X\nTRIGGER:-PT10M\nEND:X", null },
+    }) |case| {
+        const lines = "BEGIN:VALARM\n" ++ case[0] ++ "\nEND:VALARM";
+        var f = try t.event("DTSTART:20260702T070000\n" ++ lines);
+        defer f.deinit();
+        const e = f.events[0];
+        try testing.expectEqualSlices(i32, if (case[1]) |m| &.{m} else &.{}, e.reminders);
+        try expectText(lines, e.other);
+        // Another one instead of it, unless it is one that is not known here, and back.
+        var changed = e;
+        changed.reminders = &.{45};
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        try write(testing.allocator, testing.io, &out.writer, &.{changed}, test_options);
+        var again = try ics.parse(testing.allocator, out.written(), &t.zones);
+        defer again.deinit();
+        try testing.expectEqualSlices(i32, &.{45}, again.events[0].reminders);
+        try expectEqual(case[1] == null, std.mem.startsWith(u8, again.events[0].other, lines));
+    }
+    // Several, one of them twice, and one without an end.
+    var f = try t.event("DTSTART:20260702T070000\nBEGIN:VALARM\nTRIGGER:-P1D\nEND:VALARM\nBEGIN:VALARM\nTRIGGER:-PT5M\nEND:VALARM\nBEGIN:VALARM\nTRIGGER:-PT24H\nEND:VALARM");
+    defer f.deinit();
+    try testing.expectEqualSlices(i32, &.{ 1440, 5 }, f.events[0].reminders);
+    var open: Alarms = .{ .text = "END:X\nBEGIN:VALARM\nTRIGGER:-PT5M" };
+    try expectEqual(null, open.next());
 }

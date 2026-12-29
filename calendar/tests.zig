@@ -2362,3 +2362,287 @@ test "every style is in the list for themes" {
     }
     try expectEqual(count, calendar.styles.len);
 }
+
+const RemindersTest = struct {
+    const Told = struct { entry: usize, minutes: i32, start: calendar.Moment };
+
+    list: std.ArrayList(calendar.Planner.Entry) = .empty,
+    r: calendar.Reminders,
+    told: std.ArrayList(Told) = .empty,
+    asked: usize = 0,
+    then: enum { nothing, add, end } = .nothing,
+
+    fn start(x: *RemindersTest, now: calendar.Moment) !void {
+        x.* = .{ .r = .init(tell, x) };
+        x.r.now = calendar.Zone.user.toUtc(now);
+        try x.r.setSource(.{ .context = x, .vtable = &.{ .count = count, .entry = entry } });
+    }
+    fn end(x: *RemindersTest) void {
+        if (x.then != .end) x.r.deinit();
+        x.list.deinit(testing.allocator);
+        x.told.deinit(testing.allocator);
+    }
+    fn count(c: *anyopaque) usize {
+        const x: *RemindersTest = @ptrCast(@alignCast(c));
+        x.asked += 1;
+        return x.list.items.len;
+    }
+    fn entry(c: *anyopaque, i: usize) error{OutOfMemory}!calendar.Planner.Entry {
+        const x: *RemindersTest = @ptrCast(@alignCast(c));
+        return x.list.items[i];
+    }
+    fn tell(c: ?*anyopaque, due: []const calendar.Reminders.Due) void {
+        const x: *RemindersTest = @ptrCast(@alignCast(c.?));
+        for (due) |d| x.told.append(testing.allocator, .{ .entry = d.entry, .minutes = d.minutes, .start = d.start }) catch unreachable;
+        switch (x.then) {
+            .nothing => {},
+            .add => {
+                x.list.append(testing.allocator, x.list.items[0]) catch unreachable;
+                x.r.entriesChanged() catch unreachable;
+            },
+            .end => x.r.deinit(),
+        }
+    }
+    fn put(x: *RemindersTest, e: calendar.Planner.Entry) !void {
+        try x.list.append(testing.allocator, e);
+    }
+    /// What it tells at this time.
+    fn at(x: *RemindersTest, now: calendar.Moment, wanted: []const Told) !void {
+        x.r.now = calendar.Zone.user.toUtc(now);
+        try x.r.look();
+        try testing.expectEqualSlices(Told, wanted, x.told.items);
+        x.told.clearRetainingCapacity();
+    }
+};
+
+test "reminders are told once, and in their order" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    var x: RemindersTest = undefined;
+    try x.start(momentOf(22, "12:00"));
+    defer x.end();
+    const nine = momentOf(23, "09:00");
+    try x.put(.{ .start = nine, .end = momentOf(23, "10:00"), .reminders = &.{ 10, 24 * 60, 0, -5 } });
+    try x.put(.{ .start = .{ .date = day(2026, 12, 23) }, .end = .{ .date = day(2026, 12, 24) }, .all_day = true, .reminders = &.{ 15 * 60, -525 } });
+    try x.put(.{ .start = nine, .end = nine });
+    // The day before at 9 it is too late for the first ones.
+    try x.at(momentOf(22, "12:00"), &.{});
+    try x.at(momentOf(23, "08:44"), &.{});
+    const whole: RemindersTest.Told = .{ .entry = 1, .minutes = -525, .start = .{ .date = day(2026, 12, 23) } };
+    try x.at(momentOf(23, "08:45"), &.{whole});
+    try x.at(momentOf(23, "08:45"), &.{});
+    try x.at(momentOf(23, "08:50"), &.{.{ .entry = 0, .minutes = 10, .start = nine }});
+    try x.at(momentOf(23, "09:00"), &.{.{ .entry = 0, .minutes = 0, .start = nine }});
+    try x.at(momentOf(23, "09:05"), &.{.{ .entry = 0, .minutes = -5, .start = nine }});
+    // Nothing is left to wait for.
+    try expectEqual(null, x.r.next);
+
+    // After a while without looking it is only the last one of each, the earliest first.
+    x.r.told = calendar.Zone.user.toUtc(momentOf(20, "12:00"));
+    try x.at(momentOf(23, "08:55"), &.{ whole, .{ .entry = 0, .minutes = 10, .start = nine } });
+    // Somebody sets the clock back by a day. A second does not matter.
+    const before = x.r.now.?;
+    x.r.now = calendar.Moment.fromNumber(before.number() - 59);
+    try x.r.look();
+    x.list.items[0].reminders = &.{5};
+    try x.at(momentOf(23, "08:55"), &.{});
+    x.list.items[0].reminders = &.{ 10, 24 * 60, 0, -5 };
+    try x.at(momentOf(22, "08:00"), &.{});
+    try x.at(momentOf(22, "09:00"), &.{ .{ .entry = 0, .minutes = 1440, .start = nine }, .{ .entry = 1, .minutes = 900, .start = whole.start } });
+    // For a new one it may be too late, also if it had nothing to wait for since then.
+    x.list.items.len = 0;
+    try x.r.entriesChanged();
+    try x.at(momentOf(22, "09:00"), &.{});
+    x.r.now = calendar.Zone.user.toUtc(momentOf(23, "09:00"));
+    try x.put(.{ .start = nine, .end = nine, .reminders = &.{10} });
+    try x.r.entriesChanged();
+    try x.at(momentOf(23, "09:00"), &.{});
+}
+
+test "reminders of what repeats, and in other zones" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    var x: RemindersTest = undefined;
+    try x.start(momentOf(1, "00:00"));
+    defer x.end();
+    const Told = RemindersTest.Told;
+    const except = [_]flitz.Date{day(2026, 12, 9)};
+    try x.put(.{ .start = momentOf(2, "09:00"), .end = momentOf(2, "10:00"), .repeat = .{ .every = .week, .times = 4, .except = &except }, .reminders = &.{ 30, 2 * 24 * 60 } });
+    try x.at(momentOf(1, "00:00"), &.{});
+    try x.at(momentOf(2, "08:30"), &.{.{ .entry = 0, .minutes = 30, .start = momentOf(2, "09:00") }});
+    try x.at(momentOf(14, "08:59"), &.{});
+    try x.at(momentOf(14, "09:00"), &.{.{ .entry = 0, .minutes = 2880, .start = momentOf(16, "09:00") }});
+    // Those that it slept through.
+    try x.at(momentOf(24, "00:00"), &.{.{ .entry = 0, .minutes = 30, .start = momentOf(23, "09:00") }});
+    try expectEqual(null, x.r.next);
+    // After more than a month it is not told any more.
+    x.r.told = x.r.now;
+    try x.at(.{ .date = day(2027, 2, 1) }, &.{});
+    x.r.told = calendar.Zone.user.toUtc(momentOf(20, "00:00"));
+    try x.at(.{ .date = day(2027, 2, 1) }, &.{});
+
+    // In its own zone it is a day later already, and by the clocks of the user it is told a day earlier.
+    const berlin = calendar.Zone.fromRule("Berlin", "CET-1CEST,M3.5.0,M10.5.0/3").?;
+    x.list.items.len = 0;
+    const first: calendar.Moment = .{ .date = day(2027, 3, 27), .time = timeOf("12:00") };
+    try x.put(.{ .start = first, .end = first.addMinutes(30).?, .zone = &berlin, .repeat = .{ .every = .day }, .reminders = &.{ 24 * 60, 90 } });
+    x.r.now = berlin.toUtc(.{ .date = day(2027, 3, 26) });
+    try x.r.entriesChanged();
+    // The clocks are put forward on the 28th: it is at noon each day, and a day before is at noon, too.
+    for ([_]struct { i32, *const [5]u8, i32, i32 }{ .{ 26, "12:00", 1440, 27 }, .{ 27, "10:30", 90, 27 }, .{ 27, "12:00", 1440, 28 }, .{ 28, "10:30", 90, 28 }, .{ 28, "12:00", 1440, 29 } }) |c| {
+        const now = berlin.toUtc(.{ .date = day(2027, 3, c[0]), .time = timeOf(c[1]) }).?;
+        const start: calendar.Moment = .{ .date = day(2027, 3, c[3]), .time = first.time };
+        x.r.now = now.addMinutes(-1);
+        try x.r.look();
+        try expectEqual(0, x.told.items.len);
+        x.r.now = now;
+        try x.r.look();
+        try testing.expectEqualSlices(Told, &.{.{ .entry = 0, .minutes = c[2], .start = berlin.convert(start, &calendar.Zone.user).? }}, x.told.items);
+        x.told.clearRetainingCapacity();
+    }
+    // Late in the evening before the clocks are put forward 24 hours later is not the next day, but the one after it.
+    x.list.items.len = 0;
+    const late: calendar.Moment = .{ .date = day(2027, 3, 20), .time = timeOf("23:30") };
+    try x.put(.{ .start = late, .end = late, .zone = &berlin, .repeat = .{ .every = .day }, .reminders = &.{24 * 60} });
+    x.r.now = berlin.toUtc(.{ .date = day(2027, 3, 27), .time = timeOf("23:29") });
+    x.r.told = x.r.now;
+    try x.r.look();
+    try expectEqual(x.r.now.?.addMinutes(1).?.number(), x.r.next.?);
+    // At the ends of time nothing goes wrong.
+    x.list.items.len = 0;
+    const last: calendar.Moment = .{ .date = day(9999, 12, 31) };
+    const lowest: calendar.Moment = .{ .date = day(1, 1, 1) };
+    for ([_]calendar.Moment{ last, lowest }) |m| for ([_]?calendar.Repeat{ null, .{ .every = .day } }) |repeat| {
+        try x.put(.{ .start = m, .end = m, .repeat = repeat, .reminders = &.{ std.math.maxInt(i32), std.math.minInt(i32) } });
+    };
+    x.r.now = last;
+    try x.r.look();
+    x.told.clearRetainingCapacity();
+    x.r.now = lowest;
+    try x.r.look();
+}
+
+test "reminders by themselves" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    var x: RemindersTest = undefined;
+    try x.start(momentOf(1, "00:00"));
+    defer x.end();
+    x.r.now = null;
+    x.r.told = null;
+    try x.r.setSource(x.r.source);
+    try x.r.entriesChanged();
+    try app.wait(0);
+    try expectEqual(1, x.asked);
+    x.asked = 0;
+    // One minute and at most two seconds from now.
+    const now = calendar.Zone.utc.now();
+    const start = calendar.Moment.fromNumber(now.number() + 61).?;
+    const e: calendar.Planner.Entry = .{ .start = start, .end = start, .zone = &calendar.Zone.utc, .reminders = &.{1} };
+    try x.put(e);
+    try x.r.entriesChanged();
+    try x.r.entriesChanged();
+    try app.wait(0);
+    // All changes at once, and then not before it is due.
+    try expectEqual(1, x.asked);
+    try expect(x.r.next.? == now.number() + 1);
+    x.then = .add;
+    for (0..100) |_| {
+        if (0 < x.told.items.len) break;
+        try app.wait(0.05);
+    }
+    try expectEqual(1, x.told.items.len);
+    try expectEqual(calendar.Zone.utc.convert(start, &calendar.Zone.user).?, x.told.items[0].start);
+    // The new one came too late, so nothing is told for it.
+    try app.wait(0);
+    try expectEqual(1, x.told.items.len);
+    try expectEqual(2, x.list.items.len);
+    try expectEqual(null, x.r.next);
+
+    // What a program stores, and gets back the next time. It is told in between, and may end all of it.
+    const until = x.r.toldUntil();
+    try expect(!until.before(now));
+    x.told.clearRetainingCapacity();
+    x.list.items.len = 1;
+    x.r.deinit();
+    x.r = .init(RemindersTest.tell, &x);
+    x.r.told = now.addMinutes(-60);
+    x.then = .end;
+    try x.r.setSource(.{ .context = &x, .vtable = &.{ .count = RemindersTest.count, .entry = RemindersTest.entry } });
+    // Also if there is a change before it has looked.
+    try x.r.entriesChanged();
+    try app.wait(0);
+    try expectEqual(1, x.told.items.len);
+}
+
+test "the words for a reminder" {
+    for ([_]struct { i32, bool, []const u8 }{
+        .{ 0, false, "When it begins" },
+        .{ 1, false, "1 minute before" },
+        .{ 90, false, "90 minutes before" },
+        .{ 60, false, "1 hour before" },
+        .{ -120, false, "2 hours after it begins" },
+        .{ 1440, false, "1 day before" },
+        .{ 20160, false, "2 weeks before" },
+        .{ -540, true, "On the day at 09:00" },
+        .{ 0, true, "On the day at 00:00" },
+        .{ 1, true, "The day before at 23:59" },
+        .{ 2340, true, "2 days before at 09:00" },
+        .{ -1980, true, "1 day later at 09:00" },
+    }) |c| {
+        var buffer: [60]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buffer);
+        try calendar.Reminders.describe(&w, c[0], c[1]);
+        try expectText(c[2], w.buffered());
+    }
+}
+
+test "the reminder in an appointment form" {
+    var x: FormTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.f;
+    const Do = struct {
+        fn choose(m: *flitz.Menu, i: usize) !void {
+            m.choose(m.group.children.items[i]);
+            try app.check();
+        }
+        fn expectChosen(form: *calendar.AppointmentForm, wanted: []const i32, text: []const u8) !void {
+            try testing.expectEqualSlices(i32, wanted, form.event().reminders);
+            try expectText(text, form.reminder.current().?.label);
+        }
+    };
+    try Do.expectChosen(f, &.{}, "Never");
+    try Do.choose(f.reminder, 3);
+    try Do.expectChosen(f, &.{10}, "10 minutes before");
+    try expectEqual(1, calls);
+    // For whole days there are others, and the old one comes back.
+    try x.toggle(f.all_day);
+    try Do.expectChosen(f, &.{-540}, "On the day at 09:00");
+    try Do.choose(f.reminder, 2);
+    try Do.expectChosen(f, &.{900}, "The day before at 09:00");
+    try x.toggle(f.all_day);
+    try Do.expectChosen(f, &.{10}, "10 minutes before");
+    try x.toggle(f.all_day);
+    try Do.expectChosen(f, &.{900}, "The day before at 09:00");
+
+    // Those that are not in the list stay, and the user can go back to them.
+    var e = x.meeting();
+    e.reminders = &.{ 1440, 7 };
+    try f.setEvent(e);
+    try Do.expectChosen(f, &.{ 1440, 7 }, "1 day before, 7 minutes before");
+    try testing.expectEqualDeep(e, f.event());
+    const last = f.reminder.group.children.items.len - 1;
+    try Do.choose(f.reminder, 0);
+    try Do.expectChosen(f, &.{}, "Never");
+    try Do.choose(f.reminder, last);
+    try Do.expectChosen(f, &.{ 1440, 7 }, "1 day before, 7 minutes before");
+    // Without one there is none for whole days either.
+    try f.setEvent(x.meeting());
+    try expectEqual(last, f.reminder.group.children.items.len);
+    try x.toggle(f.all_day);
+    try Do.expectChosen(f, &.{}, "Never");
+}

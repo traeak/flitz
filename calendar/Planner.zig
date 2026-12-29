@@ -80,6 +80,10 @@ pub const Entry = struct {
     /// Only in the tooltip, below the name and the time.
     place: []const u8 = "",
     about: []const u8 = "",
+    /// So many minutes before the start somebody wants to know about it, in any order. Below 0 it is after it, as for whole days, which
+    /// begin at midnight: -9 * 60 is at 9 o'clock on the first day. The planner does not show them. They are for Reminders, and only
+    /// have to be valid until the next entry is asked for.
+    reminders: []const i32 = &.{},
     /// If empty it is all of the above.
     tooltip: []const u8 = "",
     /// The user cannot change, rename or remove it.

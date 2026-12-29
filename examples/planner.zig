@@ -6,7 +6,7 @@
 //! A week with appointments. Drag over an empty place to add one, drag one to move it, and drag its edges to make it longer
 //! or shorter. The row above the hours is for whole days, and things can be dragged there and back. A double click
 //! opens a form for all of it, F2 changes only the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. It reads and writes
-//! the calendar files (.ics) of other programs.
+//! the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than a minute.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -37,6 +37,11 @@ const Plan = struct {
     days: *flitz.Menu,
     zone: *calendar.ZoneInput,
     zones: *calendar.ZoneList,
+    message: *flitz.MessageBar,
+    reminders: calendar.Reminders,
+    /// The appointment in the message.
+    told_uid: []const u8 = "",
+    told_day: Date = undefined,
 
     fn from(context: *anyopaque) *Plan {
         return @ptrCast(@alignCast(context));
@@ -47,11 +52,11 @@ const Plan = struct {
     fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!Planner.Entry {
         const a = from(context).list.items[i];
         const e = a.event;
-        return .{ .start = e.start, .end = e.end, .name = e.name, .color = a.color, .all_day = e.all_day, .repeat = e.repeat, .zone = e.zone, .place = e.place, .about = e.about };
+        return .{ .start = e.start, .end = e.end, .name = e.name, .color = a.color, .all_day = e.all_day, .repeat = e.repeat, .zone = e.zone, .place = e.place, .about = e.about, .reminders = e.reminders };
     }
     fn add(context: *anyopaque, when: Planner.When) error{OutOfMemory}!?usize {
         const p = from(context);
-        try p.append(.{ .start = when.start, .end = when.end, .all_day = when.all_day, .name = "New", .zone = p.planner.zone }, p.list.items.len);
+        try p.append(.{ .start = when.start, .end = when.end, .all_day = when.all_day, .name = "New", .zone = p.planner.zone, .reminders = if (when.all_day) &.{} else &.{10} }, p.list.items.len);
         return p.list.items.len - 1;
     }
 
@@ -275,6 +280,39 @@ const Plan = struct {
         p.update() catch |err| app.fail(err);
     }
 
+    /// Something begins soon. Usually this is only one.
+    fn remind(context: ?*anyopaque, due: []const calendar.Reminders.Due) void {
+        from(context.?).tell(due) catch |err| app.fail(err);
+    }
+    fn tell(p: *Plan, due: []const calendar.Reminders.Due) !void {
+        var text: std.Io.Writer.Allocating = .init(app.gpa);
+        defer text.deinit();
+        for (due, 0..) |d, i| {
+            const e = p.list.items[d.entry].event;
+            var date: [10]u8 = undefined;
+            var time: [11]u8 = undefined;
+            const separator = if (i == 0) "" else "; ";
+            text.writer.print("{s}{s}: {s}", .{ separator, e.name, d.start.date.write(&date) }) catch return error.OutOfMemory;
+            if (!d.all_day) text.writer.print(" {s}", .{d.start.time.write(&time, false)}) catch return error.OutOfMemory;
+            if (0 < e.place.len) text.writer.print(", {s}", .{e.place}) catch return error.OutOfMemory;
+            p.told_uid = e.uid;
+            p.told_day = d.start.date;
+        }
+        try p.message.open(text.written(), .{ .buttons = &.{"Sho&w"} });
+    }
+    fn messageClosed(_: *flitz.Widget, data: ?*anyopaque) void {
+        const p = from(data.?);
+        if (p.message.chosen == null) return;
+        // It may be gone, or in another place in the list.
+        for (p.list.items, 0..) |a, i| if (std.mem.eql(u8, a.event.uid, p.told_uid)) {
+            p.showDays(p.told_day);
+            p.planner.setCurrent(i);
+            p.planner.show(i);
+            break;
+        };
+        p.update() catch |err| app.fail(err);
+    }
+
     /// As many as the menu says, with this one.
     fn showDays(p: *Plan, day: Date) void {
         const i = p.days.value() orelse 2;
@@ -305,6 +343,8 @@ const Plan = struct {
 
     /// The other widgets show the same as the planner.
     fn update(p: *Plan) !void {
+        // Also if only the days have changed, but it does not take long.
+        if (p.reminders.source != null) try p.reminders.entriesChanged();
         var shown = p.planner.shownDays();
         // Without the days of other months around it.
         if (p.planner.kind == .month) {
@@ -375,7 +415,12 @@ pub fn main(process: std.process.Init) !void {
         .days = try .create(.choice, g, .{}, ""),
         .zone = try .create(g, .{}, "&Time zone", &zones),
         .zones = &zones,
+        .message = try .create(g, .{}),
+        .reminders = .init(Plan.remind, null),
     };
+    plan.reminders.context = &plan;
+    defer plan.reminders.deinit();
+    plan.message.group.widget.setCallback(Plan.messageClosed, &plan);
     const open: *flitz.Button = try .create(g, .{}, "&Open\u{2026}");
     open.widget.setCallback(Plan.openChosen, &plan);
     const save: *flitz.Button = try .create(g, .{}, "&Save\u{2026}");
@@ -421,6 +466,13 @@ pub fn main(process: std.process.Init) !void {
     try plan.putDays(-2, 4, "Kim is away", 2);
     try plan.putDays(3, 3, "Holidays", 1);
     try plan.putDays(1, 1, "Birthday", 3);
+    if (!common.isPicture()) {
+        // The program tells it when the next minute begins.
+        const now: Moment = .now();
+        const soon = Moment.fromNumber(@divFloor(now.number(), 60) * 60 + 6 * 60).?;
+        try plan.append(.{ .start = soon, .end = soon.addMinutes(15).?, .name = "A short break", .reminders = &.{5} }, 1);
+        try plan.reminders.setSource(.{ .context = &plan, .vtable = &Plan.vtable });
+    }
     plan.planner.all_day_row = true;
     plan.planner.setSource(.{ .context = &plan, .vtable = &Plan.vtable });
     plan.planner.group.widget.setCallback(Plan.planned, &plan);
@@ -430,9 +482,9 @@ pub fn main(process: std.process.Init) !void {
 
     // Room for the longest text, whatever the font is.
     plan.about.columns = 24;
-    try g.setLayout(row(&.{
+    try g.setLayout(column(&.{ fixed(plan.message), grow(row(&.{
         fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(plan.days), fixed(plan.zone), fixed(plan.about), fixed(plan.repeats), grow(flitz.layout.space), fixed(row(&.{ grow(open), grow(save) })) })),
         grow(plan.planner),
-    }), .{});
+    })) }), .{});
     try common.run(window);
 }

@@ -4,7 +4,7 @@
 // see COPYING at the top of the repository.
 
 //! All about one appointment, to look at and to change: its name and place, when it is and in which time zone, how it repeats,
-//! and a text. It has an event of a calendar file, see ics.zig, and what it does not show stays as it is.
+//! how long before somebody wants to know, and a text. It has an event of a calendar file, see ics.zig, and what it does not show stays as it is.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -18,7 +18,9 @@ const Date = flitz.Date;
 const DateInput = flitz.DateInput;
 const Group = flitz.Group;
 const Input = flitz.Input;
+const Menu = flitz.Menu;
 const Moment = @import("Moment.zig");
+const Reminders = @import("Reminders.zig");
 const RepeatInput = @import("RepeatInput.zig");
 const Style = flitz.Style;
 const Time = flitz.Time;
@@ -33,7 +35,8 @@ const AppointmentForm = @This();
 
 const Error = Widget.Error;
 
-/// Change these for another language, before the first one is created. Those for the repeat are in RepeatInput.texts.
+/// Change these for another language, before the first one is created. Those for the repeat are in RepeatInput.texts, and those for the
+/// reminder in Reminders.texts.
 pub const Texts = struct {
     name: []const u8 = "&Name",
     place: []const u8 = "&Place",
@@ -41,6 +44,7 @@ pub const Texts = struct {
     end: []const u8 = "&To",
     all_day: []const u8 = "&All day",
     zone: []const u8 = "Time &zone",
+    reminder: []const u8 = "R&emind me",
     about: []const u8 = "Te&xt",
     /// For the button of ask().
     remove: []const u8 = "&Delete",
@@ -75,9 +79,16 @@ end_day: *DateInput,
 end_time: *TimeInput,
 zone: *ZoneInput,
 repeat: *RepeatInput,
+/// The first one is for none, then come those of offered(), and at last the given ones if they are not among them.
+reminder: *Menu,
 about: *Input,
 /// What is wrong, or else nothing.
 note: *Widget,
+
+/// What the last item of "reminder" stands for.
+given_reminders: []const i32 = &.{},
+/// Those that it had before the user turned whole days on or off.
+other_reminders: ?[]const i32 = null,
 
 const usual: Moment = .{ .date = .{ .year = 1970, .month = 1, .day = 1 } };
 /// If whole days become an appointment with a time.
@@ -109,6 +120,7 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneLi
         .end_time = undefined,
         .zone = undefined,
         .repeat = undefined,
+        .reminder = undefined,
         .about = undefined,
         .note = undefined,
     };
@@ -130,6 +142,7 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneLi
     f.end_time = try .create(g, .{}, "");
     f.zone = try .create(g, .{}, texts.zone, zones);
     f.repeat = try .create(g, .{}, "");
+    f.reminder = try .create(.choice, g, .{}, texts.reminder);
     f.about = try .create(g, .{}, texts.about);
     f.about.kind = .word_wrap;
     f.about.rows = 4;
@@ -138,7 +151,8 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneLi
     for ([_]*Input{ f.name, f.place, f.about }) |i| i.widget.when = .{ .changed = true };
     for ([_]*Widget{
         &f.name.widget,          &f.place.widget,          &f.start_day.group.widget, &f.start_time.group.widget, &f.all_day.widget,
-        &f.end_day.group.widget, &f.end_time.group.widget, &f.zone.group.widget,      &f.repeat.group.widget,     &f.about.widget,
+        &f.end_day.group.widget, &f.end_time.group.widget, &f.zone.group.widget,      &f.repeat.group.widget,     f.reminder.widget(),
+        &f.about.widget,
     }) |c| c.setCallback(changed, f);
     try g.setLayout(layouts.column(&.{
         layouts.fixed(f.name),
@@ -147,6 +161,7 @@ pub fn create(parent: *Group, rect: Rectangle, label: []const u8, zones: *ZoneLi
         layouts.fixed(layouts.row(&.{ layouts.fixed(f.end_day), layouts.fixed(f.end_time), layouts.grow(layouts.space) })),
         layouts.fixed(f.zone),
         layouts.fixed(f.repeat),
+        layouts.fixed(layouts.row(&.{ layouts.fixed(f.reminder), layouts.grow(layouts.space) })),
         layouts.grow(f.about),
         layouts.fixed(f.note),
     }), .{ .border = 0 });
@@ -185,6 +200,8 @@ pub fn setEvent(f: *AppointmentForm, to: ics.Event) Error!void {
     try f.zone.setValue(if (to.zone) |z| z.name else to.zone_name);
     try f.repeat.setFirst(to.start.date);
     try f.repeat.setValue(to.repeat);
+    f.other_reminders = null;
+    try f.showReminders();
     try f.refresh();
 }
 
@@ -243,6 +260,52 @@ fn showEnd(f: *AppointmentForm) Error!void {
     if (!f.given.all_day) try f.end_time.setValue(f.given.end.time);
 }
 
+/// Minutes before the start, see Planner.Entry.reminders.
+fn offered(all_day: bool) []const i32 {
+    const day = 24 * 60;
+    // On the day at 9 o'clock, and some days before at the same time.
+    const nine = -9 * 60;
+    return if (all_day) &.{ nine, nine + day, nine + 2 * day, nine + 7 * day } else &.{ 0, 5, 10, 15, 30, 60, 2 * 60, day, 2 * day, 7 * day };
+}
+
+fn showReminders(f: *AppointmentForm) Error!void {
+    const m = f.reminder;
+    const all_day = f.given.all_day;
+    const now = f.given.reminders;
+    m.item = null;
+    m.group.clear();
+    _ = try m.add(Reminders.texts.none, null, null);
+    var index: ?usize = if (now.len == 0) 0 else null;
+    var text: std.Io.Writer.Allocating = .init(app.gpa);
+    defer text.deinit();
+    for (offered(all_day), 1..) |minutes, i| {
+        if (now.len == 1 and now[0] == minutes) index = i;
+        text.clearRetainingCapacity();
+        Reminders.describe(&text.writer, minutes, all_day) catch return error.OutOfMemory;
+        _ = try m.add(text.written(), null, null);
+    }
+    f.given_reminders = &.{};
+    if (index == null) {
+        f.given_reminders = now;
+        text.clearRetainingCapacity();
+        for (now, 0..) |minutes, i| {
+            if (0 < i) text.writer.writeAll(", ") catch return error.OutOfMemory;
+            Reminders.describe(&text.writer, minutes, all_day) catch return error.OutOfMemory;
+        }
+        _ = try m.add(text.written(), null, null);
+        index = m.group.children.items.len - 1;
+    }
+    m.setValue(index);
+    m.widget().relayout();
+}
+
+fn chosenReminders(f: *const AppointmentForm) []const i32 {
+    const i = f.reminder.value() orelse 0;
+    const all = offered(f.given.all_day);
+    if (i == 0) return &.{};
+    return if (i <= all.len) all[i - 1 ..][0..1] else f.given_reminders;
+}
+
 /// All that follows from the others.
 fn refresh(f: *AppointmentForm) Error!void {
     const all_day = f.given.all_day;
@@ -282,6 +345,8 @@ fn take(f: *AppointmentForm, w: *Widget) Error!void {
         }
     } else if (w == &f.repeat.group.widget) {
         e.repeat = f.repeat.value();
+    } else if (w == f.reminder.widget()) {
+        e.reminders = f.chosenReminders();
     }
     const is_start = w == &f.start_day.group.widget or w == &f.start_time.group.widget;
     if (is_start and !e.start.eql(old)) {
@@ -309,8 +374,14 @@ fn takeAllDay(f: *AppointmentForm, on: bool) Error!void {
         if (!e.start.before(e.end)) e.end = e.start.addMinutes(60) orelse e.start;
     }
     e.all_day = on;
+    // Ten minutes before a whole day would be in the night.
+    const old = e.reminders;
+    const usual_one = offered(on)[if (on) 0 else 2..][0..1];
+    e.reminders = f.other_reminders orelse if (old.len == 0) old else usual_one;
+    f.other_reminders = old;
     try f.showStart();
     try f.showEnd();
+    try f.showReminders();
 }
 
 /// This may call back, so do nothing after it.
