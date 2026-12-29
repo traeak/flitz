@@ -3,8 +3,8 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! Texts in tabs that can be closed and moved, also from one side to the other, and to another window. The arrow at the end of
-//! the tabs shows all of them.
+//! Texts in tabs that can be closed and moved, also from one side to the other, and to another window. One that is
+//! dropped outside of all windows gets its own. The arrow at the end of the tabs shows all of them.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -21,13 +21,10 @@ const Desk = struct {
     sides: [2]?*flitz.TabGroup = .{ null, null },
     status: *flitz.StatusBar,
 
-    /// Windows that were closed are used again.
+    /// Windows that were closed are used again. It is not shown yet.
     fn open(sides: usize) !*Desk {
         const all = desks.items;
-        for (all[@min(1, all.len)..]) |d| if (!d.window.isShown()) {
-            try d.window.show();
-            return d;
-        };
+        for (all[@min(1, all.len)..]) |d| if (!d.window.isShown()) return d;
         const d = try flitz.app.gpa.create(Desk);
         errdefer flitz.app.gpa.destroy(d);
         const window: *flitz.Window = try .create(0, 0, "documents");
@@ -43,6 +40,7 @@ const Desk = struct {
             tabs.keeps_width = true;
             tabs.moving = true;
             tabs.receiving = .{};
+            tabs.leaving = .{ .context = d, .open = openOwn, .accepts = canLeave };
             tabs.closing = .{ .context = d, .close = close };
             tabs.group.widget.setCallback(changed, d);
             side.* = tabs;
@@ -127,6 +125,16 @@ fn newWindow(_: *flitz.Widget, _: ?*anyopaque) void {
     if (d.count() == 0) _ = open(d.sides[0].?, "Drag tabs from one window to the other.\n") catch |err| return flitz.app.fail(err);
     d.window.show() catch |err| return flitz.app.fail(err);
     d.show("Another window") catch |err| flitz.app.fail(err);
+}
+
+/// For a text that was dropped outside.
+fn openOwn(_: *anyopaque, _: *flitz.TabGroup, _: *flitz.Widget) flitz.app.Error!?*flitz.TabGroup {
+    return (try Desk.open(1)).sides[0];
+}
+
+/// The only one in a window already has its own.
+fn canLeave(data: *anyopaque, _: *flitz.TabGroup, _: *flitz.Widget) bool {
+    return 1 < Desk.from(data).count();
 }
 
 fn close(data: *anyopaque, _: *flitz.TabGroup, card: *flitz.Widget) flitz.app.Error!void {

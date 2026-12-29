@@ -205,26 +205,7 @@ pub fn show(w: *Window) Error!void {
         vt.show(app.backend.context, h);
         return;
     }
-    const is_new_look = w.restyled != app.restyled;
-    if (is_new_look) w.restyle();
-    const is_measured = base.rect.w <= 0 or base.rect.h <= 0;
-    if (is_measured) {
-        try base.fit();
-    } else if (is_new_look and w.limits == null and w.group.kept_layout != null) {
-        // As in updateLimits() for those that were open.
-        const least = try w.naturalLimits();
-        base.resize(.init(base.rect.x, base.rect.y, @max(base.rect.w, least.min_w), @max(base.rect.h, least.min_h)));
-    }
-    try base.layout();
-    if (is_measured and w.group.kept_layout != null) {
-        // The height of some follows from the width, which they only know now.
-        const size = try base.measure();
-        if (size.h != base.rect.h) {
-            base.resize(.init(base.rect.x, base.rect.y, base.rect.w, size.h));
-            try base.layout();
-        }
-    }
-    base.layout_damage = .{};
+    try w.prepare();
     const limits = w.limits orelse try w.naturalLimits();
     w.known_limits = limits;
     try app.windows.ensureUnusedCapacity(app.gpa, 1);
@@ -252,6 +233,33 @@ pub fn show(w: *Window) Error!void {
         if (w.state != .normal) if (vt.setState) |set| set(app.backend.context, h, w.state);
     }
     vt.show(app.backend.context, h);
+}
+
+/// Gives a window that is not open the size and the places of what is in it that it is going to have, as show() does. This is for
+/// those that have to know them before that.
+pub fn prepare(w: *Window) error{OutOfMemory}!void {
+    if (w.handle != null) return;
+    const base = w.widget();
+    const is_new_look = w.restyled != app.restyled;
+    if (is_new_look) w.restyle();
+    const is_measured = base.rect.w <= 0 or base.rect.h <= 0;
+    if (is_measured) {
+        try base.fit();
+    } else if (is_new_look and w.limits == null and w.group.kept_layout != null) {
+        // As in updateLimits() for those that were open.
+        const least = try w.naturalLimits();
+        base.resize(.init(base.rect.x, base.rect.y, @max(base.rect.w, least.min_w), @max(base.rect.h, least.min_h)));
+    }
+    try base.layout();
+    if (is_measured and w.group.kept_layout != null) {
+        // The height of some follows from the width, which they only know now.
+        const size = try base.measure();
+        if (size.h != base.rect.h) {
+            base.resize(.init(base.rect.x, base.rect.y, base.rect.w, size.h));
+            try base.layout();
+        }
+    }
+    base.layout_damage = .{};
 }
 
 /// After the scale of the program or of its text has changed: as large as the contents need, and not larger than the monitor if

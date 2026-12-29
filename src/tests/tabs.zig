@@ -995,3 +995,207 @@ test "dragging tabs to another window" {
     window.hide();
     try expect(p.a.landing == null);
 }
+
+/// Opens windows for tabs that leave.
+const Opener = struct {
+    p: *TabPair,
+    window: ?*flitz.Window = null,
+    tabs: ?*flitz.TabGroup = null,
+    refuses: bool = false,
+    calls: usize = 0,
+    does: enum { opens, nothing, shows, destroys_group, destroys_card, fails } = .opens,
+
+    fn accepts(context: *anyopaque, _: *flitz.TabGroup, _: *flitz.Widget) bool {
+        return !@as(*Opener, @ptrCast(@alignCast(context))).refuses;
+    }
+    fn open(context: *anyopaque, t: *flitz.TabGroup, card: *flitz.Widget) app.Error!?*flitz.TabGroup {
+        const o: *Opener = @ptrCast(@alignCast(context));
+        o.calls += 1;
+        std.debug.assert(t.indexOf(card) != null);
+        if (o.does == .nothing) return null;
+        if (o.does == .fails) return error.OutOfMemory;
+        const window: *flitz.Window = try .create(0, 0, "own");
+        o.window = window;
+        const above: *flitz.Button = try .create(&window.group, .{}, "Above");
+        const tabs: *flitz.TabGroup = try .create(&window.group, .{});
+        tabs.group.widget.setCallback(TabPair.callback, o.p);
+        try window.group.setLayout(layout.column(&.{ fixed(above), grow(tabs) }), .{});
+        o.tabs = tabs;
+        if (o.does == .shows) try window.show();
+        if (o.does == .destroys_group) t.group.widget.destroy();
+        if (o.does == .destroys_card) card.destroy();
+        return tabs;
+    }
+    fn end(o: *Opener) void {
+        if (o.window) |w| w.destroy();
+        o.window = null;
+        o.tabs = null;
+    }
+    /// Where the mouse is in the tab, and how far it is below the top of it, if it is at this place of the screen.
+    fn grabbed(o: *Opener, x: i32, y: i32) ![2]i32 {
+        const t = o.tabs.?;
+        const r = (try tabPlace(t, t.group.children.items[0])).moved(o.window.?.widget().rect.x + t.group.widget.rect.x, o.window.?.widget().rect.y + t.group.widget.rect.y);
+        return .{ if (app.right_to_left) r.right() - 1 - x else x - r.x, y - r.y };
+    }
+};
+
+test "a tab that is dropped outside gets a window of its own" {
+    for ([_]bool{ false, true }) |rtl| {
+        var p: TabPair = .{};
+        try p.start(3, 2);
+        defer p.end();
+        app.setRightToLeft(rtl);
+        try p.s.headless.post(p.window, .{ .rect = .init(200, 300, 300, 260) });
+        var o: Opener = .{ .p = &p };
+        defer o.end();
+        p.a.leaving = .{ .context = &o, .open = Opener.open, .accepts = Opener.accepts };
+        p.a.group.widget.cursor = .hand;
+        const all = p.a.group.children.items;
+        const card = all[1];
+        const other = all[2];
+        p.a.setCurrent(card);
+        try app.check();
+        const field = card.asGroup().?.children.items[0];
+        try expect(field.takeFocus());
+        try typeText(&p.s, p.window, "ab");
+        const start = try TabPair.middle(p.a, card);
+        // Where in the tab it was taken, from the side where one begins to read.
+        const place = try tabPlace(p.a, card);
+        const along = if (rtl) place.right() - 1 - start[0] else start[0] - place.x;
+
+        // Not in the window, nor right beside it.
+        for ([_][2]i32{ .{ 150, 125 }, .{ 150, -20 }, .{ 320, 100 } }) |at| {
+            try holdTo(&p.s, p.window, start, at);
+            try expect(!p.a.is_out and p.s.headless.cursor.eql(.hand));
+            try press(&p.s, p.window, .escape, "");
+            try mouse(&p.s, p.window, at[0], at[1], false);
+        }
+        // Farther away the pointer tells it, and the tab is where it was.
+        const far = [2]i32{ 500, 40 };
+        try holdTo(&p.s, p.window, start, .{ if (rtl) 1 else 290, start[1] });
+        try expect(p.a.indexOf(card) != 1);
+        try moveTo(&p.s, p.window, far[0], far[1]);
+        try expect(p.a.is_out and p.s.headless.cursor.eql(.move) and p.a.indexOf(card) == 1);
+        try moveTo(&p.s, p.window, 150, 200);
+        try expect(!p.a.is_out and p.b.landing != null and p.s.headless.cursor.eql(.hand));
+        try moveTo(&p.s, p.window, far[0], far[1]);
+        try press(&p.s, p.window, .escape, "");
+        try expect(!p.a.is_out and p.s.headless.cursor.eql(.hand));
+        try mouse(&p.s, p.window, far[0], far[1], false);
+        try expectEqual(0, o.calls);
+        // The program can refuse it before and afterwards, and nothing leaves while there is a dialog.
+        o.refuses = true;
+        try holdTo(&p.s, p.window, start, far);
+        try expect(!p.a.is_out);
+        try press(&p.s, p.window, .escape, "");
+        try mouse(&p.s, p.window, far[0], far[1], false);
+        o.refuses = false;
+        o.does = .nothing;
+        p.n = 0;
+        try holdTo(&p.s, p.window, start, far);
+        try mouse(&p.s, p.window, far[0], far[1], false);
+        try expect(o.calls == 1 and p.n == 0 and p.a.indexOf(card) == 1);
+        o.does = .opens;
+        try holdTo(&p.s, p.window, start, far);
+        app.setModal(p.window.widget());
+        try moveTo(&p.s, p.window, far[0] + 1, far[1]);
+        try expect(!p.a.is_out);
+        app.setModal(null);
+
+        try moveTo(&p.s, p.window, far[0], far[1]);
+        try mouse(&p.s, p.window, far[0], far[1], false);
+        const window = o.window.?;
+        try expect(window.isShown() and o.calls == 2);
+        try TabPair.expectShown(o.tabs.?, card);
+        try TabPair.expectShown(p.a, other);
+        try expect(p.n == 2 and p.told[0][0] == p.a and p.told[0][1] == .gave and p.told[1][0] == o.tabs.? and p.told[1][1] == .received);
+        // The mouse is where it was in the tab.
+        const got = try o.grabbed(200 + far[0], 300 + far[1]);
+        try expectEqual(along, got[0]);
+        try expect(0 < got[1] and got[1] < place.h);
+        try expect(p.a.group.widget.cursor.?.eql(.hand));
+        try p.s.headless.post(p.window, .focus_out);
+        try p.s.headless.post(window, .focus_in);
+        try app.check();
+        try expect(field.isFocused());
+        try expectText("ab", @as(*flitz.Input, @alignCast(@fieldParentPtr("widget", field))).text());
+    }
+}
+
+test "a new window for a tab stays on the monitor" {
+    var p: TabPair = .{};
+    try p.start(3, 2);
+    defer p.end();
+    try p.s.headless.post(p.window, .{ .rect = .init(200, 300, 300, 260) });
+    var o: Opener = .{ .p = &p };
+    p.a.leaving = .{ .context = &o, .open = Opener.open };
+    for ([_][2]i32{ .{ 1915, 1075 }, .{ 2, 2 } }, 0..) |at, i| {
+        p.n = 0;
+        const card = p.a.group.children.items[0];
+        try holdTo(&p.s, p.window, try TabPair.middle(p.a, card), .{ at[0] - 200, at[1] - 300 });
+        try mouse(&p.s, p.window, at[0] - 200, at[1] - 300, false);
+        const r = o.window.?.widget().rect;
+        if (i == 0) try expect(r.right() == 1920 and r.bottom() == 1080) else try expect(r.x == 0 and 0 < r.y);
+        o.end();
+    }
+}
+
+test "a window for a tab by other ways" {
+    var p: TabPair = .{};
+    try p.start(4, 2);
+    defer p.end();
+    try p.s.headless.post(p.window, .{ .rect = .init(200, 300, 300, 260) });
+    var o: Opener = .{ .p = &p };
+    defer o.end();
+    p.a.leaving = .{ .context = &o, .open = Opener.open, .accepts = Opener.accepts };
+    const far = [2]i32{ 500, 40 };
+    // With the keyboard, near the old window.
+    var card = p.a.group.children.items[1];
+    p.a.setCurrent(card);
+    app.setFocus(&p.a.group.widget);
+    o.refuses = true;
+    try hold(&p.s, p.window, .up, .{ .alt = true, .shift = true });
+    o.refuses = false;
+    try hold(&p.s, p.window, .up, .{ .alt = true });
+    try expectEqual(0, o.calls);
+    try hold(&p.s, p.window, .up, .{ .alt = true, .shift = true });
+    try TabPair.expectShown(o.tabs.?, card);
+    const r = o.window.?.widget().rect;
+    try expect(200 < r.x and r.x < 300 and 300 < r.y and r.y < 400);
+    try expect(p.a.group.children.items.len == 3);
+
+    // If the system does not tell where windows are, it is only known while there is no other one.
+    p.s.headless.hides_places = true;
+    card = p.a.group.children.items[0];
+    const start = try TabPair.middle(p.a, card);
+    try holdTo(&p.s, p.window, start, far);
+    try expect(!p.a.is_out);
+    o.end();
+    try moveTo(&p.s, p.window, far[0] + 1, far[1]);
+    try expect(p.a.is_out);
+    p.s.headless.hides_places = false;
+    // One that is open already stays where the program has put it.
+    o.does = .shows;
+    try mouse(&p.s, p.window, far[0], far[1], false);
+    try TabPair.expectShown(o.tabs.?, card);
+    try expect(!o.window.?.placed);
+    o.end();
+    // If it fails nothing has changed.
+    card = p.a.group.children.items[0];
+    o.does = .fails;
+    p.n = 0;
+    try holdTo(&p.s, p.window, start, far);
+    try p.s.headless.post(p.window, .{ .button = .{ .at = .{ .x = far[0], .y = far[1] }, .button = .left, .down = false, .time_ms = 0 } });
+    try testing.expectError(error.OutOfMemory, app.check());
+    try expect(p.n == 0 and p.a.indexOf(card) == 0 and !p.a.is_out);
+    // The card or its group goes away meanwhile.
+    for ([_]@FieldType(Opener, "does"){ .destroys_card, .destroys_group }) |does| {
+        o.does = does;
+        try holdTo(&p.s, p.window, try TabPair.middle(p.a, p.a.group.children.items[0]), far);
+        try mouse(&p.s, p.window, far[0], far[1], false);
+        try app.check();
+        try expectEqual(0, o.tabs.?.group.children.items.len);
+        o.end();
+    }
+    try expectEqual(1, p.window.group.children.items.len);
+}

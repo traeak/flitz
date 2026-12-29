@@ -444,10 +444,24 @@ fn close(context: *anyopaque, t: *flitz.TabGroup, card: *flitz.Widget) flitz.app
   shows where. The other one can be in another window, which is raised then and asks the system for the focus. `tabs.receiving = .{}` takes all, and `accepts` can refuse some, such as in a program with several kinds of cards.
   Alt and shift with the left and right keys sends the card in front to the next group, those in other windows last. The card is the same widget as before,
   with all that is in it, and a group that has given away its last card is empty.
+- With `leaving` a tab that is dropped outside of all windows of the program gets a new one. The pointer changes where that would happen. The program creates the window,
+  and `TabGroup` puts the card into it, and shows it with the tab below the mouse. Alt and shift with the up key does the same:
+
+  ```zig
+  tabs.leaving = .{ .context = &data, .open = open };
+
+  fn open(context: *anyopaque, from: *flitz.TabGroup, card: *flitz.Widget) flitz.app.Error!?*flitz.TabGroup {
+      const window: *flitz.Window = try .create(0, 0, "Documents"); // Without show().
+      ...
+      return tabs; // The TabGroup in it, or null if the card should stay where it is.
+  }
+  ```
+
 - The callback can look at `reason`, which is `.chosen`, `.moved`, or `.gave` and `.received` for the two groups of a card that
   has changed its group.
-- With Wayland tabs can only be dragged within their window, as programs do not know there where their windows are. The keys do
-  go to other windows. A tab that is dropped outside of all windows does not get a new one. If the tabs do get narrower the cross goes away when there is no room for it.
+- With Wayland tabs cannot be dragged to other windows, as programs do not know there where their windows are. The keys do
+  go to other windows. For the same reason a tab only gets a new window by dragging while there is no other one, and the system chooses its place.
+- If the tabs do get narrower the cross goes away when there is no room for it.
 
 See examples/documents.zig.
 
