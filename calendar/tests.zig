@@ -342,6 +342,57 @@ test "where the entries of a planner are" {
     try expectEqual(day(2026, 12, 23), p.first);
 }
 
+test "dragging tasks in a planner" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    p.all_day_row = true;
+    try x.put(22, "10:30", 22, "10:30", "Call");
+    x.list.items[0].check = false;
+    p.entriesChanged();
+    try app.check();
+    var r = p.entryRect(0).?;
+    // Its lower edge moves it, too, as it has no length.
+    try moveTo(&x.s, x.window, r.right() - 5, r.bottom() - 2);
+    try expectEqual(null, p.group.widget.cursor);
+    try x.drag(.{ r.right() - 5, r.y + 1 }, .{ p.columnRect(3).centerX(), r.y + 1 + 80 });
+    try x.expectTimes(0, momentOf(24, "12:30"), momentOf(24, "12:30"));
+    try x.expectReasons(&.{ .selected, .changed });
+    try app.check();
+    r = p.entryRect(0).?;
+    try x.drag(.{ r.right() - 5, r.bottom() - 2 }, .{ r.right() - 5, r.bottom() - 2 + 40 });
+    try x.expectTimes(0, momentOf(24, "13:30"), momentOf(24, "13:30"));
+    // With the keys it is the same.
+    try x.key(.down, .{ .alt = true });
+    try x.expectTimes(0, momentOf(24, "13:45"), momentOf(24, "13:45"));
+    x.reasons.clearRetainingCapacity();
+    try x.key(.down, .{ .alt = true, .shift = true });
+    try x.expectTimes(0, momentOf(24, "13:45"), momentOf(24, "13:45"));
+    try x.expectReasons(&.{});
+    // To the whole days, and back to a time.
+    try app.check();
+    r = p.entryRect(0).?;
+    try x.drag(.{ r.right() - 5, r.centerY() }, .{ r.right() - 5, p.area.view.y - 5 });
+    try expect(x.list.items[0].all_day);
+    try app.check();
+    r = p.entryRect(0).?;
+    try moveTo(&x.s, x.window, r.right() - 1, r.centerY());
+    try expectEqual(null, p.group.widget.cursor);
+    const to = x.at(23, "11:00");
+    try x.drag(.{ r.right() - 5, r.centerY() }, to);
+    try expect(!x.list.items[0].all_day);
+    try x.expectTimes(0, momentOf(23, "11:00"), momentOf(23, "11:00"));
+    // An appointment gets a length there, as before.
+    x.list.items[0].check = null;
+    x.list.items[0].all_day = true;
+    p.entriesChanged();
+    try app.check();
+    r = p.entryRect(0).?;
+    try x.drag(.{ r.centerX(), r.centerY() }, to);
+    try x.expectTimes(0, momentOf(23, "11:00"), momentOf(23, "12:00"));
+}
+
 fn brightness(window: *flitz.Window, r: flitz.Rectangle) usize {
     var sum: usize = 0;
     for (0..@intCast(r.h)) |y| for (0..@intCast(r.w)) |x| {
@@ -3143,7 +3194,7 @@ test "reminders of tasks" {
         (calendar.ics.Task{ .start = nine, .state = .canceled }).entry(null),
         (calendar.ics.Task{}).entry(null),
     }, [_]bool{ false, true, false, false }, [_]bool{ false, false, true, true }) |e, check, hidden| {
-        try expect(e.check.? == check and e.hidden == hidden and e.read_only);
+        try expect(e.check.? == check and e.hidden == hidden and !e.read_only);
     }
 
     // What was put off is not told either when it is done meanwhile.

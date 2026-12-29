@@ -119,6 +119,44 @@ pub const Task = struct {
         return to;
     }
 
+    /// The user has moved it in a planner, see Planner.Source.VTable.change: this is when it is due then, or when it can begin if it has only
+    /// that. The start keeps its distance. If it repeats all of them move, and the days that are left out are allocated. False if it stays, as
+    /// it has no date, or at the end of time.
+    pub fn moveTo(t: *Task, arena: Allocator, when: Planner.When) error{OutOfMemory}!bool {
+        const at = t.due orelse t.start orelse return false;
+        const from: Moment = .{ .date = when.occurrence orelse at.date, .time = at.time };
+        const by = if (t.all_day or when.all_day)
+            @as(i64, when.start.date.number() - from.date.number()) * Time.day
+        else
+            when.start.number() - from.number();
+        var to = t.*;
+        to.all_day = when.all_day;
+        for ([_]*?Moment{ &to.start, &to.due }) |one| if (one.*) |*m| {
+            m.* = Moment.fromNumber(m.number() + by) orelse return false;
+            if (t.all_day or when.all_day) m.time = .{};
+        };
+        if (!when.all_day) (if (to.due) |*m| m else &to.start.?).time = when.start.time;
+        if (t.repeat) |r| {
+            const first = t.firstDate().?;
+            const rest = try r.moved(arena, first, to.firstDate().?.number() - first.number()) orelse return false;
+            to.repeat = rest.repeat;
+        }
+        t.* = to;
+        return true;
+    }
+
+    /// Without the one of this day, which is over or a task of its own now. If that is the first one it goes on to the next. Null if no
+    /// other is left. The days that are left out are allocated.
+    pub fn without(t: Task, arena: Allocator, day: Date) error{OutOfMemory}!?Task {
+        const r = t.repeat orelse return null;
+        const first = t.firstDate() orelse return null;
+        const start = r.next(first, first) orelse return null;
+        if (start.eql(day)) return t.next(null);
+        var to = t;
+        to.repeat.?.except = try std.mem.concat(arena, Date, &.{ r.except, &.{day} });
+        return to;
+    }
+
     /// On which its rule depends.
     fn firstDate(t: Task) ?Date {
         const m = t.start orelse t.due orelse return null;
@@ -147,7 +185,7 @@ pub const Task = struct {
     }
 
     /// For the source of a Planner, of Reminders, or of both. The entry begins and ends when the task is due, or when it can begin if it
-    /// has only that. In a planner it has a box for finish() or setDone(), and all else is up to the program. It is hidden if it has no date
+    /// has only that. In a planner it has a box for finish() or setDone(), and when it is dragged there is moveTo(). It is hidden if it has no date
     /// or is canceled. If the task is done or canceled, or has no date, there is nothing to tell,
     /// also not what the user has put off; "again" is for that. If it repeats the later ones are shown and told, too, also while this one is not done. But if it
     /// begins on another day than it is due it is only this one until finish().
@@ -167,7 +205,6 @@ pub const Task = struct {
             .color = t.color,
             .reminders = if (is_told) t.reminders else &.{},
             .again = if (is_told) again else null,
-            .read_only = true,
             .check = t.state == .done,
             .hidden = at == null or t.state == .canceled,
         };
@@ -2649,4 +2686,62 @@ test "finishing a task that repeats" {
         try expect(!other.finish(io, null) and other.state == .done);
         try expectEqual(one.due, other.due);
     }
+}
+
+test "moving a task" {
+    var arena_: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_.deinit();
+    const arena = arena_.allocator();
+    const nine = testMoment("2026-12-30 09:00");
+    const When = Planner.When;
+    const at = struct {
+        fn at(text: *const [16]u8, all_day: bool, occurrence: ?Date) When {
+            return .{ .start = testMoment(text), .end = testMoment(text), .all_day = all_day, .occurrence = occurrence };
+        }
+    }.at;
+    // The start keeps its distance, also over midnight.
+    var t: Task = .{ .start = nine, .due = testMoment("2026-12-31 17:00") };
+    try expect(try t.moveTo(arena, at("2027-01-02 02:30", false, null)));
+    try expectEqual(testMoment("2027-01-02 02:30"), t.due.?);
+    try expectEqual(testMoment("2026-12-31 18:30"), t.start.?);
+    // To whole days and back it only keeps the days.
+    try expect(try t.moveTo(arena, at("2027-01-05 00:00", true, null)));
+    try testing.expectEqualDeep(Task{ .start = testMoment("2027-01-03 00:00"), .due = testMoment("2027-01-05 00:00"), .all_day = true }, t);
+    try expect(try t.moveTo(arena, at("2027-01-04 10:15", false, null)));
+    try testing.expectEqualDeep(Task{ .start = testMoment("2027-01-02 00:00"), .due = testMoment("2027-01-04 10:15") }, t);
+    // With only a start it is that.
+    t = .{ .start = nine };
+    try expect(try t.moveTo(arena, at("2026-12-29 08:00", false, null)));
+    try testing.expectEqualDeep(Task{ .start = testMoment("2026-12-29 08:00") }, t);
+    // Without a date, or at the end of time, it stays as it is.
+    t = .{};
+    try expect(!try t.moveTo(arena, at("2026-12-29 08:00", false, null)));
+    t = .{ .start = nine, .due = testMoment("2026-12-30 10:00"), .repeat = .{ .every = .day } };
+    const old = t;
+    try expect(!try t.moveTo(arena, at("9999-12-31 10:00", false, testDate("2026-12-29"))));
+    try testing.expectEqualDeep(old, t);
+
+    // A later one is moved, and all of them with it.
+    t = .{ .due = nine, .repeat = .{ .every = .week, .weekdays = .initOne(.wednesday), .except = &.{testDate("2027-01-06")} } };
+    try expect(try t.moveTo(arena, at("2027-01-14 11:00", false, testDate("2027-01-13"))));
+    try testing.expectEqualDeep(Task{ .due = testMoment("2026-12-31 11:00"), .repeat = .{ .every = .week, .weekdays = .initOne(.thursday), .except = &.{testDate("2027-01-07")} } }, t);
+    // If it begins on another day the rule is for that one.
+    t = .{ .start = nine, .due = testMoment("2026-12-31 01:00"), .repeat = .{ .every = .week, .weekdays = .initOne(.wednesday) } };
+    try expect(try t.moveTo(arena, at("2026-12-31 20:00", false, null)));
+    try testing.expectEqualDeep(Task{ .start = testMoment("2026-12-31 04:00"), .due = testMoment("2026-12-31 20:00"), .repeat = .{ .every = .week, .weekdays = .initOne(.thursday) } }, t);
+}
+
+test "leaving out one day of a task" {
+    var arena_: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_.deinit();
+    const arena = arena_.allocator();
+    const t: Task = .{ .due = testMoment("2026-12-30 09:00"), .repeat = .{ .every = .day, .times = 2 } };
+    // The first one is over, and of the others the day is known.
+    var one = (try t.without(arena, testDate("2026-12-30"))).?;
+    try testing.expectEqualDeep(Task{ .due = testMoment("2026-12-31 09:00"), .repeat = .{ .every = .day, .times = 1 } }, one);
+    try expect(try one.without(arena, testDate("2026-12-31")) == null);
+    one = (try t.without(arena, testDate("2026-12-31"))).?;
+    try testing.expectEqualDeep(Task{ .due = testMoment("2026-12-30 09:00"), .repeat = .{ .every = .day, .times = 2, .except = &.{testDate("2026-12-31")} } }, one);
+    try expect(one.next(null) == null);
+    try expect(try (Task{ .due = testMoment("2026-12-30 09:00") }).without(arena, testDate("2026-12-30")) == null);
 }

@@ -579,12 +579,12 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   without a planner.
 - If the user moves or removes one of those that repeat, then `change` and `remove` get the day on which it began before, as
   `occurrence`. The program decides what this means: for all of them it moves the first one by as many days, with
-  `Repeat.shifted` for the days of the week, and for only this one it adds the day to `except` and makes a new entry. The example
+  `Repeat.moved`, which knows about the days of the week and "except", and for only this one it adds the day to `except` and makes a new entry. The example
   asks the user. A new name is for all of them.
 - An entry with a `check`, true or false, is a task: it has a box in front of its name. A click there or the space key calls the `check` of the source, also if
   the entry is `read_only`, and then back with `.checked`. If it repeats only the box of the first one works, as the later ones come after it.
   If something has no length, such as when a task is due, only one time is written. An entry that is `hidden` is not shown, but the others keep their
-  numbers.
+  numbers. The user can move a task, but not make it longer.
 - With `kind = .month` it shows a month instead, with the weeks below each other and every entry as a line. Those that are in several days
   go through all of these. The user drags them to other days, where they keep their time. If a day has more than there is room
   for they are counted, and the tooltip has their names. A click there or on the number of the day calls back with `.day`, so that
@@ -745,8 +745,9 @@ fn tell(_: ?*anyopaque, due: []const calendar.Reminders.Due) void {
   once a minute. If nothing is left to tell it does not wake up at all.
 - Tasks can be in the source, too: return `task.entry(again)` for them, with null or what the user has put off. It is told before the task is due, or
   before it can begin if it has only that, and not when it is done or canceled. The same entry is for a planner: it is on the day when the task is due, with a box, or `hidden` if there is no date or the task is
-  canceled. It is `read_only`. A program that lets the user drag tasks has to turn that off, and to
-  change their dates itself. If it repeats
+  canceled. In the `change` of the source `task.moveTo(arena, when)` does
+  what the user has dragged: the start keeps its distance, and if it repeats all of them move. For only one of them there is `task.without(arena, day)`,
+  which is the rest of them. With `read_only` in the entry they cannot be dragged, renamed or removed. If it repeats
   the later ones are shown and told, too, but if it begins on another day than it is due only after `finish`.
 - What is shown is up to the program, such as a `MessageBar` as in the example. It needs no window.
 - It knows the zones and what repeats. Whole days begin at midnight, so -540 is at 9 o'clock on the first one. "1 day before" is at the same

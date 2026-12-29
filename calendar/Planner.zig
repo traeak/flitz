@@ -94,6 +94,7 @@ pub const Entry = struct {
     read_only: bool = false,
     /// For a task: if it is done. Then there is a box in front of the name, see Source.VTable.check. If it repeats only that of the first
     /// one can be checked, as the program goes on to the next one then, see ics.Task.finish().
+    /// It can be moved, but not made longer: without a length it stays like that, wherever it is dragged.
     check: ?bool = null,
     /// It is not shown, such as a task without a date, but still counts, so that the others keep their numbers. Reminders tell it.
     hidden: bool = false,
@@ -1445,6 +1446,11 @@ fn canChange(p: *const Planner, entry: usize) Error!bool {
     return !e.read_only;
 }
 
+fn isTask(p: *const Planner, entry: usize) Error!bool {
+    const e = try p.entryAt(entry) orelse return false;
+    return e.check != null;
+}
+
 /// If the mouse is at an end of an entry that can be moved.
 fn edgeAtMouse(p: *const Planner) Error!?enum { start, end } {
     if (p.kind == .agenda or try p.checkAtMouse() != null) return null;
@@ -1457,6 +1463,7 @@ fn edgeAtMouse(p: *const Planner) Error!?enum { start, end } {
     const at_start = piece.starts and at < near;
     const at_end = piece.ends and long - near <= at;
     if (!(at_start or at_end) or !try p.canChange(piece.entry)) return null;
+    if (try p.isTask(piece.entry)) return null;
     // There are no hours in a month that these could be moved to.
     if (p.kind == .month and !(try p.entryAt(piece.entry)).?.all_day) return null;
     return if (at_end) .end else .start;
@@ -1556,7 +1563,7 @@ fn moveOn(p: *Planner) Error!void {
             .end => .{ .start = old.start, .end = @max(today, old.start) + Time.day, .all_day = true },
             // Down at the hours it gets a time.
             else => if (p.all_day_row and !in_rows)
-                .{ .start = near, .end = near + p.usualSeconds() }
+                .{ .start = near, .end = near + if (try p.isTask(p.current.?)) 0 else p.usualSeconds() }
             else
                 .{ .start = today - p.pushed_at, .end = today - p.pushed_at + old.end - old.start, .all_day = true },
         };
@@ -1786,6 +1793,7 @@ fn handleKey(p: *Planner) Error!bool {
         };
         const i = p.current orelse return false;
         if (!try p.canChange(i)) return false;
+        if (m.shift and try p.isTask(i)) return true;
         var to: Span = .of((try p.currentEntry()).?);
         if (m.shift) to.end = @max(to.end + by, to.start + step) else {
             to.start += by;

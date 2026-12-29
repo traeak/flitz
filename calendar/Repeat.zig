@@ -124,6 +124,21 @@ pub fn shifted(r: Repeat, days: i32) Repeat {
     return to;
 }
 
+/// The same for the days in "except", too, and for the first day. If that is not the last one of its month any more, the others are not
+/// either. Null at the end of time.
+pub fn moved(r: Repeat, arena: std.mem.Allocator, first: Date, days: i32) error{OutOfMemory}!?Rest {
+    const to = first.addDays(days) orelse return null;
+    var all = r;
+    all.except = &.{};
+    const was_one = all.includes(first, first);
+    all = all.shifted(days);
+    if (all.last and was_one and !all.includes(to, to)) all.last = false;
+    const except = try arena.dupe(Date, r.except);
+    for (except) |*d| d.* = d.addDays(days) orelse d.*;
+    all.except = except;
+    return .{ .first = to, .repeat = all };
+}
+
 fn monthOf(d: Date) i32 {
     return @as(i32, d.year) * 12 + d.month - 1;
 }
@@ -234,7 +249,25 @@ test Repeat {
         try std.testing.expect(from.number() - start.number() < 4000 and !from.eql(start));
     }
 
-    const moved = (Repeat{ .every = .week, .weekdays = .initMany(&.{ .monday, .sunday }), .until = first }).shifted(-1);
-    try std.testing.expect(moved.weekdays.eql(.initMany(&.{ .sunday, .saturday })));
-    try expectEqual(day(2026, 12, 22), moved.until.?);
+    const earlier = (Repeat{ .every = .week, .weekdays = .initMany(&.{ .monday, .sunday }), .until = first }).shifted(-1);
+    try std.testing.expect(earlier.weekdays.eql(.initMany(&.{ .sunday, .saturday })));
+    try expectEqual(day(2026, 12, 22), earlier.until.?);
+
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const weekly = (try (Repeat{ .every = .week, .weekdays = .initOne(.thursday), .except = &.{day(2027, 1, 7)} }).moved(arena.allocator(), day(2026, 12, 31), 2)).?;
+    try std.testing.expectEqualDeep(Rest{ .first = day(2027, 1, 2), .repeat = .{ .every = .week, .weekdays = .initOne(.saturday), .except = &.{day(2027, 1, 9)} } }, weekly);
+    // From the last day of a month, or the last Thursday, to another one.
+    for ([_]bool{ false, true }) |by_weekday| {
+        const r: Repeat = .{ .every = .month, .last = true, .by_weekday = by_weekday };
+        const one = (try r.moved(arena.allocator(), day(2026, 12, 31), -14)).?;
+        try std.testing.expect(!one.repeat.last);
+        try testDays(one.repeat, one.first, if (by_weekday) &.{ .{ 2026, 12, 17 }, .{ 2027, 1, 21 } } else &.{ .{ 2026, 12, 17 }, .{ 2027, 1, 17 } });
+        // It stays the last one if it still is that.
+        const other = (try r.moved(arena.allocator(), day(2026, 12, 31), 31)).?;
+        try std.testing.expect(other.repeat.last);
+        // One that began before it is not one of them.
+        try std.testing.expect((try r.moved(arena.allocator(), day(2026, 12, 3), 1)).?.repeat.last);
+    }
+    try expectEqual(null, try (Repeat{ .every = .day }).moved(arena.allocator(), day(9999, 12, 31), 1));
 }

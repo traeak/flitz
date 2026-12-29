@@ -7,7 +7,7 @@
 //! or shorter. The row above the hours is for whole days, and things can be dragged there and back. A double click
 //! opens a form for all of it, F2 changes only the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. Below the calendar are tasks: type a new one,
 //! check those that are done, and change all else with the button behind them. Those with a date are in the planner, too, with a box to check
-//! and the same form after a double click. It reads and writes the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
+//! and the same form after a double click, and can be dragged like the appointments. It reads and writes the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
 //! a minute, and says it again five minutes later if the user wants that.
 
 const std = @import("std");
@@ -121,6 +121,7 @@ const Plan = struct {
     }
     fn change(context: *anyopaque, i: usize, when: Planner.When) error{OutOfMemory}!?usize {
         const p = from(context);
+        if (p.todoAt(i) != null) return p.changeTask(i - p.list.items.len, when);
         const a = &p.list.items[i].event;
         if (a.repeat != null) switch (which("Change", a.name)) {
             .none => return null,
@@ -138,14 +139,12 @@ const Plan = struct {
             .all => {
                 // As much later as this one, from the first time on.
                 const by = when.start.date.number() - when.occurrence.?.number();
-                const start: Moment = .{ .date = a.start.date.addDays(by) orelse return null, .time = when.start.time };
+                const moved = try a.repeat.?.moved(p.arena, a.start.date, by) orelse return null;
+                const start: Moment = .{ .date = moved.first, .time = when.start.time };
                 a.end = start.addMinutes(@divTrunc(when.end.number() - when.start.number(), 60)) orelse return null;
                 a.start = start;
                 a.all_day = when.all_day;
-                const except = try p.arena.dupe(Date, a.repeat.?.except);
-                for (except) |*d| d.* = d.addDays(by) orelse d.*;
-                a.repeat = a.repeat.?.shifted(by);
-                a.repeat.?.except = except;
+                a.repeat = moved.repeat;
                 return i;
             },
         };
@@ -154,8 +153,52 @@ const Plan = struct {
         a.all_day = when.all_day;
         return i;
     }
+    fn changeTask(p: *Plan, i: usize, when: Planner.When) error{OutOfMemory}!?usize {
+        const t = &p.tasks.items[i].task;
+        var key = p.keyOf(p.list.items.len + i);
+        if (when.occurrence) |day| switch (which("Change", t.name)) {
+            .none => return null,
+            .one => {
+                // A task of its own from now on.
+                var new = p.tasks.items[i];
+                new.task.repeat = null;
+                if (new.task.repeats_more) new.task.other = "";
+                new.task.repeats_more = false;
+                new.task.uid = try p.arena.dupe(u8, &calendar.ics.newUid(app.io));
+                new.again = null;
+                var here = when;
+                here.occurrence = null;
+                if (!try new.task.moveTo(p.arena, here)) return null;
+                try p.leaveOutTask(i, day);
+                try p.tasks.append(p.arena, new);
+                key = .{ .uid = new.task.uid, .is_task = true, .other = new.task.other };
+            },
+            .all => if (!try t.moveTo(p.arena, when)) return null,
+        } else if (!try t.moveTo(p.arena, when)) return null;
+        // The planner hears the new number.
+        p.planner.setCurrent(null);
+        p.sortTasks();
+        return p.find(key);
+    }
+    /// All of it if no other day is left.
+    fn leaveOutTask(p: *Plan, i: usize, day: Date) error{OutOfMemory}!void {
+        const t = &p.tasks.items[i].task;
+        if (try t.without(p.arena, day)) |rest| t.* = rest else _ = p.tasks.orderedRemove(i);
+    }
     fn remove(context: *anyopaque, i: usize, occurrence: ?Date) error{OutOfMemory}!bool {
         const p = from(context);
+        if (p.todoAt(i)) |todo| {
+            const k = i - p.list.items.len;
+            const what = if (occurrence == null) Which.all else which("Remove", todo.task.name);
+            switch (what) {
+                .none => return false,
+                .one => try p.leaveOutTask(k, occurrence.?),
+                .all => _ = p.tasks.orderedRemove(k),
+            }
+            p.planner.setCurrent(null);
+            p.sortTasks();
+            return true;
+        }
         const a = &p.list.items[i].event;
         if (occurrence) |day| switch (which("Remove", a.name)) {
             .none => return false,
@@ -173,8 +216,9 @@ const Plan = struct {
         a.repeat.?.except = try std.mem.concat(p.arena, Date, &.{ a.repeat.?.except, &.{day} });
     }
 
+    const Which = enum { none, one, all };
     /// Asks if this is for one of those that repeat, or for all.
-    fn which(comptime what: []const u8, name: []const u8) enum { none, one, all } {
+    fn which(comptime what: []const u8, name: []const u8) Which {
         var buffer: [300]u8 = undefined;
         const text = std.fmt.bufPrint(&buffer, what ++ " only this one, or all of \"{s}\"?", .{name}) catch what ++ " only this one, or all?";
         const answer = flitz.dialog.choice(text, .{ .buttons = &.{ "&Only this one", "&All", "Cancel" } }) catch |err| {
@@ -191,6 +235,11 @@ const Plan = struct {
         const p = from(context);
         const text = std.mem.trim(u8, name, " ");
         if (text.len == 0) return false;
+        if (p.todoAt(i)) |todo| {
+            todo.task.name = try p.arena.dupe(u8, text);
+            p.task_list.rowsChanged();
+            return true;
+        }
         p.list.items[i].event.name = try p.arena.dupe(u8, text);
         return true;
     }
@@ -200,7 +249,6 @@ const Plan = struct {
         p.task_list.rowsChanged();
         return i;
     }
-    /// Tasks are read only, so all but the check is for appointments.
     const vtable: Planner.Source.VTable = .{ .count = count, .entry = entry, .add = add, .change = change, .remove = remove, .rename = rename, .check = check };
 
     /// So many days after the first one that is shown.
