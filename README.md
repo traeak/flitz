@@ -628,7 +628,7 @@ if (zone.value()) |z| ...; // A *const calendar.Zone, such as for a Planner. Sto
 - `addSystem` takes the list of the system, with more than 400 places, and returns false where there is none, as on Windows. There,
   `add` those that the program needs. A zone is only read when it is shown or chosen.
 - All words have to fit, so "us pacific" finds Los Angeles. Accents, as in "São Paulo", and large and small letters make no difference. As with other
-  `Suggestions` at most ten are shown.
+  `Suggestions` the user can scroll if there are more than ten.
 - The field shows the city, and behind it what time it is there, with the day if that is not the one of the user. `shows_time`
   turns this off.
 - If nothing is typed yet, or a zone is complete, the down key shows places with the same clocks as those of the user, now and in half a year.
@@ -1438,8 +1438,9 @@ _ = try flitz.Suggestions.createFrom(mail, find, null); // find() calls add() fo
 ```
 
 - Words that begin with the text come first, then those that contain it. Large and small letters are the same if they are
-  ASCII. At most ten are shown, see `most`; there is no scrolling, as another letter makes the list shorter.
-- The keyboard stays with the field. The up and down keys go to one of the list, and enter or a click takes it. Without one
+  ASCII. Ten are seen at once, see `rows`, or fewer on a small screen, and the user can scroll to the others. After `most` (1000) the rest
+  is left out. A function with more should stop when `isFull` says so.
+- The keyboard stays with the field. The up, down and page keys go to one of the list, and enter or a click takes it. Without one
   selected enter does what it always does. Escape closes the list, and alt with the down key opens it.
 - Taking one replaces the whole text, as if the user had typed it: the field calls back and it can be undone.
 - A function that finds something only later can call `open` then, which asks it again. `addWith` has a second text for the other

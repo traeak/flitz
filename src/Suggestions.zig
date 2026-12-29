@@ -14,6 +14,8 @@ const Canvas = @import("Canvas.zig");
 const Event = @import("event.zig").Event;
 const Input = @import("Input.zig");
 const Popup = @import("Popup.zig");
+const ScrollArea = @import("ScrollArea.zig");
+const Scrollbar = @import("Scrollbar.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
 const Window = @import("Window.zig");
@@ -32,8 +34,10 @@ from: union(enum) {
     words: []const []const u8,
     source: struct { find: Source, data: ?*anyopaque },
 },
-/// More are not shown. The user can type another letter instead.
-most: usize = 10,
+/// So many are seen at once, or fewer on a small screen. The user can scroll to the others.
+rows: usize = 10,
+/// More are left out.
+most: usize = 1000,
 /// The widget that the field is a part of, if there is one. The list is below all of it.
 around: ?*const Widget = null,
 /// Which one the enter key takes. Null until the user goes to one.
@@ -43,6 +47,8 @@ texts: std.ArrayList([]u8) = .empty,
 details: std.ArrayList([]u8) = .empty,
 /// Made when it opens for the first time.
 list: ?*List = null,
+/// What the widest one needs. Null if it is not known yet.
+width: ?i32 = null,
 /// The change that comes now is one of these texts.
 is_choosing: bool = false,
 /// The last change was one of these texts, for the callback of the field.
@@ -88,6 +94,7 @@ fn clear(s: *Suggestions) void {
     for (s.details.items) |t| app.gpa.free(t);
     s.texts.clearRetainingCapacity();
     s.details.clearRetainingCapacity();
+    s.width = null;
 }
 
 /// For a Source. Copies it. What is there already, or more than `most`, is left out.
@@ -147,7 +154,9 @@ fn findWords(s: *Suggestions, words: []const []const u8, typed: []const u8) Erro
     for (words) |word| if (std.ascii.startsWithIgnoreCase(word, typed)) try s.add(word);
     for (words) |word| {
         if (s.isFull()) return;
-        if (std.ascii.findIgnoreCase(word, typed) != null) try s.add(word);
+        // All that begin with it are there.
+        const at = std.ascii.findIgnoreCase(word, typed) orelse continue;
+        if (at != 0) try s.add(word);
     }
 }
 
@@ -156,7 +165,10 @@ fn show(s: *Suggestions) app.Error!void {
     if (!parent.isShown()) return;
     const l = s.list orelse new: {
         const new = try app.gpa.create(List);
-        new.* = .{ .window = .init(&List.vtable, 1, 1, ""), .of = s };
+        new.* = .{ .window = .init(&List.vtable, 1, 1, ""), .of = s, .area = undefined };
+        errdefer new.window.widget().destroy();
+        try new.area.init(&new.window.group);
+        new.area.horizontal = .never;
         new.window.kind = .popup;
         new.window.placed = true;
         new.window.limits = .{};
@@ -166,6 +178,9 @@ fn show(s: *Suggestions) app.Error!void {
     };
     const w = l.window.widget();
     const r = try s.place();
+    l.area.y = 0;
+    l.wanted = null;
+    w.relayout();
     if (!s.isOpen()) {
         if (open_one) |other| other.close();
         s.mouse = .{ app.current.x_root, app.current.y_root };
@@ -193,16 +208,29 @@ fn rowHeight() i32 {
 }
 
 /// Below the field, or above it if there is no room.
-fn place(s: *const Suggestions) Error!Rectangle {
+fn place(s: *Suggestions) Error!Rectangle {
     const all = s.around orelse &s.input.widget;
     var field = all.rect;
     var parent = all.parentWidget();
     while (parent) |p| : (parent = p.parentWidget()) field = field.moved(p.rect.x, p.rect.y);
-    var width: i32 = 0;
-    for (s.texts.items, s.details.items) |t, detail| width = @max(width, try textWidth(t) + try detailWidth(detail));
+    // This is for each time that the field is drawn, and there may be many.
+    const width = s.width orelse all: {
+        var most: i32 = 0;
+        for (s.texts.items, s.details.items) |t, detail| most = @max(most, try textWidth(t) + try detailWidth(detail));
+        s.width = most;
+        break :all most;
+    };
     const inside = Popup.box.inset(.{}, .sized(1000, 1000));
-    const w = @max(field.w, width + 8 + 1000 - inside.w);
-    const h = @as(i32, @intCast(s.texts.items.len)) * rowHeight() + 1000 - inside.h;
+    const frame = 1000 - inside.h;
+    const n = s.texts.items.len;
+    var rows = @min(n, @max(1, s.rows));
+    // As many as there is room for, where there is more of it.
+    const screen = app.screen(field.x, field.y);
+    const room = @max(screen.bottom() - field.bottom(), field.y - screen.y) - frame;
+    rows = @min(rows, @as(usize, @intCast(@max(1, @divFloor(room, rowHeight())))));
+    const bar = if (rows < n) Scrollbar.thickness else 0;
+    const w = @max(field.w, width + 8 + bar + 1000 - inside.w);
+    const h = @as(i32, @intCast(rows)) * rowHeight() + frame;
     var r = Popup.placeBeside(field, .{ .w = w, .h = h });
     // Without room for all of it the field is more important, as the user types there.
     if (r.y < field.bottom() and field.y < r.bottom()) r.y = field.bottom();
@@ -213,6 +241,14 @@ fn select(s: *Suggestions, index: ?usize) void {
     if (s.index == index) return;
     s.index = index;
     if (s.list) |l| l.window.widget().redraw();
+}
+
+/// With the keys, so it has to be seen.
+fn selectAndShow(s: *Suggestions, index: ?usize) void {
+    s.select(index);
+    const l = s.list orelse return;
+    l.wanted = index;
+    l.window.widget().relayout();
 }
 
 /// As if the user had typed it. This may call back, so do nothing after it.
@@ -263,10 +299,15 @@ pub fn useKey(s: *Suggestions) Error!bool {
         return true;
     }
     const n = s.texts.items.len;
+    // The one at the end is still seen then.
+    const page = @max(2, s.list.?.shownRows()) - 1;
     switch (key) {
         // Between the last and the first one none is selected.
-        .down => s.select(if (s.index) |i| (if (i + 1 < n) i + 1 else null) else 0),
-        .up => s.select(if (s.index) |i| (if (0 < i) i - 1 else null) else n - 1),
+        .down => s.selectAndShow(if (s.index) |i| (if (i + 1 < n) i + 1 else null) else 0),
+        .up => s.selectAndShow(if (s.index) |i| (if (0 < i) i - 1 else null) else n - 1),
+        // These stop at the ends.
+        .page_down => s.selectAndShow(@min(n - 1, if (s.index) |i| i + page else page)),
+        .page_up => s.selectAndShow((s.index orelse n - 1) -| page),
         .escape => s.close(),
         .enter, .keypad_enter => {
             const i = s.index orelse {
@@ -309,8 +350,11 @@ pub fn closeAny() void {
 const List = struct {
     window: Window,
     of: *Suggestions,
+    area: ScrollArea,
+    /// To be seen after the next layout.
+    wanted: ?usize = null,
 
-    const vtable: Widget.VTable = .{ .draw = draw, .handle = handle, .destroy = List.destroy };
+    const vtable: Widget.VTable = .{ .draw = draw, .handle = handle, .layout = layout, .destroy = List.destroy };
 
     fn from(w: *Widget) *List {
         return @alignCast(@fieldParentPtr("window", w.asWindow().?));
@@ -322,22 +366,50 @@ const List = struct {
         app.gpa.destroy(l);
     }
 
+    fn layout(w: *Widget) Error!void {
+        const l = List.from(w);
+        const inside = Popup.box.inset(.{}, .sized(w.rect.w, w.rect.h));
+        const size: Widget.Size = .{ .w = 0, .h = @as(i32, @intCast(l.of.texts.items.len)) * rowHeight() };
+        l.area.setLine(rowHeight());
+        l.area.arrange(inside, size);
+        if (l.wanted) |i| {
+            l.area.reveal(.init(0, @as(i32, @intCast(i)) * rowHeight(), 0, rowHeight()));
+            l.area.arrange(inside, size);
+            l.wanted = null;
+        }
+        const bar = &l.area.vertical_bar.slider.widget;
+        if (bar.visible()) try bar.layout();
+        bar.layout_damage = .{};
+        w.redraw();
+    }
+
     fn row(l: *const List, index: usize) Rectangle {
-        const r = l.window.group.widget.rect;
-        const inside = Popup.box.inset(.{}, .sized(r.w, r.h));
-        return .init(inside.x, inside.y + @as(i32, @intCast(index)) * rowHeight(), inside.w, rowHeight());
+        const v = l.area.view;
+        return .init(v.x, v.y + @as(i32, @intCast(index)) * rowHeight() - l.area.y, v.w, rowHeight());
+    }
+
+    /// How many are seen as a whole.
+    fn shownRows(l: *const List) usize {
+        return @intCast(@divFloor(l.area.view.h, rowHeight()));
+    }
+
+    /// The first one that is seen, also if it is only a part of it.
+    fn first(l: *const List) usize {
+        return @intCast(@divFloor(l.area.y, rowHeight()));
     }
 
     fn atMouse(l: *const List) ?usize {
-        return for (0..l.of.texts.items.len) |i| {
-            if (l.row(i).contains(app.current.x, app.current.y)) break i;
-        } else null;
+        if (!Widget.eventInside(l.area.view)) return null;
+        const i: usize = @intCast(@divFloor(app.current.y - l.area.view.y + l.area.y, rowHeight()));
+        return if (i < l.of.texts.items.len) i else null;
     }
 
     fn handle(w: *Widget, e: Event) bool {
         const l = List.from(w);
         const s = l.of;
         const now: [2]i32 = .{ app.current.x_root, app.current.y_root };
+        // What is pushed there goes on there.
+        if ((e == .enter or e == .move or e == .push) and l.area.send(e)) return true;
         switch (e) {
             .enter => s.mouse = now,
             .move, .drag => if (now[0] != s.mouse[0] or now[1] != s.mouse[1]) {
@@ -347,7 +419,12 @@ const List = struct {
             .push => s.select(l.atMouse()),
             // This may destroy the field, and this list with it.
             .release => if (l.atMouse()) |i| s.choose(i) catch |err| app.fail(err),
-            .mouse_wheel => {},
+            .mouse_wheel => {
+                const old = l.area.y;
+                if (!l.area.send(e)) _ = l.area.turn(0, app.current.dy);
+                // Another one is below the mouse now, and a click takes that one.
+                if (old != l.area.y) if (l.atMouse()) |i| s.select(i);
+            },
             else => return false,
         }
         return true;
@@ -355,7 +432,6 @@ const List = struct {
 
     fn draw(w: *Widget, c: *Canvas) Error!void {
         const l = List.from(w);
-        const s = l.of;
         const all: Rectangle = .sized(w.rect.w, w.rect.h);
         c.setStyle(w.style, .{});
         const color = c.color;
@@ -363,8 +439,19 @@ const List = struct {
         c.fillRect(all);
         c.color = color;
         try Popup.box.draw(c, all);
-        for (s.texts.items, s.details.items, 0..) |t, detail, i| {
+        try l.drawRows(w, c);
+        try l.area.draw(c, true);
+    }
+
+    fn drawRows(l: *const List, w: *const Widget, c: *Canvas) Error!void {
+        const s = l.of;
+        try c.pushClip(l.area.view);
+        defer c.popClip();
+        for (l.first()..s.texts.items.len) |i| {
             const r = l.row(i);
+            if (l.area.view.bottom() <= r.y) break;
+            const t = s.texts.items[i];
+            const detail = s.details.items[i];
             c.setStyle(w.style, .{});
             if (i == s.index) {
                 const background = w.style.get(.selection_color);

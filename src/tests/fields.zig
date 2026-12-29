@@ -703,6 +703,161 @@ test "suggestions while typing" {
     try expect(!x.all.isOpen() and !x.i.widget.isFocused());
 }
 
+test "many suggestions scroll" {
+    var x: SuggestTest = undefined;
+    try x.start();
+    defer x.end();
+    const s = x.all;
+    var texts: [25][3]u8 = undefined;
+    var many: [25][]const u8 = undefined;
+    for (&texts, &many, 0..) |*t, *word, i| word.* = try std.fmt.bufPrint(t, "a{d:0>2}", .{i});
+    s.from = .{ .words = &many };
+    try typeText(&x.s, x.window, "a");
+    try x.expectList(&many);
+    const l = s.list.?;
+    const list = &l.window;
+    const bar = l.area.vertical_bar;
+    const view = l.area.view;
+    const height = @divTrunc(view.h, 10);
+    try expectEqual(10 * height, view.h);
+    try expect(bar.slider.widget.visible() and !l.area.horizontal_bar.slider.widget.visible());
+    try expect(view.right() <= bar.slider.widget.rect.x);
+
+    // The one that the keys go to is seen, and no more than needed moves.
+    for (0..10) |_| try press(&x.s, x.window, .down, "");
+    try expectEqual(9, s.index);
+    try expectEqual(0, l.area.y);
+    try press(&x.s, x.window, .down, "");
+    try expectEqual(height, l.area.y);
+    try expectEqual(@as(f64, @floatFromInt(height)), bar.value());
+    for (0..9) |_| try press(&x.s, x.window, .up, "");
+    try expectEqual(1, s.index);
+    try expectEqual(height, l.area.y);
+    const Step = struct { flitz.event.Key, ?usize, i32 };
+    for ([_]Step{
+        .{ .page_down, 10, 1 }, .{ .page_down, 19, 10 }, .{ .page_down, 24, 15 }, .{ .page_down, 24, 15 }, .{ .down, null, 15 },
+        .{ .down, 0, 0 },       .{ .page_up, 0, 0 },     .{ .up, null, 0 },       .{ .page_down, 9, 0 },   .{ .page_up, 0, 0 },
+        .{ .up, null, 0 },      .{ .up, 24, 15 },        .{ .down, null, 15 },    .{ .page_up, 15, 15 },
+    }) |step| {
+        try press(&x.s, x.window, step[0], "");
+        try expectEqual(step[1], s.index);
+        try expectEqual(step[2] * height, l.area.y);
+    }
+    // Several keys before it is laid out again.
+    for ([_]flitz.event.Key{ .page_up, .down }) |key| try x.s.headless.post(x.window, .{ .key = .{ .key = key, .down = true } });
+    try app.check();
+    try expectEqual(7, s.index);
+    try expectEqual(7 * height, l.area.y);
+    try press(&x.s, x.window, .enter, "");
+    try expectText("a07", x.i.text());
+
+    // It begins at the top again, and the wheel moves it. The one below the mouse is selected.
+    try press(&x.s, x.window, .backspace, "");
+    try expect(!bar.slider.widget.visible());
+    try press(&x.s, x.window, .backspace, "");
+    try expectEqual(0, l.area.y);
+    try expect(bar.slider.widget.visible());
+    const at = [2]i32{ view.x + 20, view.y + 2 * height + 3 };
+    try wheel(&x.s, list, at[0], at[1], 1);
+    try expectEqual(3 * height, l.area.y);
+    try expectEqual(5, s.index);
+    try expect(s.isOpen() and x.i.widget.isFocused());
+    // Not beyond the ends.
+    try wheel(&x.s, list, at[0], at[1], -9);
+    try expectEqual(0, l.area.y);
+    try wheel(&x.s, list, at[0], at[1], 0.5);
+    try expect(@mod(l.area.y, height) != 0);
+    const before = l.area.y;
+    // Pushing the scrollbar takes none, and the field keeps the keyboard.
+    const b = bar.slider.widget.rect;
+    const calls = shared.calls;
+    const old = s.index;
+    try moveTo(&x.s, list, b.x + 5, b.bottom() - 5);
+    try wheel(&x.s, list, b.x + 5, b.bottom() - 5, 1);
+    try expectEqual(before + 3 * height, l.area.y);
+    try expectEqual(old, s.index);
+    try wheel(&x.s, list, b.x + 5, b.bottom() - 5, -1);
+    try x.s.headless.click(list, b.x + 5, b.bottom() - 5);
+    try app.check();
+    try expectEqual(before + height, l.area.y);
+    try expect(s.isOpen() and x.i.widget.isFocused());
+    try expectEqual(calls, shared.calls);
+    // Its knob, also if the mouse is let go over the texts.
+    try mouse(&x.s, list, b.x + 5, b.y + b.w + @divTrunc(bar.slider.knob, 2), true);
+    try moveTo(&x.s, list, view.x + 20, b.bottom());
+    try expectEqual(15 * height, l.area.y);
+    try mouse(&x.s, list, view.x + 20, b.bottom() - 5, false);
+    try expect(s.isOpen());
+    try expectText("a", x.i.text());
+    // The next letter begins at the top.
+    try typeText(&x.s, x.window, "1");
+    try expectEqual(10, s.texts.items.len);
+    try expectEqual(0, l.area.y);
+    try expect(!bar.slider.widget.visible());
+    try expectEqual(view.h, l.area.view.h);
+    try press(&x.s, x.window, .backspace, "");
+    try wheel(&x.s, list, at[0], at[1], 1);
+    // A click takes the one that is there now.
+    try x.s.headless.click(list, at[0], at[1]);
+    try app.check();
+    try expectText("a05", x.i.text());
+
+    // From right to left it is at the other side. On a small screen fewer are seen, but whole ones.
+    app.right_to_left = true;
+    defer app.right_to_left = false;
+    const field = x.i.widget.rect.moved(x.window.widget().rect.x, x.window.widget().rect.y);
+    x.s.headless.screen_rect = .init(0, field.y - 2 * height, 1000, field.h + 2 * height + 5 * height + 10);
+    try x.i.setText("");
+    try typeText(&x.s, x.window, "a");
+    try expect(b.w <= l.area.view.x and bar.slider.widget.rect.x < l.area.view.x);
+    try expectEqual(5 * height, l.area.view.h);
+    try expectEqual(field.bottom(), list.widget().rect.y);
+    try press(&x.s, x.window, .up, "");
+    try expectEqual(20 * height, l.area.y);
+    // The program wants to see only a few, or to have only a few.
+    s.rows = 3;
+    try s.open();
+    try app.check();
+    try expectEqual(3 * height, l.area.view.h);
+    try expectEqual(0, l.area.y);
+    s.most = 3;
+    try s.open();
+    try app.check();
+    try expectEqual(3, s.texts.items.len);
+    try expect(!bar.slider.widget.visible());
+
+    // It is as wide as the widest one needs, and the scrollbar takes nothing from that.
+    const words = [_][]const u8{ "a", "ab", "a longer one that is a lot wider than the field below which it is" };
+    s.from = .{ .words = &words };
+    try s.open();
+    const wide = list.widget().rect.w;
+    try expect(field.w + b.w < wide);
+    s.rows = 2;
+    try s.open();
+    try expectEqual(wide + b.w, list.widget().rect.w);
+    try typeText(&x.s, x.window, "b");
+    try expect(!s.isOpen());
+    try x.i.setText("");
+    s.most = 2;
+    try typeText(&x.s, x.window, "a");
+    try expectEqual(field.w, list.widget().rect.w);
+
+    // The wheel moves by whole texts with another font size, too.
+    const style = &flitz.Suggestions.default_style;
+    const size = style.text_size;
+    defer style.text_size = size;
+    style.text_size = 30;
+    s.from = .{ .words = &many };
+    s.most = 25;
+    x.s.headless.screen_rect = .sized(1000, 1000);
+    try s.open();
+    try app.check();
+    const larger = @divExact(l.area.view.h, 2);
+    try expect(height < larger);
+    try wheel(&x.s, list, l.area.view.x + 20, 10, 0.5);
+    try expectEqual(larger + @divTrunc(larger, 2), l.area.y);
+}
+
 test "suggestions without room do not cover the field" {
     var x: SuggestTest = undefined;
     try x.start();
