@@ -53,6 +53,17 @@ pub fn enter(w: *Widget, area: Rectangle, hint: []const u8) void {
     exit();
 }
 
+/// For a hint that is not from the program, such as a name from a file: nothing in it is taken for a command. Free it.
+pub fn quoted(gpa: std.mem.Allocator, hint: []const u8) error{OutOfMemory}![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    for (hint) |c| {
+        if (c == '@' or c == '&') try out.append(gpa, c);
+        try out.append(gpa, c);
+    }
+    return out.toOwnedSlice(gpa);
+}
+
 /// For app.zig: the mouse is now over another widget.
 pub fn enterWidget(w: ?*Widget) void {
     const v = w orelse return exit();

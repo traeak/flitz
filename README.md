@@ -623,6 +623,10 @@ try calendar.ics.write(gpa, io, writer, events, .{ .name = "Work" });
   it, and adds the exact color for flitz.
 - What has no field, such as guests, is in `other` as it was, and is written again. So a program that keeps the whole
   event loses nothing when it saves a file of another one.
+- `file.tasks` has the things to do. A `Task` may have a `start` and a time when it is `due`, both can be null, and with `all_day` they are
+  days. `state`, `percent` and `priority` say how far and how important it is, and `setDone` changes what belongs to that. The `reminders` are
+  relative to when it is due. If a task `repeats` its rule is only kept. When writing they are in the options:
+  `.{ .tasks = file.tasks }`.
 - A rule that a `Repeat` cannot say exactly, such as "on the 1st and the 15th", is not made into something similar. Then
   `repeats_more` is set, the event has its first time only, and the rule is in `other`. This is also set if there are single
   days besides a rule.
@@ -633,7 +637,7 @@ try calendar.ics.write(gpa, io, writer, events, .{ .name = "Work" });
   in the file.
 - An event without a zone, or with `Zone.user`, is written as one that is at this time wherever somebody is. Give those a
   zone that others elsewhere should see at the right time.
-- Tasks and free times are not read. It needs no window, so it also works in programs without one.
+- Free times and journals are not read. It needs no window, so it also works in programs without one.
 
 `ZoneInput` is a field for a time zone. The user types a part of a city or a country, and a list shows what fits, with the time there:
 

@@ -3,7 +3,7 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! Appointments from other programs and for them, in files that end in ".ics", see RFC 5545.
+//! Appointments and tasks from other programs and for them, in files that end in ".ics", see RFC 5545.
 //!
 //!     var file = try calendar.ics.parse(gpa, bytes, &zones);
 //!     defer file.deinit();
@@ -57,6 +57,52 @@ pub const Event = struct {
     other: []const u8 = "",
 };
 
+/// Something to do. Fields that are as in an Event say nothing here.
+pub const Task = struct {
+    /// Null if it can begin at any time.
+    start: ?Moment = null,
+    /// Null if it can wait. For whole days it is this day itself, until its end.
+    due: ?Moment = null,
+    /// These two are days, without a time.
+    all_day: bool = false,
+    zone: ?*const Zone = null,
+    zone_name: []const u8 = "",
+    state: State = .open,
+    /// In UTC. Only written if it is done. Null if nobody knows.
+    done_at: ?Moment = null,
+    /// How much of it is done, up to 100. For those that are done it is always written as 100.
+    percent: u8 = 0,
+    /// From 1, which is the most important, to 9. With 0 it has none.
+    priority: u8 = 0,
+    name: []const u8 = "",
+    about: []const u8 = "",
+    place: []const u8 = "",
+    color: ?flitz.Color = null,
+    /// Several can have the same one, for single days of a task that repeats.
+    uid: []const u8 = "",
+    /// There is a rule for it in "other", which is written again. A program that sets such a task to done does that for all days.
+    repeats: bool = false,
+    /// How many minutes before it is due, or before the start if it has only that.
+    reminders: []const i32 = &.{},
+    other: []const u8 = "",
+
+    pub const State = enum { open, started, done, canceled };
+
+    /// It is done now, or not any more.
+    pub fn setDone(t: *Task, io: std.Io, done: bool) void {
+        if (done == (t.state == .done)) return;
+        t.state = if (done) .done else .open;
+        t.done_at = if (done) now(io) else null;
+        t.percent = if (done) 100 else 0;
+    }
+
+    /// What the reminders are relative to.
+    fn anchor(t: Task) Alarms.Anchor {
+        if (t.due != null) return if (t.start != null) .due else .only_due;
+        return if (t.start != null) .start else .nothing;
+    }
+};
+
 pub const File = struct {
     arena: std.heap.ArenaAllocator,
     /// Of the whole calendar.
@@ -64,9 +110,12 @@ pub const File = struct {
     /// Of the whole calendar, too, for the events without one of their own.
     color: ?flitz.Color = null,
     events: []Event = &.{},
-    /// How many events could not be read, as they have no start or no end of their text.
+    /// Also those that are done or canceled.
+    tasks: []Task = &.{},
+    /// How many events and tasks could not be read, as a time in them is none, or as they have no start or no end of their text. A
+    /// task needs no start.
     skipped: usize = 0,
-    /// How many were canceled. These are not in "events".
+    /// How many events were canceled. These are not in "events".
     canceled: usize = 0,
 
     pub fn deinit(f: *File) void {
@@ -238,6 +287,7 @@ const Parser = struct {
             }
         };
         var found: std.ArrayList(Found) = .empty;
+        var tasks: std.ArrayList(Task) = .empty;
         var i: usize = 0;
         while (i < p.lines.len) : (i += 1) {
             const line = p.lines[i];
@@ -245,8 +295,9 @@ const Parser = struct {
             if (line.is("X-APPLE-CALENDAR-COLOR") or line.is("COLOR") and file.color == null) file.color = colorOf(line) orelse file.color;
             if (!line.is("BEGIN") or line.begins("VCALENDAR")) continue;
             const is_event = line.begins("VEVENT");
+            const is_task = line.begins("VTODO");
             const end = p.endOf(i) orelse {
-                if (is_event) file.skipped += 1;
+                if (is_event or is_task) file.skipped += 1;
                 continue;
             };
             if (is_event) if (try p.readEvent(p.lines[i + 1 .. end])) |one| {
@@ -255,8 +306,14 @@ const Parser = struct {
             } else {
                 file.skipped += 1;
             };
+            if (is_task) if (try p.readTask(p.lines[i + 1 .. end])) |one| {
+                try tasks.append(p.arena, one);
+            } else {
+                file.skipped += 1;
+            };
             i = end;
         }
+        file.tasks = tasks.items;
         file.events = try p.link(found.items);
     }
 
@@ -298,16 +355,6 @@ const Parser = struct {
                 if (parseDuration(line.value)) |d| if (after(e.*, d)) |m| {
                     if (e.start.before(m)) e.end = m;
                 };
-            } else if (line.is("SUMMARY")) {
-                e.name = try unescaped(p.arena, line.value, false);
-            } else if (line.is("DESCRIPTION")) {
-                e.about = try unescaped(p.arena, line.value, true);
-            } else if (line.is("LOCATION")) {
-                e.place = try unescaped(p.arena, line.value, true);
-            } else if (line.is("UID")) {
-                e.uid = try unescaped(p.arena, line.value, false);
-            } else if (line.is("COLOR")) {
-                e.color = colorOf(line) orelse e.color;
             } else if (line.is("STATUS")) {
                 found.canceled = eqlName(line.value, "CANCELLED");
             } else if (line.is("RECURRENCE-ID")) {
@@ -322,7 +369,7 @@ const Parser = struct {
                 rule = line.value;
             } else if (line.is("RDATE") or line.is("EXRULE")) {
                 e.repeats_more = true;
-            }
+            } else try p.readText(line, e);
         }
 
         if (rule) |text| {
@@ -339,14 +386,92 @@ const Parser = struct {
                 is_plain = false;
             }
         }
-        e.other = try p.readOther(lines, !is_plain or rule == null);
+        e.other = try p.readOther(lines, &event_fields, !is_plain or rule == null);
+        e.reminders = try p.remindersOf(e.other, .start);
+        return found;
+    }
+
+    /// What events and tasks have in the same way.
+    fn readText(p: *Parser, line: Line, to: anytype) error{OutOfMemory}!void {
+        if (line.is("SUMMARY")) {
+            to.name = try unescaped(p.arena, line.value, false);
+        } else if (line.is("DESCRIPTION")) {
+            to.about = try unescaped(p.arena, line.value, true);
+        } else if (line.is("LOCATION")) {
+            to.place = try unescaped(p.arena, line.value, true);
+        } else if (line.is("UID")) {
+            to.uid = try unescaped(p.arena, line.value, false);
+        } else if (line.is("COLOR")) to.color = colorOf(line) orelse to.color;
+    }
+
+    fn remindersOf(p: *Parser, other: []const u8, anchor: Alarms.Anchor) error{OutOfMemory}![]const i32 {
         var reminders: std.ArrayList(i32) = .empty;
-        var alarms: Alarms = .{ .text = e.other };
+        var alarms: Alarms = .{ .text = other, .anchor = anchor };
         while (alarms.next()) |alarm| if (alarm.minutes) |m| {
             if (std.mem.indexOfScalar(i32, reminders.items, m) == null) try reminders.append(p.arena, m);
         };
-        e.reminders = reminders.items;
-        return found;
+        return reminders.items;
+    }
+
+    fn readTask(p: *Parser, lines: []const Line) error{OutOfMemory}!?Task {
+        var t: Task = .{};
+        var start: ?Stamp = null;
+        var due: ?Stamp = null;
+        var start_place: Place = .{};
+        var due_place: Place = .{};
+        var duration: ?Duration = null;
+        var has_state = false;
+        var it: Outermost = .{ .lines = lines };
+        while (it.next()) |line| {
+            if (line.is("DTSTART")) {
+                start = Stamp.parse(line.value) orelse return null;
+                start_place = try p.placeOf(line, start.?);
+            } else if (line.is("DUE")) {
+                due = Stamp.parse(line.value) orelse return null;
+                due_place = try p.placeOf(line, due.?);
+            } else if (line.is("DURATION")) {
+                duration = parseDuration(line.value);
+            } else if (line.is("STATUS")) {
+                const names = [_][]const u8{ "NEEDS-ACTION", "IN-PROCESS", "COMPLETED", "CANCELLED" };
+                for (names, std.enums.values(Task.State)) |name, state| if (eqlName(std.mem.trim(u8, line.value, " "), name)) {
+                    t.state = state;
+                    has_state = true;
+                };
+            } else if (line.is("COMPLETED")) {
+                const stamp = Stamp.parse(line.value) orelse continue;
+                t.done_at = moved(stamp.moment, (try p.placeOf(line, stamp)).zone, &Zone.utc);
+            } else if (line.is("PERCENT-COMPLETE")) {
+                t.percent = @intCast(@max(0, Rule.number(line.value, 100) orelse 0));
+            } else if (line.is("PRIORITY")) {
+                t.priority = @intCast(@max(0, Rule.number(line.value, 9) orelse 0));
+            } else if (line.is("RRULE") or line.is("RDATE")) {
+                t.repeats = true;
+            } else try p.readText(line, &t);
+        }
+        // Not all programs write a state.
+        if (!has_state and (t.done_at != null or t.percent == 100)) t.state = .done;
+        if (t.state == .done) t.percent = 100 else t.done_at = null;
+
+        // Both should be days, or none. When it is due counts more.
+        t.all_day = if (due orelse start) |stamp| stamp.kind == .date else false;
+        if (!t.all_day) {
+            // A rule is for the clocks where it begins.
+            const place = if (start != null and start.?.kind != .date) start_place else due_place;
+            t.zone = place.zone;
+            t.zone_name = place.zone_name;
+        }
+        if (start) |s| t.start = if (t.all_day) .{ .date = s.moment.date } else if (s.kind == .date) s.moment else moved(s.moment, start_place.zone, t.zone);
+        if (due) |d| {
+            t.due = if (t.all_day) d.moment else moved(d.moment, due_place.zone, t.zone);
+        } else if (duration) |d| if (t.start) |s| {
+            t.due = after(.{ .start = s, .end = s, .zone = t.zone }, d);
+            if (t.all_day) if (t.due) |*m| {
+                m.time = .{};
+            };
+        };
+        t.other = try p.readOther(lines, &task_fields, true);
+        t.reminders = try p.remindersOf(t.other, t.anchor());
+        return t;
     }
 
     const RepeatFrom = struct { repeat: ?Repeat, first: Date };
@@ -385,9 +510,12 @@ const Parser = struct {
         return days.items;
     }
 
+    const both_fields = [_][]const u8{ "DTSTART", "DURATION", "SUMMARY", "DESCRIPTION", "LOCATION", "UID", "DTSTAMP" };
+    const event_fields = both_fields ++ [_][]const u8{ "DTEND", "RECURRENCE-ID" };
+    const task_fields = both_fields ++ [_][]const u8{ "DUE", "STATUS", "COMPLETED", "PERCENT-COMPLETE", "PRIORITY" };
+
     /// All that has no field.
-    fn readOther(p: *Parser, lines: []const Line, with_rule: bool) error{OutOfMemory}![]const u8 {
-        const fields = [_][]const u8{ "DTSTART", "DTEND", "DURATION", "SUMMARY", "DESCRIPTION", "LOCATION", "UID", "DTSTAMP", "RECURRENCE-ID" };
+    fn readOther(p: *Parser, lines: []const Line, fields: []const []const u8, with_rule: bool) error{OutOfMemory}![]const u8 {
         var out: std.ArrayList(u8) = .empty;
         var depth: usize = 0;
         for (lines) |line| {
@@ -402,8 +530,8 @@ const Parser = struct {
                 if (!with_rule and (line.is("RRULE") or line.is("EXDATE"))) continue;
             }
             if (0 < out.items.len) try out.append(p.arena, '\n');
-            const is_list = line.is("RDATE") or line.is("EXDATE");
-            if (!is_inner and is_list and try p.writeInUtc(&out, line)) continue;
+            const has_times = line.is("RDATE") or line.is("EXDATE") or line.is("RECURRENCE-ID");
+            if (!is_inner and has_times and try p.writeInUtc(&out, line)) continue;
             try out.appendSlice(p.arena, line.whole);
         }
         return out.items;
@@ -556,16 +684,20 @@ fn isHex(text: []const u8) bool {
     } else true;
 }
 
-/// Those that are in Event.other.
+/// Those that are in Event.other or Task.other.
 const Alarms = struct {
     text: []const u8,
+    anchor: Anchor = .start,
     index: usize = 0,
+
+    /// What the minutes are relative to. For a task that is only due all alarms are for that, as many programs do not say so.
+    const Anchor = enum { start, due, only_due, nothing };
 
     const Alarm = struct {
         /// Where its first line begins, and the one behind it.
         start: usize,
         end: usize,
-        /// Before the start of the event. Null if it is at another time, or sends a mail, or runs something.
+        /// Null if it is relative to another time, or sends a mail, or runs something.
         minutes: ?i32,
     };
 
@@ -593,14 +725,20 @@ const Alarms = struct {
                 return a;
             } else if (depth == 1) if (alarm) |*a| {
                 if (line.is("ACTION")) is_shown = eqlName(line.value, "DISPLAY") or eqlName(line.value, "AUDIO");
-                if (line.is("TRIGGER")) a.minutes = minutesBefore(line);
+                if (line.is("TRIGGER")) a.minutes = it.minutesBefore(line);
             };
         }
         return null;
     }
 
-    fn minutesBefore(line: Line) ?i32 {
-        if (line.parameter("RELATED")) |to| if (!eqlName(to, "START")) return null;
+    fn minutesBefore(it: *const Alarms, line: Line) ?i32 {
+        const is_start = eqlName(line.parameter("RELATED") orelse "START", "START");
+        switch (it.anchor) {
+            .start => if (!is_start) return null,
+            .due => if (is_start) return null,
+            .only_due => {},
+            .nothing => return null,
+        }
         const v = std.mem.trim(u8, line.value, " ");
         const is_before = std.mem.startsWith(u8, v, "-");
         const d = parseDuration(if (is_before) v[1..] else v) orelse return null;
@@ -950,6 +1088,8 @@ pub const Options = struct {
     program: []const u8 = "-//flitz//flitz//EN",
     /// When it was made, in UTC. If null it is now.
     stamp: ?Moment = null,
+    /// These are in the file, too, after the events.
+    tasks: []const Task = &.{},
 };
 
 pub const WriteError = error{ OutOfMemory, WriteFailed };
@@ -961,6 +1101,7 @@ pub fn write(gpa: Allocator, io: std.Io, to: *std.Io.Writer, events: []const Eve
     defer arena.deinit();
     var w: Writer = .{ .arena = arena.allocator(), .to = to, .io = io, .events = events, .stamp = options.stamp orelse now(io) };
     try w.prepare();
+    for (options.tasks) |t| try w.useTask(t);
     try w.line("BEGIN:VCALENDAR", .{});
     try w.line("VERSION:2.0", .{});
     try w.text("PRODID", options.program);
@@ -971,6 +1112,7 @@ pub fn write(gpa: Allocator, io: std.Io, to: *std.Io.Writer, events: []const Eve
     }
     for (w.used.items) |u| try w.writeZone(u);
     for (events, 0..) |e, i| try w.writeEvent(e, i);
+    for (options.tasks, 0..) |t, i| try w.writeTask(t, i);
     try w.line("END:VCALENDAR", .{});
 }
 
@@ -1012,6 +1154,8 @@ const Writer = struct {
     whole: std.StringHashMapUnmanaged(usize) = .empty,
     /// The days for which there is such a one.
     replaced: std.AutoHashMapUnmanaged(struct { usize, i32 }, void) = .empty,
+    /// The uids of the tasks that were written.
+    tasks: std.StringHashMapUnmanaged(void) = .empty,
 
     const Used = struct {
         zone: *const Zone,
@@ -1190,12 +1334,59 @@ const Writer = struct {
             }
             if (some) try w.finish();
         }
+        try w.writeRest(e, .start);
+        try w.line("END:VEVENT", .{});
+    }
+
+    /// The end of an event or a task, but not the last line.
+    fn writeRest(w: *Writer, e: Event, anchor: Alarms.Anchor) WriteError!void {
         if (0 < e.name.len) try w.text("SUMMARY", e.name);
         if (0 < e.about.len) try w.text("DESCRIPTION", e.about);
         if (0 < e.place.len) try w.text("LOCATION", e.place);
         if (e.color) |c| try w.writeColor(c);
-        try w.writeOther(e);
-        try w.line("END:VEVENT", .{});
+        try w.writeOther(e, anchor);
+    }
+
+    /// With what both have, at this time.
+    fn eventOf(t: Task, at: Moment) Event {
+        return .{ .start = at, .end = at, .all_day = t.all_day, .zone = t.zone, .zone_name = t.zone_name, .name = t.name, .about = t.about, .place = t.place, .color = t.color, .reminders = t.reminders, .other = t.other };
+    }
+
+    fn useTask(w: *Writer, t: Task) WriteError!void {
+        for ([_]?Moment{ t.start, t.due }) |m| if (m) |at| try w.use(eventOf(t, at));
+    }
+
+    fn writeTask(w: *Writer, t: Task, index: usize) WriteError!void {
+        // The time is only needed if there is one.
+        const e = eventOf(t, t.start orelse t.due orelse w.stamp);
+        try w.line("BEGIN:VTODO", .{});
+        w.buffer.clearRetainingCapacity();
+        try w.buffer.appendSlice(w.arena, "UID:");
+        if (t.uid.len == 0) {
+            const uid = newUid(w.io);
+            try w.buffer.appendSlice(w.arena, &uid);
+        } else {
+            try w.escape(t.uid);
+            // Two cannot have the same one, except for single days of the other.
+            if (!hasOutermost(t.other, "RECURRENCE-ID") and (try w.tasks.getOrPut(w.arena, t.uid)).found_existing) try w.buffer.print(w.arena, "-{d}", .{index + 1});
+        }
+        try w.finish();
+        var buffer: [16]u8 = undefined;
+        try w.line("DTSTAMP:{s}", .{writeStamp(&buffer, w.stamp, .utc)});
+        if (t.start) |m| try w.time("DTSTART", m, e);
+        if (t.due) |m| try w.time("DUE", m, e);
+        try w.line("STATUS:{s}", .{switch (t.state) {
+            .open => "NEEDS-ACTION",
+            .started => "IN-PROCESS",
+            .done => "COMPLETED",
+            .canceled => "CANCELLED",
+        }});
+        if (t.state == .done) if (t.done_at) |m| try w.line("COMPLETED:{s}", .{writeStamp(&buffer, m, .utc)});
+        const percent = if (t.state == .done) 100 else @min(t.percent, 99);
+        if (0 < percent) try w.line("PERCENT-COMPLETE:{d}", .{percent});
+        if (0 < t.priority) try w.line("PRIORITY:{d}", .{@min(t.priority, 9)});
+        try w.writeRest(e, t.anchor());
+        try w.line("END:VTODO", .{});
     }
 
     fn writeColor(w: *Writer, c: flitz.Color) WriteError!void {
@@ -1255,9 +1446,9 @@ const Writer = struct {
         return false;
     }
 
-    fn writeOther(w: *Writer, e: Event) WriteError!void {
-        const own_rule = e.repeat != null and hasRule(e.other);
-        var alarms: Alarms = .{ .text = e.other };
+    fn writeOther(w: *Writer, e: Event, anchor: Alarms.Anchor) WriteError!void {
+        const own_rule = e.repeat != null and hasOutermost(e.other, "RRULE");
+        var alarms: Alarms = .{ .text = e.other, .anchor = anchor };
         var alarm = alarms.next();
         var depth: usize = 0;
         var index: usize = 0;
@@ -1280,39 +1471,42 @@ const Writer = struct {
             if (l.is("BEGIN")) depth += 1;
             if (!is_old) try w.line("{s}", .{one});
         }
+        // Before nothing there is no time.
+        if (anchor == .nothing) return;
         for (e.reminders, 0..) |minutes, i| {
             if (std.mem.indexOfScalar(i32, e.reminders[0..i], minutes) != null) continue;
-            alarms = .{ .text = e.other };
+            alarms = .{ .text = e.other, .anchor = anchor };
             const is_there = while (alarms.next()) |a| {
                 if (a.minutes == minutes) break true;
             } else false;
-            if (!is_there) try w.writeAlarm(minutes);
+            if (!is_there) try w.writeAlarm(minutes, anchor);
         }
     }
 
-    fn writeAlarm(w: *Writer, minutes: i32) WriteError!void {
+    fn writeAlarm(w: *Writer, minutes: i32, anchor: Alarms.Anchor) WriteError!void {
         try w.line("BEGIN:VALARM", .{});
         try w.line("ACTION:DISPLAY", .{});
         // There has to be one.
         try w.line("DESCRIPTION:Reminder", .{});
         const n = @abs(minutes);
         const sign = if (0 < minutes) "-" else "";
+        const related = if (anchor == .start) "" else ";RELATED=END";
         if (n != 0 and n % (24 * 60) == 0) {
-            try w.line("TRIGGER:{s}P{d}D", .{ sign, n / (24 * 60) });
+            try w.line("TRIGGER{s}:{s}P{d}D", .{ related, sign, n / (24 * 60) });
         } else if (n != 0 and n % 60 == 0) {
-            try w.line("TRIGGER:{s}PT{d}H", .{ sign, n / 60 });
-        } else try w.line("TRIGGER:{s}PT{d}M", .{ sign, n });
+            try w.line("TRIGGER{s}:{s}PT{d}H", .{ related, sign, n / 60 });
+        } else try w.line("TRIGGER{s}:{s}PT{d}M", .{ related, sign, n });
         try w.line("END:VALARM", .{});
     }
 
-    fn hasRule(other: []const u8) bool {
+    fn hasOutermost(other: []const u8, name: []const u8) bool {
         var depth: usize = 0;
         var lines = std.mem.splitScalar(u8, other, '\n');
         while (lines.next()) |one| {
             const l = Line.init(one) orelse continue;
             if (l.is("BEGIN")) depth += 1;
             if (l.is("END")) depth -|= 1;
-            if (depth == 0 and l.is("RRULE")) return true;
+            if (depth == 0 and l.is(name)) return true;
         }
         return false;
     }
@@ -1489,6 +1683,7 @@ test "reading a calendar file" {
     try expectEqual(1, f.skipped);
     try expectEqual(1, f.canceled);
     try expectEqual(2, f.events.len);
+    try expectEqual(1, f.tasks.len);
     const a = f.events[0];
     try expectText("Coffee ; cake and tea \u{e4}", a.name);
     try expectText("One\nTwo\\ three", a.about);
@@ -1922,11 +2117,13 @@ test "calendar files without memory" {
             defer zones.deinit();
             var f = try ics.parse(gpa, "BEGIN:VCALENDAR\nBEGIN:VTIMEZONE\nTZID:Own time\nBEGIN:STANDARD\nDTSTART:20001029T030000\nTZOFFSETFROM:+0200\nTZOFFSETTO:+0100\nEND:STANDARD\nEND:VTIMEZONE\n" ++
                 "BEGIN:VEVENT\nUID:1\nDTSTART;TZID=Own time:20261224T090000\nRRULE:FREQ=WEEKLY\nEXDATE;TZID=Own time:20261231T090000\nSUMMARY:One\nCLASS:PUBLIC\nEND:VEVENT\n" ++
-                "BEGIN:VEVENT\nUID:1\nRECURRENCE-ID:20270107T080000Z\nDTSTART:20270108T080000Z\nEND:VEVENT\nEND:VCALENDAR\n", &zones);
+                "BEGIN:VEVENT\nUID:1\nRECURRENCE-ID:20270107T080000Z\nDTSTART:20270108T080000Z\nEND:VEVENT\nBEGIN:VTODO\nUID:1\nSUMMARY:x\nDUE;TZID=Own time:20270101T090000\nRRULE:FREQ=DAILY\nBEGIN:VALARM\nTRIGGER:-PT5M\nEND:VALARM\nEND:VTODO\nEND:VCALENDAR\n", &zones);
             defer f.deinit();
             var buffer: [4000]u8 = undefined;
             var w: std.Io.Writer = .fixed(&buffer);
-            try write(gpa, testing.io, &w, f.events, test_options);
+            var options = test_options;
+            options.tasks = f.tasks;
+            try write(gpa, testing.io, &w, f.events, options);
         }
     }.all;
     try testing.checkAllAllocationFailures(testing.allocator, all, .{});
@@ -1939,7 +2136,8 @@ test "bad calendar files" {
     const good = "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:A/B\r\nBEGIN:STANDARD\r\nDTSTART:20001029T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\nEND:STANDARD\r\n" ++
         "BEGIN:DAYLIGHT\r\nDTSTART:20000326T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nRRULE:FREQ=YEARLY;UNTIL=20100326T010000Z;BYMONTH=3;BYDAY=-1SU\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\n" ++
         "BEGIN:VEVENT\r\nUID:1\r\nDTSTART;TZID=\"A/B\":20261224T090000\r\nDURATION:P1DT2H\r\nRRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=9;BYDAY=TH,FR\r\nEXDATE;TZID=A/B:20261225T090000\r\nSUMMARY:a\\nb\r\n  c\r\nBEGIN:VALARM\r\nEND:VALARM\r\nEND:VEVENT\r\n" ++
-        "BEGIN:VEVENT\r\nUID:1\r\nRECURRENCE-ID:20270107T080000Z\r\nDTSTART:20270108T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        "BEGIN:VEVENT\r\nUID:1\r\nRECURRENCE-ID:20270107T080000Z\r\nDTSTART:20270108T080000Z\r\nEND:VEVENT\r\n" ++
+        "BEGIN:VTODO\r\nUID:2\r\nDTSTART;TZID=A/B:20261224T090000\r\nDUE:20261225T090000Z\r\nSTATUS:COMPLETED\r\nCOMPLETED:20261224T090000Z\r\nPERCENT-COMPLETE:100\r\nPRIORITY:3\r\nBEGIN:VALARM\r\nTRIGGER;RELATED=END:-PT5M\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     const again = struct {
@@ -1948,11 +2146,14 @@ test "bad calendar files" {
             var f = ics.parse(testing.allocator, bytes, &list.zones) catch |err| return if (err == error.NotACalendar) {} else err;
             defer f.deinit();
             o.clearRetainingCapacity();
-            try write(testing.allocator, testing.io, &o.writer, f.events, test_options);
+            var options = test_options;
+            options.tasks = f.tasks;
+            try write(testing.allocator, testing.io, &o.writer, f.events, options);
             var g = try ics.parse(testing.allocator, o.written(), &list.zones);
             defer g.deinit();
             try expectEqual(0, g.skipped);
             try expectEqual(f.events.len, g.events.len);
+            try expectEqual(f.tasks.len, g.tasks.len);
         }
     }.again;
     for (0..good.len) |n| try again(&t, &out, good[0..n]);
@@ -2095,4 +2296,180 @@ test "reminders in a calendar file" {
     try testing.expectEqualSlices(i32, &.{ 1440, 5 }, f.events[0].reminders);
     var open: Alarms = .{ .text = "END:X\nBEGIN:VALARM\nTRIGGER:-PT5M" };
     try expectEqual(null, open.next());
+}
+
+fn expectTask(t: *TestList, lines: []const u8, wanted: Task) !void {
+    const text = try std.fmt.allocPrint(testing.allocator, "BEGIN:VCALENDAR\nBEGIN:VTODO\n{s}\nEND:VTODO\nEND:VCALENDAR\n", .{lines});
+    defer testing.allocator.free(text);
+    var f = try ics.parse(testing.allocator, text, &t.zones);
+    defer f.deinit();
+    try expect(f.events.len == 0 and f.skipped == 0 and f.tasks.len == 1);
+    try testing.expectEqualDeep(wanted, f.tasks[0]);
+}
+
+test "tasks in a calendar file" {
+    var t: TestList = undefined;
+    try t.init();
+    defer t.zones.deinit();
+    const berlin = t.zones.get(0);
+    try expectTask(&t, "", .{});
+    try expectTask(&t, "UID:a\nDTSTAMP:20261201T000000Z\nSUMMARY:Water\\, and\nDESCRIPTION:One\\nTwo\nLOCATION:Home\nCOLOR:steelblue\nPRIORITY:1\nCLASS:PRIVATE", .{ .uid = "a", .name = "Water, and", .about = "One\nTwo", .place = "Home", .color = flitz.Color.named("steelblue"), .priority = 1, .other = "CLASS:PRIVATE" });
+    // When it is due counts more than when it begins.
+    const day: Moment = .{ .date = testDate("2026-12-30") };
+    try expectTask(&t, "DUE;VALUE=DATE:20261230", .{ .due = day, .all_day = true });
+    try expectTask(&t, "DTSTART;TZID=Europe/Berlin:20261229T090000\nDUE;VALUE=DATE:20261230", .{ .start = .{ .date = testDate("2026-12-29") }, .due = day, .all_day = true });
+    try expectTask(&t, "DTSTART;VALUE=DATE:20261230\nDUE;TZID=Europe/Berlin:20261230T170000", .{ .start = day, .due = testMoment("2026-12-30 17:00"), .zone = berlin });
+    // By the clocks where it begins.
+    try expectTask(&t, "DUE:20261230T160000Z\nDTSTART;TZID=Europe/Berlin:20261230T090000", .{ .start = testMoment("2026-12-30 09:00"), .due = testMoment("2026-12-30 17:00"), .zone = berlin });
+    try expectTask(&t, "DUE;TZID=Nowhere:20261230T160000", .{ .due = testMoment("2026-12-30 16:00"), .zone_name = "Nowhere" });
+    try expectTask(&t, "DTSTART:20261230T090000\nDURATION:PT90M", .{ .start = testMoment("2026-12-30 09:00"), .due = testMoment("2026-12-30 10:30") });
+    try expectTask(&t, "DTSTART;VALUE=DATE:20261230\nDURATION:P1DT1H", .{ .start = day, .due = .{ .date = testDate("2026-12-31") }, .all_day = true });
+    try expectTask(&t, "DURATION:PT90M", .{});
+    // How far it is.
+    try expectTask(&t, "STATUS:IN-PROCESS\nPERCENT-COMPLETE:40", .{ .state = .started, .percent = 40 });
+    try expectTask(&t, "STATUS:CANCELLED", .{ .state = .canceled });
+    try expectTask(&t, "PERCENT-COMPLETE:100", .{ .state = .done, .percent = 100 });
+    try expectTask(&t, "COMPLETED;TZID=Europe/Berlin:20261230T100000", .{ .state = .done, .percent = 100, .done_at = testMoment("2026-12-30 09:00") });
+    try expectTask(&t, "STATUS:NEEDS-ACTION\nCOMPLETED:20261230T100000Z", .{});
+    for ([_][]const u8{ "-5", "101", "x", "" }) |v| {
+        var buffer: [100]u8 = undefined;
+        try expectTask(&t, try std.fmt.bufPrint(&buffer, "PERCENT-COMPLETE:{s}\nPRIORITY:{s}", .{ v, v }), .{});
+    }
+    // Before which time.
+    const alarms = "BEGIN:VALARM\nTRIGGER:-PT10M\nEND:VALARM\nBEGIN:VALARM\nTRIGGER;RELATED=END:-PT1H\nEND:VALARM";
+    const nine = testMoment("2026-12-30 09:00");
+    try expectTask(&t, alarms, .{ .other = alarms });
+    try expectTask(&t, "DUE:20261230T090000\n" ++ alarms, .{ .due = nine, .reminders = &.{ 10, 60 }, .other = alarms });
+    try expectTask(&t, "DTSTART:20261230T090000\n" ++ alarms, .{ .start = nine, .reminders = &.{10}, .other = alarms });
+    try expectTask(&t, "DTSTART:20261230T090000\nDUE:20261230T090000\n" ++ alarms, .{ .start = nine, .due = nine, .reminders = &.{60}, .other = alarms });
+    // The rule stays as it is, and its days get another zone if they need one.
+    try expectTask(&t, "DTSTART:20261230T090000\nRRULE:FREQ=DAILY\nEXDATE;TZID=Europe/Berlin:20261231T090000", .{ .start = nine, .repeats = true, .other = "RRULE:FREQ=DAILY\nEXDATE:20261231T080000Z" });
+    try expectTask(&t, "RECURRENCE-ID;TZID=Europe/Berlin:20261231T090000", .{ .other = "RECURRENCE-ID:20261231T080000Z" });
+
+    // A time that is none, and no end.
+    var f = try t.parse("BEGIN:VTODO\nDUE:tomorrow\nEND:VTODO\nBEGIN:VTODO\nDTSTART:x\nEND:VTODO\nBEGIN:VTODO\nSUMMARY:x");
+    defer f.deinit();
+    try expect(f.skipped == 3 and f.tasks.len == 0);
+}
+
+test "writing tasks" {
+    var t: TestList = undefined;
+    try t.init();
+    defer t.zones.deinit();
+    const tokyo = t.zones.get(1);
+    const nine = testMoment("2026-12-30 09:00");
+    const day: Moment = .{ .date = testDate("2026-12-30") };
+    var options = test_options;
+    options.tasks = &.{
+        .{ .uid = "a", .due = day, .all_day = true, .zone = tokyo, .name = "One; two", .about = "x\ny", .place = "Here", .color = flitz.Color.named("steelblue"), .priority = 200, .reminders = &.{ 1440, -540 }, .percent = 100 },
+        .{ .uid = "a", .state = .done, .done_at = nine, .percent = 20, .reminders = &.{5} },
+        .{ .uid = "a", .state = .started, .percent = 20, .start = nine, .reminders = &.{5}, .other = "RECURRENCE-ID:20261230T000000Z\nBEGIN:VALARM\nTRIGGER:-PT9M\nEND:VALARM\nCLASS:PUBLIC" },
+        .{ .uid = "b", .state = .canceled, .done_at = nine },
+    };
+    try expectWritten(&.{}, options,
+        \\BEGIN:VCALENDAR
+        \\VERSION:2.0
+        \\PRODID:-//flitz//flitz//EN
+        \\BEGIN:VTODO
+        \\UID:a
+        \\DTSTAMP:20261228T090000Z
+        \\DUE;VALUE=DATE:20261230
+        \\STATUS:NEEDS-ACTION
+        \\PERCENT-COMPLETE:99
+        \\PRIORITY:9
+        \\SUMMARY:One\; two
+        \\DESCRIPTION:x\ny
+        \\LOCATION:Here
+        \\COLOR:steelblue
+        \\BEGIN:VALARM
+        \\ACTION:DISPLAY
+        \\DESCRIPTION:Reminder
+        \\TRIGGER;RELATED=END:-P1D
+        \\END:VALARM
+        \\BEGIN:VALARM
+        \\ACTION:DISPLAY
+        \\DESCRIPTION:Reminder
+        \\TRIGGER;RELATED=END:PT9H
+        \\END:VALARM
+        \\END:VTODO
+        \\BEGIN:VTODO
+        \\UID:a-2
+        \\DTSTAMP:20261228T090000Z
+        \\STATUS:COMPLETED
+        \\COMPLETED:20261230T090000Z
+        \\PERCENT-COMPLETE:100
+        \\END:VTODO
+        \\BEGIN:VTODO
+        \\UID:a
+        \\DTSTAMP:20261228T090000Z
+        \\DTSTART:20261230T090000
+        \\STATUS:IN-PROCESS
+        \\PERCENT-COMPLETE:20
+        \\RECURRENCE-ID:20261230T000000Z
+        \\CLASS:PUBLIC
+        \\BEGIN:VALARM
+        \\ACTION:DISPLAY
+        \\DESCRIPTION:Reminder
+        \\TRIGGER:-PT5M
+        \\END:VALARM
+        \\END:VTODO
+        \\BEGIN:VTODO
+        \\UID:b
+        \\DTSTAMP:20261228T090000Z
+        \\STATUS:CANCELLED
+        \\END:VTODO
+        \\END:VCALENDAR
+        \\
+    );
+}
+
+test "tasks are the same after reading them" {
+    var t: TestList = undefined;
+    try t.init();
+    defer t.zones.deinit();
+    var tasks: std.ArrayList(Task) = .empty;
+    defer tasks.deinit(testing.allocator);
+    var names: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer names.deinit();
+    const start = testMoment("2026-06-22 09:30");
+    for ([_]?*const Zone{ null, &Zone.utc, t.zones.get(0), t.zones.get(1) }) |zone| for (std.enums.values(Task.State)) |state| for ([_]bool{ false, true }) |all_day| for (0..4) |times| {
+        const at: Moment = if (all_day) .{ .date = start.date } else start;
+        const has_time = times != 0;
+        try tasks.append(testing.allocator, .{
+            .uid = try std.fmt.allocPrint(names.allocator(), "{d}", .{tasks.items.len}),
+            .start = if (times & 1 != 0) at else null,
+            // In winter, when the clocks are different.
+            .due = if (times & 2 != 0) .{ .date = testDate("2026-12-30"), .time = at.time } else null,
+            .all_day = all_day and has_time,
+            .zone = if (all_day or !has_time) null else zone,
+            .state = state,
+            .done_at = if (state == .done) start else null,
+            .percent = if (state == .done) 100 else 30,
+            .priority = 5,
+            .name = "Name",
+        });
+    };
+    // The zones are described for tasks, too, also if nobody else knows them.
+    const own = Zone.fromRule("Own time", "OWN-3:30").?;
+    try tasks.append(testing.allocator, .{ .uid = "own", .due = start, .zone = &own });
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var options = test_options;
+    options.tasks = tasks.items;
+    try write(testing.allocator, testing.io, &out.writer, &.{}, options);
+    var f = try ics.parse(testing.allocator, out.written(), &t.zones);
+    defer f.deinit();
+    try expect(f.skipped == 0 and f.tasks.len == tasks.items.len);
+    const last = tasks.items.len - 1;
+    for (tasks.items[0..last], f.tasks[0..last]) |wanted, task| try testing.expectEqualDeep(wanted, task);
+    try expectEqual(12_600, f.tasks[last].zone.?.offsetAt(start.number()));
+
+    var task = f.tasks[0];
+    task.setDone(testing.io, true);
+    try expect(task.state == .done and task.done_at != null and task.percent == 100);
+    const when = task.done_at;
+    task.setDone(testing.io, true);
+    try expectEqual(when, task.done_at);
+    task.setDone(testing.io, false);
+    try expect(task.state == .open and task.done_at == null and task.percent == 0);
 }

@@ -5,8 +5,8 @@
 
 //! A week with appointments. Drag over an empty place to add one, drag one to move it, and drag its edges to make it longer
 //! or shorter. The row above the hours is for whole days, and things can be dragged there and back. A double click
-//! opens a form for all of it, F2 changes only the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. It reads and writes
-//! the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
+//! opens a form for all of it, F2 changes only the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. Below the calendar are tasks: type a new one, and
+//! check those that are done. It reads and writes the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
 //! a minute, and says it again five minutes later if the user wants that.
 
 const std = @import("std");
@@ -17,6 +17,7 @@ const app = flitz.app;
 const Date = flitz.Date;
 const Moment = calendar.Moment;
 const Planner = calendar.Planner;
+const Task = calendar.ics.Task;
 const row = flitz.layout.row;
 const column = flitz.layout.column;
 const fixed = flitz.layout.fixed;
@@ -61,6 +62,12 @@ const Plan = struct {
     days: *flitz.Menu,
     zone: *calendar.ZoneInput,
     zones: *calendar.ZoneList,
+    /// Those that were canceled are at the end, and are not shown.
+    tasks: std.ArrayList(Task) = .empty,
+    task_list: *flitz.Browser,
+    new_task: *flitz.Input,
+    /// The rows are widgets of their own, so this only says that they are not hidden.
+    task_item: *flitz.Widget,
     message: *flitz.MessageBar,
     reminders: calendar.Reminders,
     /// The appointments in the message.
@@ -181,6 +188,67 @@ const Plan = struct {
         try p.append(.{ .start = .{ .date = start }, .end = .{ .date = end }, .name = name, .all_day = true, .color = colors[color] }, color);
     }
 
+    fn taskRows(context: *anyopaque, path: []const u32) ?usize {
+        if (0 < path.len) return null;
+        var n: usize = 0;
+        for (from(context).tasks.items) |t| n += @intFromBool(t.state != .canceled);
+        return n;
+    }
+    fn taskItem(context: *anyopaque, _: []const u32) error{OutOfMemory}!*flitz.Widget {
+        return from(context).task_item;
+    }
+    fn createTask(context: *anyopaque, group: *flitz.Group) error{OutOfMemory}!*flitz.Widget {
+        const done: *flitz.Button = try .createCheck(group, .{}, "");
+        done.widget.flags.raw_label = true;
+        done.widget.setCallback(taskDone, context);
+        return &done.widget;
+    }
+    fn fillTask(context: *anyopaque, path: []const u32, w: *flitz.Widget) error{OutOfMemory}!void {
+        const p = from(context);
+        const t = p.tasks.items[path[0]];
+        var date: [10]u8 = undefined;
+        const text = if (t.due) |due| try std.fmt.allocPrint(app.gpa, "{s}, {s}", .{ t.name, due.date.write(&date) }) else try app.gpa.dupe(u8, t.name);
+        defer app.gpa.free(text);
+        try w.copyLabel(text);
+        _ = w.setState(t.state == .done);
+    }
+    const task_vtable: flitz.Browser.Source.VTable = .{ .children = taskRows, .item = taskItem, .widgets = &.{ .create = createTask, .fill = fillTask } };
+
+    fn taskDone(w: *flitz.Widget, data: ?*anyopaque) void {
+        const p = from(data.?);
+        p.tasks.items[p.task_list.find(w).?.path()[0]].setDone(app.io, w.flags.state);
+    }
+    fn taskTyped(_: *flitz.Widget, data: ?*anyopaque) void {
+        const p = from(data.?);
+        const name = std.mem.trim(u8, p.new_task.text(), " ");
+        if (name.len == 0) return;
+        p.addTask(name, null) catch |err| return app.fail(err);
+        p.new_task.setText("") catch |err| app.fail(err);
+    }
+    fn addTask(p: *Plan, name: []const u8, due: ?Date) !void {
+        const uid = try p.arena.dupe(u8, &calendar.ics.newUid(app.io));
+        try p.tasks.append(p.arena, .{ .uid = uid, .name = try p.arena.dupe(u8, name), .due = if (due) |date| .{ .date = date } else null, .all_day = due != null });
+        p.sortTasks();
+    }
+    /// Those that are due first are at the top, and those that are done at the end. Not after each click, as they would jump away then.
+    fn sortTasks(p: *Plan) void {
+        std.mem.sort(Task, p.tasks.items, {}, struct {
+            fn isBefore(_: void, a: Task, b: Task) bool {
+                const places = [_]u8{ place(a), place(b) };
+                if (places[0] != places[1]) return places[0] < places[1];
+                return if (a.due) |due| due.before(b.due orelse return true) else false;
+            }
+            fn place(t: Task) u8 {
+                return switch (t.state) {
+                    .open, .started => 0,
+                    .done => 1,
+                    .canceled => 2,
+                };
+            }
+        }.isBefore);
+        p.task_list.rowsChanged();
+    }
+
     fn newest(p: *Plan) *calendar.ics.Event {
         return &p.list.items[p.list.items.len - 1].event;
     }
@@ -204,6 +272,15 @@ const Plan = struct {
         // Those that are here already are replaced.
         var new: std.StringHashMapUnmanaged(void) = .empty;
         for (file.events) |e| if (0 < e.uid.len) try new.put(p.arena, e.uid, {});
+        for (file.tasks) |t| if (0 < t.uid.len) try new.put(p.arena, t.uid, {});
+        var kept: usize = 0;
+        for (p.tasks.items) |t| if (!new.contains(t.uid)) {
+            p.tasks.items[kept] = t;
+            kept += 1;
+        };
+        p.tasks.items.len = kept;
+        try p.tasks.appendSlice(p.arena, file.tasks);
+        p.sortTasks();
         var n: usize = 0;
         for (p.list.items) |a| if (!new.contains(a.event.uid)) {
             p.list.items[n] = a;
@@ -225,8 +302,8 @@ const Plan = struct {
         }
         try p.update();
         if (0 < unclear + file.skipped) try flitz.dialog.message(
-            "{d} of {d} appointments cannot be shown, or not on all of their days or at the right time.",
-            .{ unclear + file.skipped, file.events.len + file.skipped },
+            "{d} of {d} appointments and tasks cannot be shown, or not on all of their days or at the right time.",
+            .{ unclear + file.skipped, file.events.len + file.tasks.len + file.skipped },
         );
     }
 
@@ -241,7 +318,7 @@ const Plan = struct {
         for (events, p.list.items) |*e, a| e.* = a.event;
         var out: std.Io.Writer.Allocating = .init(app.gpa);
         defer out.deinit();
-        calendar.ics.write(app.gpa, app.io, &out.writer, events, .{ .name = "Planner" }) catch return error.OutOfMemory;
+        calendar.ics.write(app.gpa, app.io, &out.writer, events, .{ .name = "Planner", .tasks = p.tasks.items }) catch return error.OutOfMemory;
         std.Io.Dir.cwd().writeFile(app.io, .{ .sub_path = result.path(), .data = out.written() }) catch |err|
             return flitz.dialog.alert("{s} cannot be written: {s}", .{ result.path(), @errorName(err) });
     }
@@ -471,12 +548,26 @@ pub fn main(process: std.process.Init) !void {
         .days = try .create(.choice, g, .{}, ""),
         .zone = try .create(g, .{}, "&Time zone", &zones),
         .zones = &zones,
+        .task_list = try .create(g, .{}, "Tas&ks"),
+        .new_task = try .create(g, .{}, ""),
+        .task_item = undefined,
         .message = try .create(g, .{}),
         .reminders = .init(Plan.remind, null),
     };
     plan.reminders.context = &plan;
     defer plan.reminders.deinit();
     plan.message.group.widget.setCallback(Plan.messageClosed, &plan);
+    const pattern: *flitz.Item = try .create(g, "", null);
+    defer pattern.widget.destroy();
+    g.remove(&pattern.widget);
+    plan.task_item = &pattern.widget;
+    plan.task_list.source = .{ .context = &plan, .vtable = &Plan.task_vtable, .flat = true };
+    plan.task_list.group.widget.flags.align_top = true;
+    plan.task_list.group.widget.flags.align_left = true;
+    plan.task_list.rows = 4;
+    plan.new_task.widget.tooltip = "Type a new task, and press enter.";
+    plan.new_task.widget.when = .{ .enter_key = true };
+    plan.new_task.widget.setCallback(Plan.taskTyped, &plan);
     const open: *flitz.Button = try .create(g, .{}, "&Open\u{2026}");
     open.widget.setCallback(Plan.openChosen, &plan);
     const save: *flitz.Button = try .create(g, .{}, "&Save\u{2026}");
@@ -522,6 +613,11 @@ pub fn main(process: std.process.Init) !void {
     try plan.putDays(-2, 4, "Kim is away", 2);
     try plan.putDays(3, 3, "Holidays", 1);
     try plan.putDays(1, 1, "Birthday", 3);
+    try plan.addTask("Water the plants", null);
+    try plan.addTask("Book a room", plan.planner.first.addDays(3));
+    try plan.addTask("Send the invitations", plan.planner.first.addDays(1));
+    plan.tasks.items[0].setDone(app.io, true);
+    plan.sortTasks();
     if (!common.isPicture()) {
         // The program tells it when the next minute begins.
         const now: Moment = .now();
@@ -539,7 +635,7 @@ pub fn main(process: std.process.Init) !void {
     // Room for the longest text, whatever the font is.
     plan.about.columns = 24;
     try g.setLayout(column(&.{ fixed(plan.message), grow(row(&.{
-        fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(plan.days), fixed(plan.zone), fixed(plan.about), fixed(plan.repeats), grow(flitz.layout.space), fixed(row(&.{ grow(open), grow(save) })) })),
+        fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(plan.days), fixed(plan.zone), fixed(plan.about), fixed(plan.repeats), grow(plan.task_list), fixed(plan.new_task), fixed(row(&.{ grow(open), grow(save) })) })),
         grow(plan.planner),
     })) }), .{});
     try common.run(window);

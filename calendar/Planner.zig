@@ -1597,7 +1597,9 @@ fn showTooltip(p: *Planner) Error!void {
             const start = beginningOf(more);
             try text.print(app.gpa, "\n{s}{s}", .{ start, if (start.len < more.len) "…" else "" });
         };
-        return Tooltip.enter(w, area, std.mem.trimStart(u8, text.items, "\n"));
+        const hint = try Tooltip.quoted(app.gpa, std.mem.trimStart(u8, text.items, "\n"));
+        defer app.gpa.free(hint);
+        return Tooltip.enter(w, area, hint);
     };
     // What has no room.
     if (p.openedAtMouse()) |column| if (0 < p.hiddenIn(column)) {
@@ -1611,8 +1613,10 @@ fn showTooltip(p: *Planner) Error!void {
             defer app.gpa.free(line);
             try text.appendSlice(app.gpa, line);
         }
+        const hint = try Tooltip.quoted(app.gpa, text.items);
+        defer app.gpa.free(hint);
         const r = p.columnRect(column);
-        return Tooltip.enter(w, r.intersect(p.numberRect(column).merge(p.lineRect(column, p.shown_rows - 1))), text.items);
+        return Tooltip.enter(w, r.intersect(p.numberRect(column).merge(p.lineRect(column, p.shown_rows - 1))), hint);
     };
     Tooltip.enter(w, .{}, "");
 }

@@ -66,6 +66,10 @@ test "the place and the text of an entry are in the tooltip of a planner" {
     try moveTo(&x.s, x.window, q[0], q[1]);
     try expect(std.mem.endsWith(u8, tipText().?, "éé…"));
     try expectEqual("Call\n09:00 - 10:00\na…".len + 400, tipText().?.len);
+    // Nothing in them is a command.
+    x.list.items[0].about = "Q&A with kim@bbc;";
+    try moveTo(&x.s, x.window, p[0], p[1]);
+    try expectText("Meeting\n09:00 - 10:00\nQ&&A with kim@@bbc;", tipText().?);
 }
 
 fn momentOf(d: i32, text: []const u8) calendar.Moment {
