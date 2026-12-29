@@ -179,7 +179,7 @@ try i.setValue(.white);
 if (i.value()) |color| ...; // Null while the field is empty, or the text is no color.
 ```
 
-The user can type #ff8000, with or without the #, or one of the 17 names of colors that HTML began with. Alt and the
+The user can type #ff8000, with or without the #, or one of the names that the web has for colors, such as steelblue. Alt and the
 down key open the chooser, too. With `allows_none` it has a cell for no color. There is no alpha in it.
 
 `ColorMap` shows the 256 colors that have an index, and `ColorMap.ask` opens them at the
@@ -604,6 +604,9 @@ try calendar.ics.write(gpa, io, writer, events, .{ .name = "Work" });
   `newUid` for a new event.
 - `reminders` has the minutes before the start at which an alarm shows or plays something. Change the list, and `write` adds and leaves out
   alarms for that. All others, such as those that send a mail, stay.
+- `color` is null for an event without one. Then it may be that of the whole calendar, `file.color`, as many programs only have colors for
+  those. When writing, that one is in the options. The format only has names such as "steelblue", so `write` takes the one that is most like
+  it, and adds the exact color for flitz.
 - What has no field, such as guests, is in `other` as it was, and is written again. So a program that keeps the whole
   event loses nothing when it saves a file of another one.
 - A rule that a `Repeat` cannot say exactly, such as "on the 1st and the 15th", is not made into something similar. Then
@@ -616,7 +619,7 @@ try calendar.ics.write(gpa, io, writer, events, .{ .name = "Work" });
   in the file.
 - An event without a zone, or with `Zone.user`, is written as one that is at this time wherever somebody is. Give those a
   zone that others elsewhere should see at the right time.
-- Tasks, free times and colors are not read. It needs no window, so it also works in programs without one.
+- Tasks and free times are not read. It needs no window, so it also works in programs without one.
 
 `ZoneInput` is a field for a time zone. The user types a part of a city or a country, and a list shows what fits, with the time there:
 

@@ -25,6 +25,7 @@ const grow = flitz.layout.grow;
 /// As it is in a calendar file, so that nothing is lost there.
 const Appointment = struct {
     event: calendar.ics.Event,
+    /// If the file does not have one for it. It is not written there.
     color: flitz.Color,
     /// The user wants to be told again. This is not in the file.
     again: ?Planner.Again = null,
@@ -76,11 +77,11 @@ const Plan = struct {
     fn entry(context: *anyopaque, i: usize) error{OutOfMemory}!Planner.Entry {
         const a = from(context).list.items[i];
         const e = a.event;
-        return .{ .start = e.start, .end = e.end, .name = e.name, .color = a.color, .all_day = e.all_day, .repeat = e.repeat, .zone = e.zone, .place = e.place, .about = e.about, .reminders = e.reminders, .again = a.again };
+        return .{ .start = e.start, .end = e.end, .name = e.name, .color = e.color orelse a.color, .all_day = e.all_day, .repeat = e.repeat, .zone = e.zone, .place = e.place, .about = e.about, .reminders = e.reminders, .again = a.again };
     }
     fn add(context: *anyopaque, when: Planner.When) error{OutOfMemory}!?usize {
         const p = from(context);
-        try p.append(.{ .start = when.start, .end = when.end, .all_day = when.all_day, .name = "New", .zone = p.planner.zone, .reminders = if (when.all_day) &.{} else &.{10} }, p.list.items.len);
+        try p.append(.{ .start = when.start, .end = when.end, .all_day = when.all_day, .name = "New", .color = colors[p.list.items.len % colors.len], .zone = p.planner.zone, .reminders = if (when.all_day) &.{} else &.{10} }, p.list.items.len);
         return p.list.items.len - 1;
     }
 
@@ -170,14 +171,14 @@ const Plan = struct {
     /// So many days after the first one that is shown.
     fn put(p: *Plan, day: i32, from_hour: u32, from_minute: u32, minutes: i64, name: []const u8, color: usize) !void {
         const start: Moment = .{ .date = p.planner.first.addDays(day) orelse return, .time = .{ .hour = from_hour, .minute = from_minute } };
-        try p.append(.{ .start = start, .end = start.addMinutes(minutes) orelse return, .name = name }, color);
+        try p.append(.{ .start = start, .end = start.addMinutes(minutes) orelse return, .name = name, .color = colors[color] }, color);
     }
 
     /// For whole days.
     fn putDays(p: *Plan, day: i32, days: i32, name: []const u8, color: usize) !void {
         const start = p.planner.first.addDays(day) orelse return;
         const end = start.addDays(days) orelse return;
-        try p.append(.{ .start = .{ .date = start }, .end = .{ .date = end }, .name = name, .all_day = true }, color);
+        try p.append(.{ .start = .{ .date = start }, .end = .{ .date = end }, .name = name, .all_day = true, .color = colors[color] }, color);
     }
 
     fn newest(p: *Plan) *calendar.ics.Event {
@@ -210,8 +211,10 @@ const Plan = struct {
         };
         p.list.items.len = n;
         var unclear: usize = 0;
-        for (file.events) |e| {
-            try p.append(e, p.list.items.len);
+        for (file.events) |*e| {
+            // Other calendars may come beside it, so it is for each of them.
+            e.color = e.color orelse file.color;
+            try p.append(e.*, p.list.items.len);
             if (e.repeats_more or 0 < e.zone_name.len) unclear += 1;
         }
         p.planner.entriesChanged();
@@ -523,7 +526,7 @@ pub fn main(process: std.process.Init) !void {
         // The program tells it when the next minute begins.
         const now: Moment = .now();
         const soon = Moment.fromNumber(@divFloor(now.number(), 60) * 60 + 6 * 60).?;
-        try plan.append(.{ .start = soon, .end = soon.addMinutes(15).?, .name = "A short break", .reminders = &.{5} }, 1);
+        try plan.append(.{ .start = soon, .end = soon.addMinutes(15).?, .name = "A short break", .color = colors[1], .reminders = &.{5} }, 1);
         try plan.reminders.setSource(.{ .context = &plan, .vtable = &Plan.vtable });
     }
     plan.planner.all_day_row = true;

@@ -176,6 +176,7 @@ test {
     _ = @import("bmp.zig");
     _ = @import("pnm.zig");
     _ = @import("xpm.zig");
+    _ = @import("web_colors.zig");
     _ = @import("x11_colors.zig");
     _ = @import("gif.zig");
     _ = @import("jpeg.zig");

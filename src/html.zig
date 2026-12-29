@@ -784,15 +784,8 @@ const Attributes = struct {
 
     fn color(a: Attributes, name: []const u8) ?Color {
         const v = std.mem.trim(u8, a.get(name) orelse return null, " ");
-        var lower: [16]u8 = undefined;
-        if (v.len == 0 or lower.len < v.len) return null;
         // Two digits would be an index.
-        if (v.len < 3) return null;
-        const l = std.ascii.lowerString(&lower, v);
-        const more = std.StaticStringMap(Color).initComptime(.{
-            .{ "cyan", Color.rgb(0, 0xff, 0xff) }, .{ "magenta", Color.rgb(0xff, 0, 0xff) }, .{ "grey", Color.rgb(0x80, 0x80, 0x80) },
-        });
-        return more.get(l) orelse Color.parse(l);
+        return if (v.len < 3) null else Color.parse(v);
     }
 
     fn alignment(a: Attributes) ?Align {

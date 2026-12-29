@@ -1994,7 +1994,7 @@ fn drawAgenda(p: *Planner, c: *Canvas, moment: Moment) Error!void {
         const face = if (!chosen) back else if (inactive) selection.lerp(back, 0.5) else selection;
         c.color = face;
         c.fillRect(r);
-        const own = e.color orelse selection.lerp(back, 0.4);
+        const own = p.colorOf(e);
         c.color = if (inactive) own.lerp(back, 0.6) else own;
         c.fillRect(Widget.placedIn(.init(r.x, r.y, pad, r.h), r));
         c.background = face;
@@ -2191,6 +2191,17 @@ fn drawRows(p: *Planner, c: *Canvas) Error!void {
     c.fillRect(.init(inside.x, all.bottom() - 1, inside.w, 1));
 }
 
+/// A color that can hardly be seen on the background, such as a very pale one from a file, becomes somewhat more like that of the text.
+fn colorOf(p: *const Planner, e: Entry) Color {
+    const style = p.group.widget.style;
+    const back = style.get(.color);
+    const own = e.color orelse return style.get(.selection_color).lerp(back, 0.4);
+    const a = own.split();
+    const b = back.split();
+    const apart = @abs(@as(i32, a.r) - b.r) + @abs(@as(i32, a.g) - b.g) + @abs(@as(i32, a.b) - b.b);
+    return if (apart < 64) own.lerp(style.get(.text_color), 0.3) else own;
+}
+
 /// With other times while it is moved. It is faint where it was before that.
 fn drawPiece(p: *Planner, c: *Canvas, piece: Piece, e: Entry, span: ?Span, is_faint: bool) Error!void {
     const w = &p.group.widget;
@@ -2199,7 +2210,7 @@ fn drawPiece(p: *Planner, c: *Canvas, piece: Piece, e: Entry, span: ?Span, is_fa
     const back = w.style.get(.color);
     const selection = w.style.get(.selection_color);
     const chosen = !is_faint and (span != null or p.isCurrent(piece));
-    const own = e.color orelse selection.lerp(back, 0.4);
+    const own = p.colorOf(e);
     var face = if (chosen) selection else own.lerp(back, 0.6);
     if (is_faint or !w.reallyActive()) face = face.lerp(back, 0.6);
     c.color = face;

@@ -4,6 +4,7 @@
 // see COPYING at the top of the repository.
 
 const std = @import("std");
+const web_colors = @import("web_colors.zig");
 
 /// Either an index into a 256 entry colormap or 0xRRGGBB00.
 pub const Color = enum(u32) {
@@ -80,7 +81,7 @@ pub const Color = enum(u32) {
         return if (0xa0 < b.r or 0x50 < b.g) .black else .white;
     }
 
-    /// Parses "red", "#rgb", "#rrggbb", or a decimal colormap index.
+    /// Parses a name as for named(), "#rgb", "#rrggbb", or a decimal colormap index.
     pub fn parse(name: []const u8) ?Color {
         if (name.len == 0) return null;
         if (name.len < 3) {
@@ -92,20 +93,20 @@ pub const Color = enum(u32) {
             6 => return .rgb(@truncate(v >> 16), @truncate(v >> 8), @truncate(v)),
             else => {},
         } else |_| {}
-        return names.get(name);
+        return named(name);
     }
 
-    const names: std.StaticStringMap(Color) = .initComptime(.{
-        .{ "aqua", Color.rgb(0, 0xff, 0xff) },    .{ "black", Color.black },
-        .{ "blue", Color.rgb(0, 0, 0xff) },       .{ "fuchsia", Color.rgb(0xff, 0, 0xff) },
-        .{ "gray", Color.rgb(0x80, 0x80, 0x80) }, .{ "green", Color.rgb(0, 0x80, 0) },
-        .{ "lime", Color.rgb(0, 0xff, 0) },       .{ "maroon", Color.rgb(0x80, 0, 0) },
-        .{ "navy", Color.rgb(0, 0, 0x80) },       .{ "olive", Color.rgb(0x80, 0x80, 0) },
-        .{ "orange", Color.rgb(0xff, 0xa5, 0) },  .{ "purple", Color.rgb(0x80, 0, 0x80) },
-        .{ "red", Color.rgb(0xff, 0, 0) },        .{ "silver", Color.rgb(0xc0, 0xc0, 0xc0) },
-        .{ "teal", Color.rgb(0, 0x80, 0x80) },    .{ "white", Color.rgb(0xff, 0xff, 0xff) },
-        .{ "yellow", Color.rgb(0xff, 0xff, 0) },
-    });
+    /// By the name that the web has for it, such as "steelblue". Large and small letters are the same.
+    pub fn named(name: []const u8) ?Color {
+        const c = web_colors.find(name) orelse return null;
+        return .rgb(c[0], c[1], c[2]);
+    }
+
+    /// The name that the web has for this color, or for the one that looks most like it.
+    pub fn nearestName(c: Color) []const u8 {
+        const s = c.split();
+        return web_colors.nearest(.{ s.r, s.g, s.b });
+    }
 };
 
 /// Changes gray75 and fits the rest of the gray ramp to it. Redraw afterwards.
@@ -173,6 +174,10 @@ test "parse and contrast" {
     try expectEqual(Color.rgb(0xff, 0, 0x88), Color.parse("#f08").?);
     try expectEqual(Color.rgb(1, 2, 3), Color.parse("010203").?);
     try expectEqual(Color.rgb(0, 0, 0x80), Color.parse("navy").?);
+    try expectEqual(Color.black, Color.named("Black").?);
+    try expectEqual(null, Color.named("#000080"));
+    try std.testing.expectEqualStrings("navy", Color.rgb(0, 0, 0x80).nearestName());
+    try std.testing.expectEqualStrings("white", Color.white.nearestName());
     try expectEqual(Color.white, Color.contrast(.black, .windows_blue));
     try expectEqual(Color.black, Color.contrast(.black, .gray75));
     try expectEqual(0xe0e0e0, Color.gray75.pixel());

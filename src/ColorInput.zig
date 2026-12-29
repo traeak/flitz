@@ -80,9 +80,7 @@ fn parse(text: []const u8) ?Color {
         if (!std.ascii.isAlphabetic(c)) is_name = false;
     }
     if (if (is_hex) digits.len != 6 else !is_name) return null;
-    var small: [16]u8 = undefined;
-    if (small.len < t.len) return null;
-    return Color.parse(std.ascii.lowerString(&small, t));
+    return Color.parse(t);
 }
 
 fn show(i: *ColorInput, color: ?Color) Error!void {
@@ -166,6 +164,7 @@ test parse {
     try expectEqual(Color.rgb(255, 128, 0), parse(" #FF8000 ").?);
     try expectEqual(Color.rgb(255, 128, 0), parse("ff8000").?);
     try expectEqual(Color.rgb(0, 0, 0x80), parse("Navy").?);
+    try expectEqual(Color.rgb(0xfa, 0xfa, 0xd2), parse("LightGoldenrodYellow").?);
     try expectEqual(0, parse("#000000").?.pixel());
     for ([_][]const u8{ "", "#", "7", "88", "#ff8", "#ff800", "#ff80000", "nothing", "+7", "+ff800", "ff_800", "#navy", "a name that is much too long" }) |t| try expectEqual(null, parse(t));
 }

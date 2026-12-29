@@ -74,7 +74,7 @@ fn momentOf(d: i32, text: []const u8) calendar.Moment {
 
 const PlannerTest = struct {
     const Planner = calendar.Planner;
-    const Kept = struct { start: calendar.Moment, end: calendar.Moment, name: []const u8 = "", read_only: bool = false, all_day: bool = false, repeat: ?calendar.Repeat = null, zone: ?*const calendar.Zone = null, place: []const u8 = "", about: []const u8 = "" };
+    const Kept = struct { start: calendar.Moment, end: calendar.Moment, name: []const u8 = "", read_only: bool = false, all_day: bool = false, repeat: ?calendar.Repeat = null, zone: ?*const calendar.Zone = null, place: []const u8 = "", about: []const u8 = "", color: ?flitz.Color = null };
 
     s: Setup,
     window: *flitz.Window,
@@ -100,7 +100,7 @@ const PlannerTest = struct {
         const x = from(context);
         x.asked += 1;
         const k = x.list.items[i];
-        return .{ .start = k.start, .end = k.end, .name = k.name, .read_only = k.read_only, .all_day = k.all_day, .repeat = k.repeat, .zone = k.zone, .place = k.place, .about = k.about };
+        return .{ .start = k.start, .end = k.end, .name = k.name, .read_only = k.read_only, .all_day = k.all_day, .repeat = k.repeat, .zone = k.zone, .place = k.place, .about = k.about, .color = k.color };
     }
     fn add(context: *anyopaque, when: Planner.When) error{OutOfMemory}!?usize {
         const x = from(context);
@@ -864,6 +864,26 @@ test "the numbers of the weeks in a planner" {
     p.entriesChanged();
     try app.check();
     try expect(side < p.sizes.side);
+}
+
+test "the color of an entry can be seen in a planner" {
+    var x: PlannerTest = undefined;
+    try x.begin(false);
+    defer x.finish();
+    try x.put(21, "09:00", 21, "10:00", "");
+    for ([_]calendar.Planner.Kind{ .days, .agenda }) |kind| {
+        x.p.kind = kind;
+        // Two that are nearly the background, and one that stays as it is.
+        for ([_]flitz.Color{ .rgb(0xff, 0xff, 0xf0), .rgb(0xf5, 0xf5, 0xdc), .rgb(0, 0, 0x80) }, 0..) |color, i| {
+            x.list.items[0].color = color;
+            x.p.entriesChanged();
+            try app.check();
+            const pixels = try pixelsIn(x.window, .sized(x.p.group.widget.rect.w, x.p.group.widget.rect.h));
+            defer testing.allocator.free(pixels);
+            const wanted = if (i == 2) color else color.lerp(x.p.group.widget.style.get(.text_color), 0.3);
+            try expect(std.mem.indexOfScalar(u32, pixels, wanted.pixel()) != null);
+        }
+    }
 }
 
 /// The caller frees them.

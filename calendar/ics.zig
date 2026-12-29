@@ -36,6 +36,8 @@ pub const Event = struct {
     /// This one may have several lines.
     about: []const u8 = "",
     place: []const u8 = "",
+    /// Null if the file does not say it. Then it may be that of the whole calendar, see File.color.
+    color: ?flitz.Color = null,
     /// Stays the same as long as it is the same appointment, also in other programs. If empty, write() makes one, but then it
     /// is another one each time.
     uid: []const u8 = "",
@@ -59,6 +61,8 @@ pub const File = struct {
     arena: std.heap.ArenaAllocator,
     /// Of the whole calendar.
     name: []const u8 = "",
+    /// Of the whole calendar, too, for the events without one of their own.
+    color: ?flitz.Color = null,
     events: []Event = &.{},
     /// How many events could not be read, as they have no start or no end of their text.
     skipped: usize = 0,
@@ -238,6 +242,7 @@ const Parser = struct {
         while (i < p.lines.len) : (i += 1) {
             const line = p.lines[i];
             if (line.is("X-WR-CALNAME") or line.is("NAME") and file.name.len == 0) file.name = try unescaped(p.arena, line.value, false);
+            if (line.is("X-APPLE-CALENDAR-COLOR") or line.is("COLOR") and file.color == null) file.color = colorOf(line) orelse file.color;
             if (!line.is("BEGIN") or line.begins("VCALENDAR")) continue;
             const is_event = line.begins("VEVENT");
             const end = p.endOf(i) orelse {
@@ -301,6 +306,8 @@ const Parser = struct {
                 e.place = try unescaped(p.arena, line.value, true);
             } else if (line.is("UID")) {
                 e.uid = try unescaped(p.arena, line.value, false);
+            } else if (line.is("COLOR")) {
+                e.color = colorOf(line) orelse e.color;
             } else if (line.is("STATUS")) {
                 found.canceled = eqlName(line.value, "CANCELLED");
             } else if (line.is("RECURRENCE-ID")) {
@@ -391,7 +398,7 @@ const Parser = struct {
                 const has_field = for (fields) |name| {
                     if (line.is(name)) break true;
                 } else false;
-                if (has_field) continue;
+                if (has_field or line.is("COLOR") and colorOf(line) != null) continue;
                 if (!with_rule and (line.is("RRULE") or line.is("EXDATE"))) continue;
             }
             if (0 < out.items.len) try out.append(p.arena, '\n');
@@ -521,6 +528,32 @@ fn unescaped(arena: Allocator, text: []const u8, several_lines: bool) error{OutO
         n += 1;
     }
     return to[0..n];
+}
+
+/// In a COLOR there is only room for a name, so this has the exact color.
+const exact_color = "X-FLITZ-RGB";
+
+/// By a name of the web, as RFC 7986 wants it, or as #rrggbb. Apple has the opacity behind that, too, which is left out.
+fn colorOf(line: Line) ?flitz.Color {
+    const v = std.mem.trim(u8, line.value, " ");
+    if (std.mem.startsWith(u8, v, "#")) {
+        const digits_ = v[1..];
+        if (digits_.len != 6 and digits_.len != 8 or !isHex(digits_)) return null;
+        return .parse(digits_[0..6]);
+    }
+    const color = flitz.Color.named(v) orelse return null;
+    const text = line.parameter(exact_color) orelse return color;
+    if (text.len != 6 or !isHex(text)) return color;
+    const exact = flitz.Color.parse(text) orelse return color;
+    // Another program may have changed only the name.
+    const same = flitz.Color.named(exact.nearestName()).?;
+    return if (same.pixel() == color.pixel()) exact else color;
+}
+
+fn isHex(text: []const u8) bool {
+    return for (text) |c| {
+        if (!std.ascii.isHex(c)) break false;
+    } else true;
 }
 
 /// Those that are in Event.other.
@@ -911,6 +944,8 @@ fn parseOffset(text: []const u8) ?i32 {
 pub const Options = struct {
     /// Of the calendar.
     name: []const u8 = "",
+    /// Of the calendar, too.
+    color: ?flitz.Color = null,
     /// Who has made the file.
     program: []const u8 = "-//flitz//flitz//EN",
     /// When it was made, in UTC. If null it is now.
@@ -930,6 +965,10 @@ pub fn write(gpa: Allocator, io: std.Io, to: *std.Io.Writer, events: []const Eve
     try w.line("VERSION:2.0", .{});
     try w.text("PRODID", options.program);
     if (0 < options.name.len) try w.text("X-WR-CALNAME", options.name);
+    if (options.color) |c| {
+        try w.writeColor(c);
+        try w.line("X-APPLE-CALENDAR-COLOR:#{X:0>6}", .{c.pixel()});
+    }
     for (w.used.items) |u| try w.writeZone(u);
     for (events, 0..) |e, i| try w.writeEvent(e, i);
     try w.line("END:VCALENDAR", .{});
@@ -1154,8 +1193,15 @@ const Writer = struct {
         if (0 < e.name.len) try w.text("SUMMARY", e.name);
         if (0 < e.about.len) try w.text("DESCRIPTION", e.about);
         if (0 < e.place.len) try w.text("LOCATION", e.place);
+        if (e.color) |c| try w.writeColor(c);
         try w.writeOther(e);
         try w.line("END:VEVENT", .{});
+    }
+
+    fn writeColor(w: *Writer, c: flitz.Color) WriteError!void {
+        const name = c.nearestName();
+        if (flitz.Color.named(name).?.pixel() == c.pixel()) return w.line("COLOR:{s}", .{name});
+        try w.line("COLOR;" ++ exact_color ++ "={x:0>6}:{s}", .{ c.pixel(), name });
     }
 
     fn writeRepeat(w: *Writer, r: Repeat, e: Event) WriteError!void {
@@ -1229,7 +1275,8 @@ const Writer = struct {
             const l = Line.init(one) orelse continue;
             if (l.is("END")) depth -|= 1;
             const is_rule = l.is("RRULE") or l.is("EXRULE") or l.is("EXDATE");
-            const is_old = own_rule and depth == 0 and is_rule;
+            // A color that was not understood is only in it as long as there is no other one.
+            const is_old = depth == 0 and (own_rule and is_rule or e.color != null and l.is("COLOR"));
             if (l.is("BEGIN")) depth += 1;
             if (!is_old) try w.line("{s}", .{one});
         }
@@ -1928,6 +1975,81 @@ test "bad calendar files" {
     var f = try ics.parse(testing.allocator, long, &t.zones);
     defer f.deinit();
     try expectEqual(50000, f.skipped);
+}
+
+test "colors in a calendar file" {
+    var t: TestList = undefined;
+    try t.init();
+    defer t.zones.deinit();
+    const steel = comptime flitz.Color.rgb(0x3b, 0x74, 0xc4);
+    const Case = struct { []const u8, ?flitz.Color, []const u8 };
+    inline for (comptime [_]Case{
+        .{ "COLOR:turquoise", .rgb(0x40, 0xe0, 0xd0), "COLOR:turquoise" },
+        .{ "color:SteelBlue ", .rgb(0x46, 0x82, 0xb4), "COLOR:steelblue" },
+        .{ "COLOR:#3B74C4", steel, "COLOR;X-FLITZ-RGB=3b74c4:steelblue" },
+        .{ "COLOR:#3B74C480", steel, "COLOR;X-FLITZ-RGB=3b74c4:steelblue" },
+        .{ "COLOR:#000000", .black, "COLOR:black" },
+        .{ "COLOR;X-FLITZ-RGB=3b74c4:steelblue", steel, "COLOR;X-FLITZ-RGB=3b74c4:steelblue" },
+        // Another program has changed it, or does something else with this.
+        .{ "COLOR;X-FLITZ-RGB=3b74c4:tomato", .rgb(0xff, 0x63, 0x47), "COLOR:tomato" },
+        .{ "COLOR;X-FLITZ-RGB=+b74c4:tomato", .rgb(0xff, 0x63, 0x47), "COLOR:tomato" },
+        .{ "COLOR;X-FLITZ-RGB=f63:tomato", .rgb(0xff, 0x63, 0x47), "COLOR:tomato" },
+        // This stays as it is.
+        .{ "COLOR:12", null, "COLOR:12" },
+        .{ "COLOR:3b74c4", null, "COLOR:3b74c4" },
+        .{ "COLOR:#3b74c", null, "COLOR:#3b74c" },
+        .{ "COLOR:#+b74c4", null, "COLOR:#+b74c4" },
+        .{ "COLOR:", null, "COLOR:" },
+        .{ "COLOR:1:0:0", null, "COLOR:1:0:0" },
+        .{ "BEGIN:X\nCOLOR:red\nEND:X", null, "BEGIN:X\r\nCOLOR:red\r\nEND:X" },
+        .{ "COLOR:tomato\nCOLOR:12", .rgb(0xff, 0x63, 0x47), "COLOR:tomato" },
+    }) |case| {
+        var f = try t.event("DTSTART:20260702T070000\n" ++ case[0]);
+        defer f.deinit();
+        const e = f.events[0];
+        try expectEqual(case[1], e.color);
+        try expectEqual(null, f.color);
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        try write(testing.allocator, testing.io, &out.writer, &.{e}, test_options);
+        try expect(std.mem.indexOf(u8, out.written(), "DTSTART:20260702T070000\r\n" ++ case[2] ++ "\r\nEND:VEVENT\r\n") != null);
+        // Another one instead of it.
+        var changed = e;
+        changed.color = .rgb(0, 0, 0x80);
+        out.clearRetainingCapacity();
+        try write(testing.allocator, testing.io, &out.writer, &.{changed}, test_options);
+        var again = try ics.parse(testing.allocator, out.written(), &t.zones);
+        defer again.deinit();
+        try expectEqual(changed.color, again.events[0].color);
+        const is_inner = comptime std.mem.startsWith(u8, case[0], "BEGIN");
+        try expectText(if (is_inner) case[0] else "", again.events[0].other);
+    }
+    // Of the whole calendar. That of Apple is exact, wherever it is, and not all of them are colors.
+    for ([_]struct { []const u8, ?flitz.Color }{
+        .{ "COLOR:red", .rgb(0xff, 0, 0) },
+        .{ "X-APPLE-CALENDAR-COLOR:#3B74C4FF", steel },
+        .{ "COLOR:steelblue\nX-APPLE-CALENDAR-COLOR:#3B74C4", steel },
+        .{ "X-APPLE-CALENDAR-COLOR:#3B74C4\nCOLOR:steelblue", steel },
+        .{ "COLOR:red\nX-APPLE-CALENDAR-COLOR:", .rgb(0xff, 0, 0) },
+        .{ "COLOR:12", null },
+    }) |case| {
+        const text = try std.fmt.allocPrint(testing.allocator, "BEGIN:VCALENDAR\n{s}\nBEGIN:VEVENT\nDTSTART:20260702T070000\nEND:VEVENT\nEND:VCALENDAR\n", .{case[0]});
+        defer testing.allocator.free(text);
+        var f = try ics.parse(testing.allocator, text, &t.zones);
+        defer f.deinit();
+        try expectEqual(case[1], f.color);
+        try expectEqual(null, f.events[0].color);
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        var options = test_options;
+        options.color = f.color;
+        try write(testing.allocator, testing.io, &out.writer, f.events, options);
+        var again = try ics.parse(testing.allocator, out.written(), &t.zones);
+        defer again.deinit();
+        try expectEqual(case[1], again.color);
+        const is_exact = std.meta.eql(case[1], steel);
+        try expectEqual(is_exact, std.mem.indexOf(u8, out.written(), "COLOR;X-FLITZ-RGB=3b74c4:steelblue\r\nX-APPLE-CALENDAR-COLOR:#3B74C4\r\nBEGIN:VEVENT") != null);
+    }
 }
 
 test "reminders in a calendar file" {
