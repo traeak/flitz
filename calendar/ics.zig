@@ -16,6 +16,7 @@ const std = @import("std");
 const flitz = @import("flitz");
 const Date = flitz.Date;
 const Moment = @import("Moment.zig");
+const Planner = @import("Planner.zig");
 const Repeat = @import("Repeat.zig");
 const Time = flitz.Time;
 const Zone = @import("Zone.zig");
@@ -94,6 +95,27 @@ pub const Task = struct {
         t.state = if (done) .done else .open;
         t.done_at = if (done) now(io) else null;
         t.percent = if (done) 100 else 0;
+    }
+
+    /// For a source of Reminders, which then tell about it, also together with entries of a Planner. The entry begins and ends when the
+    /// task is due, or when it can begin if it has only that. If the task is done or canceled, or has no date, there is nothing to tell,
+    /// also not what the user has put off; "again" is for that. Of a task that repeats it is only the date that is in here.
+    pub fn reminderEntry(t: Task, again: ?Planner.Again) Planner.Entry {
+        const at = t.due orelse t.start;
+        const is_told = at != null and (t.state == .open or t.state == .started);
+        const when: Moment = at orelse .{ .date = .{ .year = 1970, .month = 1, .day = 1 } };
+        return .{
+            .start = when,
+            .end = when,
+            .all_day = t.all_day,
+            .zone = t.zone,
+            .name = t.name,
+            .about = t.about,
+            .place = t.place,
+            .color = t.color,
+            .reminders = if (is_told) t.reminders else &.{},
+            .again = if (is_told) again else null,
+        };
     }
 
     /// What the reminders are relative to.

@@ -2960,6 +2960,46 @@ test "reminders by themselves" {
     try expectEqual(1, x.told.items.len);
 }
 
+test "reminders of tasks" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    var x: RemindersTest = undefined;
+    try x.start(momentOf(22, "12:00"));
+    defer x.end();
+    const Told = RemindersTest.Told;
+    const nine = momentOf(23, "09:00");
+    const due = momentOf(24, "10:00");
+    var both: calendar.ics.Task = .{ .start = nine, .due = due, .reminders = &.{30} };
+    const tokyo: calendar.Zone = .fixed("Tokyo", 9 * 60);
+    try x.put(both.reminderEntry(null));
+    try x.put((calendar.ics.Task{ .start = nine, .reminders = &.{30} }).reminderEntry(null));
+    try x.put((calendar.ics.Task{ .due = momentOf(24, "00:00"), .all_day = true, .zone = &tokyo, .reminders = &.{-540} }).reminderEntry(null));
+    // Without any date there is nothing to count from.
+    try x.put((calendar.ics.Task{ .reminders = &.{30} }).reminderEntry(.{ .at = nine }));
+    try x.put((calendar.ics.Task{ .due = calendar.Zone.user.convert(nine, &tokyo), .zone = &tokyo, .state = .started, .reminders = &.{10} }).reminderEntry(null));
+    // An appointment in the same source.
+    try x.put(.{ .start = nine, .end = due, .reminders = &.{5} });
+    try x.at(momentOf(23, "08:29"), &.{});
+    try x.at(momentOf(23, "08:30"), &.{.{ .entry = 1, .minutes = 30, .start = nine }});
+    try x.at(momentOf(23, "08:50"), &.{.{ .entry = 4, .minutes = 10, .start = nine }});
+    try x.at(momentOf(23, "09:30"), &.{.{ .entry = 5, .minutes = 5, .start = nine }});
+    try x.at(momentOf(24, "09:00"), &.{.{ .entry = 2, .minutes = -540, .start = momentOf(24, "00:00") }});
+    try x.at(momentOf(24, "09:30"), &.{.{ .entry = 0, .minutes = 30, .start = due }});
+    try expectEqual(null, x.r.next);
+
+    // What was put off is not told either when it is done meanwhile.
+    const again: calendar.Planner.Again = .{ .at = calendar.Zone.user.toUtc(momentOf(24, "09:40")).? };
+    for ([_]calendar.ics.Task.State{ .done, .canceled, .started, .open }) |state| {
+        both.state = state;
+        x.list.items[0] = both.reminderEntry(again);
+        x.r.told = calendar.Zone.user.toUtc(momentOf(24, "09:20"));
+        const is_told = state == .started or state == .open;
+        try x.at(momentOf(24, "09:35"), if (is_told) &.{.{ .entry = 0, .minutes = 30, .start = due }} else &.{});
+        try x.at(momentOf(24, "09:45"), if (is_told) &[_]Told{.{ .entry = 0, .minutes = null, .start = due }} else &.{});
+    }
+}
+
 test "the words for a reminder" {
     for ([_]struct { i32, bool, []const u8 }{
         .{ 0, false, "When it begins" },

@@ -10,6 +10,8 @@
 //!     defer reminders.deinit();
 //!     try reminders.setSource(source);
 //!
+//! Tasks can be in the source, too, see ics.Task.reminderEntry().
+//!
 //! It only works while the program runs, but it can catch up, see toldUntil().
 
 const std = @import("std");

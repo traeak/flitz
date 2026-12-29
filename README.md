@@ -735,6 +735,9 @@ fn tell(_: ?*anyopaque, due: []const calendar.Reminders.Due) void {
 
 - Call `entriesChanged` when the entries are others. It asks for all of them then and when something was due, and otherwise only looks at the clock,
   once a minute. If nothing is left to tell it does not wake up at all.
+- Tasks can be in the source, too: return `task.reminderEntry(again)` for them, with null or what the user has put off. It is told before the task is due, or
+  before it can begin if it has only that, and not when it is done or canceled. A planner and the reminders can have different sources. Of a task that
+  `repeats` only the date in it is told.
 - What is shown is up to the program, such as a `MessageBar` as in the example. It needs no window.
 - It knows the zones and what repeats. Whole days begin at midnight, so -540 is at 9 o'clock on the first one. "1 day before" is at the same
   time by the clocks, also if they are put forward or back in between.
