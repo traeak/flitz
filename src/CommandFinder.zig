@@ -177,7 +177,7 @@ fn collectIn(arena: std.mem.Allocator, all: *std.ArrayList(Command), g: *const G
         if (!w.takesEvents()) continue;
         const label = try label_text.plain(arena, w.label, w.flags);
         // Some have only a picture.
-        const name = if (label.len == 0) try label_text.plain(arena, w.tooltip, .{ .raw_label = true }) else label;
+        const name = if (label.len == 0) try label_text.plain(arena, w.tooltip, .{}) else label;
         if (w.asGroup()) |sub| {
             const both = path.len != 0 and name.len != 0;
             try collectIn(arena, all, sub, if (both) try std.fmt.allocPrint(arena, "{s} / {s}", .{ path, name }) else if (path.len == 0) name else path);

@@ -47,6 +47,8 @@ const gap = 4;
 
 group: Group,
 text: []u8 = &.{},
+/// The text for the tooltip.
+hint: []u8 = &.{},
 kind: Kind = .message,
 /// For the callback: which button closed it. Null for the one that only closes it, the escape key and the time.
 chosen: ?usize = null,
@@ -91,6 +93,7 @@ fn from(w: *Widget) *MessageBar {
 fn destroy(w: *Widget) void {
     const b = from(w);
     app.gpa.free(b.text);
+    app.gpa.free(b.hint);
     b.group.deinit();
     app.gpa.destroy(b);
 }
@@ -105,11 +108,17 @@ pub fn open(b: *MessageBar, text: []const u8, options: Options) Error!void {
     std.debug.assert(options.buttons.len <= max_buttons);
     const w = &b.group.widget;
     const new = try app.gpa.dupe(u8, text);
+    const hint = Tooltip.quoted(app.gpa, text) catch |err| {
+        app.gpa.free(new);
+        return err;
+    };
     w.tooltip = "";
     // One with the old text may be there.
     Tooltip.forget(w);
     app.gpa.free(b.text);
+    app.gpa.free(b.hint);
     b.text = new;
+    b.hint = hint;
     b.kind = options.kind;
     b.chosen = null;
     w.style = switch (b.kind) {
@@ -211,7 +220,7 @@ fn layout(w: *Widget) Error!void {
     r.setLeft(r.x + iconSize(w) + gap);
     r.w = @max(0, r.w);
     b.text_area = Widget.placedIn(r, area);
-    w.tooltip = if (r.w < (try b.textSize()).w) b.text else "";
+    w.tooltip = if (r.w < (try b.textSize()).w) b.hint else "";
     try b.group.layoutChildren();
 }
 

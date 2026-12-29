@@ -48,7 +48,13 @@ pub fn enter(w: *Widget, area: Rectangle, hint: []const u8) void {
     if (0 < hint.len) return start(.{ .widget = w, .area = area }, hint);
     var from: ?*Widget = w;
     while (from) |v| : (from = v.parentWidget()) {
-        if (0 < v.tooltip.len) return start(.{ .widget = w, .area = .sized(w.rect.w, w.rect.h) }, v.tooltip);
+        if (v.tooltip.len == 0) continue;
+        const area_of_all: Target = .{ .widget = w, .area = .sized(w.rect.w, w.rect.h) };
+        // A label that is the hint, too, such as that of a closed bar, is read in the same way as the label.
+        if (!v.flags.raw_label or v.tooltip.ptr != v.label.ptr) return start(area_of_all, v.tooltip);
+        const plain = quoted(app.gpa, v.tooltip) catch |err| return app.fail(err);
+        defer app.gpa.free(plain);
+        return start(area_of_all, plain);
     }
     exit();
 }

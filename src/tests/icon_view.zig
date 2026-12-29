@@ -530,7 +530,7 @@ test "what an item with a name can look like" {
         fn item(_: *anyopaque, i: usize) error{OutOfMemory}!flitz.IconView.Item {
             return switch (i) {
                 0 => .{ .name = "A long name with a hint", .symbol = &.{ .vtable = &.{ .draw = fillSquare } }, .color = .rgb(1, 2, 3), .text_color = .rgb(250, 9, 9), .tooltip = "hint" },
-                1 => .{ .name = "A long name without one" },
+                1 => .{ .name = "A long name @b; with R&D" },
                 else => .{},
             };
         }
@@ -557,7 +557,7 @@ test "what an item with a name can look like" {
         v.names = names;
         v.group.widget.relayout();
         try app.check();
-        for ([_][]const u8{ "hint", if (names) "A long name without one" else "", "" }, 0..) |wanted, i| {
+        for ([_][]const u8{ "hint", if (names) "A long name @@b; with R&&D" else "", "" }, 0..) |wanted, i| {
             const p = middleOf(v, i);
             try expectEqual(i, v.itemAt(p[0], p[1]).?);
             try moveTo(&s, window, p[0], p[1]);

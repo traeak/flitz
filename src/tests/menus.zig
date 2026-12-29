@@ -1098,6 +1098,17 @@ test "finding a command" {
     }
 }
 
+test "a command without a label is found by its hint" {
+    var x: FinderTest = undefined;
+    try x.start(1, false);
+    defer x.end();
+    x.wrap.setLabel("");
+    x.wrap.tooltip = "@b;Wrap@n; Q&&A of kim@@bbc";
+    try x.open();
+    try x.find("wrap q&a");
+    try x.expectShown(&.{"Wrap Q&A of kim@bbc"});
+}
+
 test "choosing an item of a menu without opening it" {
     var x: FinderTest = undefined;
     try x.start(1, false);

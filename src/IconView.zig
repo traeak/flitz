@@ -944,7 +944,11 @@ fn showTooltip(v: *IconView) Error!void {
         const item = try s.vtable.item(s.context, i);
         const is_cut = v.names and @as(f32, @floatFromInt(v.sizes.plate.w - 2 * v.sizes.pad)) <
             try app.fonts.width(w.style.get(.text_font), w.style.get(.text_size), item.name);
-        return Tooltip.enter(w, v.onScreen(v.plateOf(i)), if (0 < item.tooltip.len or !is_cut) item.tooltip else item.name);
+        const area = v.onScreen(v.plateOf(i));
+        if (0 < item.tooltip.len or !is_cut) return Tooltip.enter(w, area, item.tooltip);
+        const name = try Tooltip.quoted(app.gpa, item.name);
+        defer app.gpa.free(name);
+        return Tooltip.enter(w, area, name);
     };
     Tooltip.enter(w, .{}, "");
 }

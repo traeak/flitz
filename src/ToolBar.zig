@@ -21,6 +21,7 @@ const PackedGroup = @import("PackedGroup.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
 const boxes = @import("boxes.zig");
+const label_text = @import("label.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const ToolBar = @This();
 
@@ -205,9 +206,11 @@ fn fill(b: *ToolBar) Error!void {
             try item.copyLabel(child.label);
             item.tooltip = child.tooltip;
         } else {
-            // Only a picture.
+            // Only a picture. The hint may have several lines and codes, for which a row has no room.
+            const name = try label_text.plain(app.gpa, child.tooltip, .{});
+            defer app.gpa.free(name);
             item.flags.raw_label = true;
-            try item.copyLabel(child.tooltip);
+            try item.copyLabel(name);
         }
         item.image = child.image;
         item.type = child.type;

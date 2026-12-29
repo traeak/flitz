@@ -20,6 +20,7 @@ const mouse = helpers.mouse;
 const moveTo = helpers.moveTo;
 const press = helpers.press;
 const single = helpers.single;
+const tipText = helpers.tipText;
 const typeText = helpers.typeText;
 const shared = @import("shared.zig");
 const countCall = shared.countCall;
@@ -595,7 +596,9 @@ test "a bar that tells something" {
     try expect(bar.isOpen());
     try expectEqual(before, window.widget().rect);
     try expect(field.widget.isFocused());
-    try testing.expectEqualStrings(bar.text, w.tooltip);
+    // The text as it is, of which a tooltip would take these for codes.
+    try expect(std.mem.endsWith(u8, bar.text, "room. & @more"));
+    try expect(std.mem.endsWith(u8, w.tooltip, "room. && @@more"));
     try expect(w.rect.bottom() < field.widget.rect.y);
     try bar.tell(.message, "Short", .{});
     try app.check();
@@ -747,5 +750,77 @@ test "a message that is too long keeps its beginning" {
             try testing.expectEqualSlices(u32, seen[0], seen[1]);
             try expect(!std.mem.eql(u32, seen[0], seen[2]));
         }
+    }
+}
+
+test "what is not from the program has no codes in a tooltip" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const saved = flitz.Tooltip.delay;
+    defer flitz.Tooltip.delay = saved;
+    flitz.Tooltip.delay = 0;
+    const window: *flitz.Window = try .create(200, 200, "test");
+    defer window.destroy();
+    const told: *flitz.MessageBar = try .create(&window.group, .init(0, 0, 200, 40));
+    const side: *flitz.BarGroup = try .create(&window.group, .init(0, 50, 100, 150), "R&D @b; x");
+    side.group.widget.side = .left;
+    try window.show();
+    for ([_][2][]const u8{
+        .{ "kim@bbc could not be asked about R&D, and nobody else is there now", "kim@@bbc could not be asked about R&&D, and nobody else is there now" },
+        .{ "Another @i; text that is much too long for a window of this width", "Another @@i; text that is much too long for a window of this width" },
+    }) |texts| {
+        try told.open(texts[0], .{});
+        try app.check();
+        try moveTo(&s, window, 60, 20);
+        try expectText(texts[1], tipText().?);
+        try moveTo(&s, window, 190, 190);
+    }
+    // One that has room needs none.
+    try told.open("a@b", .{});
+    try app.check();
+    try moveTo(&s, window, 60, 20);
+    try expectEqual(null, tipText());
+
+    // A closed bar shows its label, with codes only if the label has them, too.
+    const at = side.group.widget.rect;
+    for ([_]bool{ false, true }) |raw| {
+        side.group.widget.flags.raw_label = raw;
+        _ = side.setOpen(false);
+        try app.check();
+        try moveTo(&s, window, at.x + 3, at.y + 40);
+        try expectText(if (raw) "R&&D @@b; x" else "R&D @b; x", tipText().?);
+        try moveTo(&s, window, 190, 190);
+        _ = side.setOpen(true);
+        try app.check();
+    }
+    // Its own hint is from the program.
+    side.group.widget.tooltip = "@b;own";
+    _ = side.setOpen(false);
+    try app.check();
+    try moveTo(&s, window, at.x + 3, at.y + 40);
+    try expectText("@b;own", tipText().?);
+}
+
+test "a tool without a label is in the menu with the text of its hint" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(12, 40, "test");
+    defer window.destroy();
+    const bar: *flitz.ToolBar = try .create(&window.group, .init(0, 0, 12, 30));
+    for ([_][]const u8{ "", "" }, [_][]const u8{ "Save @b;all@n; && close\nCtrl+W", "kim@@bbc" }) |label, hint| {
+        const b: *flitz.Button = try .create(&bar.group, .init(0, 0, 100, 24), label);
+        b.widget.tooltip = hint;
+    }
+    try window.show();
+    try app.check();
+    const fills = bar.more.fills.?;
+    fills.function(bar.more.widget(), fills.data);
+    const rows = bar.more.group.children.items;
+    try expectEqual(2, rows.len);
+    for (rows, [_][]const u8{ "Save all & close Ctrl+W", "kim@bbc" }) |row, wanted| {
+        try expect(row.flags.raw_label);
+        try expectText(wanted, row.label);
     }
 }
