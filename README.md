@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -1377,6 +1377,42 @@ fn child(context: *anyopaque, i: usize, n: usize) usize { ... } // The number of
 
 See examples/sizes.zig, which shows any directory.
 
+## Bars that begin and end
+
+A `Timeline` has rows of bars, such as the clips of a film or the tasks of a project. FLTK 2 has nothing like it. The program keeps
+all of it:
+
+```zig
+const line: *flitz.Timeline = try .create(&window.group, .{}, "");
+line.setSource(.{ .context = &film, .vtable = &.{
+    .rows = rows, .rowName = rowName, .count = count, .bar = bar,
+    .move = move, .allows = allows, .remove = remove, // What the user may do.
+} });
+line.setRange(0, 90);
+line.unit = .seconds; // Shown as 1:05. Else these are plain numbers.
+line.step = 0.5; // The user only gets multiples of this.
+line.setMarker(30); // Such as what is played now. The user moves it at the top.
+
+fn bar(context: *anyopaque, id: flitz.Timeline.Id) error{OutOfMemory}!flitz.Timeline.Bar { ... } // Its start, end, name and color.
+/// Called when the mouse button goes up. The result is the index that the bar has in its row now.
+fn move(context: *anyopaque, id: flitz.Timeline.Id, to: flitz.Timeline.Place) error{OutOfMemory}!usize { ... }
+fn allows(context: *anyopaque, id: flitz.Timeline.Id, to: flitz.Timeline.Place) bool { ... } // Such as not on top of others.
+```
+
+- Bars are dragged to other times and rows, and longer or shorter at their ends. At the edge of the view that goes on by itself, and
+  the escape key undoes it until the button is released.
+- At first all of it is seen, whatever the size of the widget is. The wheel with ctrl zooms, and so do the plus and minus keys and
+  `setZoom`. `showAll` goes back to that. The background moves everything, and so does
+  the middle button anywhere.
+- After a callback `reason` tells what the user has done, and `selected` is a bar or null. Call `itemsChanged` if the program changes
+  something.
+- With the keyboard: the arrow keys select other bars, with ctrl they move the bar, and with ctrl and shift its end. Delete removes
+  it. The marker needs the mouse.
+- Only bars in the rows that are in view are asked for, but all of those.
+- Time goes from left to right also in programs that are read from right to left. The names of the rows are at the right there.
+
+See examples/timeline.zig.
+
 ## Boxes with lines between them
 
 A `GraphView` has boxes with inputs and outputs that the user connects, such as filters that work on a picture one after the other.
@@ -2019,7 +2055,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
   WizardGroup, StepBar, PageBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, TreeMap, GraphView, GpuView, ProgressBar, Meter, Rating, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, TreeMap, GraphView, Timeline, GpuView, ProgressBar, Meter, Rating, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are

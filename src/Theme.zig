@@ -386,6 +386,7 @@ const kinds = [_]Kind{
     .{ "PageBar", @import("PageBar.zig") },             .{ "TreeMap", @import("TreeMap.zig") },
     .{ "GradientInput", @import("GradientInput.zig") }, .{ "PointInput", @import("PointInput.zig") },
     .{ "CurveInput", @import("CurveInput.zig") },       .{ "GraphView", @import("GraphView.zig") },
+    .{ "Timeline", @import("Timeline.zig") },
 };
 
 /// The declarations of a type that are styles.

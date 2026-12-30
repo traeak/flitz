@@ -40,6 +40,7 @@ test {
     _ = @import("tests/tabs.zig");
     _ = @import("tests/text.zig");
     _ = @import("tests/themes.zig");
+    _ = @import("tests/timeline.zig");
     _ = @import("tests/tree_map.zig");
     _ = @import("tests/windows.zig");
 }

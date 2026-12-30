@@ -258,6 +258,8 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     try sizes.setSource(.{ .context = g, .vtable = &.{ .item = halfOf, .count = twoIn, .child = childOf } }, 1);
     const shades: *flitz.GradientInput = try .create(g, .{}, "Colors:");
     const spot: *flitz.PointInput = try .create(g, .{}, "");
+    const times: *flitz.Timeline = try .create(g, .{}, "");
+    times.setSource(.{ .context = g, .vtable = &.{ .rows = two, .rowName = rowNameOf, .count = twoIn, .bar = barOf } });
     const graph: *flitz.GraphView = try .create(g, .{}, "");
     graph.setSource(.{ .context = g, .vtable = &.{ .count = two, .node = nodeOf, .linkCount = one, .link = linkBetween } });
     const curve: *flitz.CurveInput = try .create(g, .{}, "");
@@ -298,6 +300,7 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(shades),
         fixed(spot),
         fixed(graph),
+        fixed(times),
         fixed(curve),
         fixed(leads),
         fixed(help),
@@ -379,6 +382,13 @@ fn two(_: *anyopaque) usize {
 }
 fn one(_: *anyopaque) usize {
     return 1;
+}
+fn rowNameOf(_: *anyopaque, _: usize) flitz.Widget.Error![]const u8 {
+    return "A row";
+}
+fn barOf(_: *anyopaque, id: flitz.Timeline.Id) flitz.Widget.Error!flitz.Timeline.Bar {
+    const start: f64 = @floatFromInt(5 * id.row + 20 * id.index);
+    return .{ .start = start, .end = start + 15, .name = "A bar" };
 }
 fn nodeOf(_: *anyopaque, i: usize) flitz.Widget.Error!flitz.GraphView.Node {
     return .{ .name = "A node", .x = @intCast(10 + 120 * i), .y = 10, .inputs = &.{"in"}, .outputs = &.{"out"} };
