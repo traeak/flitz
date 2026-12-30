@@ -57,6 +57,8 @@ pub const IconView = @import("IconView.zig");
 pub const PictureView = @import("PictureView.zig");
 /// Bytes as numbers and characters.
 pub const HexView = @import("HexView.zig");
+/// Lines that keep coming, such as the messages of a program.
+pub const LogView = @import("LogView.zig");
 pub const StatusBar = @import("StatusBar.zig");
 pub const TextBuffer = @import("TextBuffer.zig");
 /// Also the text editor, see its createEditor().
@@ -81,6 +83,8 @@ pub const walk = @import("walk.zig");
 pub const ProgressBar = @import("ProgressBar.zig");
 /// For numbers that go up and down, with colored ranges.
 pub const Meter = @import("Meter.zig");
+/// Stars, for how good something is.
+pub const Rating = @import("Rating.zig");
 pub const ValueInput = @import("ValueInput.zig");
 pub const ValueOutput = @import("ValueOutput.zig");
 pub const ValueSlider = @import("ValueSlider.zig");

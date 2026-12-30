@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -409,6 +409,20 @@ level.setValue(-20);
 - Like a ProgressBar it is not mirrored in programs that are read from right to left.
 
 FLTK 2 has none of this. See examples/meters.zig.
+
+`Rating` is a row of stars, for how good something is:
+
+```zig
+const stars: *flitz.Rating = try .create(&window.group, .{}, "Rating:");
+stars.step = 0.5; // Half stars count, too.
+stars.setValue(3.5);
+```
+
+- The user clicks on a star, or drags over them; the escape key ends that. The arrow keys and the digits work, too.
+- A click on the value that it has already goes back to 0, unless `can_clear` is false. `stars` is how many there are.
+- With `read_only` it only shows something, such as an average of 4.3, with a part of a star.
+
+FLTK 2 has no such thing. See examples/controls.zig.
 
 `StepBar` shows the steps of something that is done one after the other, such as the pages of a `WizardGroup`: a number and a
 name for each, and a check mark once it is done.
@@ -1254,6 +1268,32 @@ fn write(context: *anyopaque, at: u64, bytes: []const u8) error{OutOfMemory}!boo
 
 See examples/hex.zig, which shows any file.
 
+## Lines that keep coming
+
+`LogView` is for what a program or a server tells about its work. The newest lines stay in view until the user scrolls up. Then
+the lines that are being read stay where they are, also while new ones come and old ones are removed, until the user goes back
+to the end. FLTK 2 only has a Browser or a text display for this.
+
+```zig
+const log: *flitz.LogView = try .create(&window.group, .{}, "");
+try log.addLine(.{ .text = "The disk is nearly full", .color = .red });
+```
+
+- `addLine` copies the text. If there are more than `max_lines`, which are 10000 at first, the oldest are removed. Like
+  everything else it is only for the thread of the event loop.
+- For lines that the program has already, `setSource` takes a `Source` with `count` and `line`, which is only asked for the lines
+  that can be seen. Call `changed` when there are more at the end, and `linesRemoved` when the oldest are gone. If there are
+  several ten million lines, those at the end cannot be reached any more.
+- The user selects whole lines with the mouse or the keys, and Ctrl+C copies them. `selected` and `select` are for the program.
+  While the mouse button is held no line moves.
+- After a callback `reason` tells if other lines are selected, or if there was a double click on the line `cursor`, such as to
+  open the file that it is about. With `when.enter_key` the enter key does the same.
+- `find` looks for a text, forward or backward, and `show` scrolls to a line.
+- Lines are not wrapped. Of very long ones only the first 4096 bytes are shown, but all of it is copied.
+- `follow = false` stays where it is when new lines come.
+
+See examples/log.zig, which also shows any text file.
+
 ## Windows
 
 `window.setState` makes a window minimized, maximized, fullscreen or normal again, and
@@ -1837,7 +1877,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
   WizardGroup, StepBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, GpuView, ProgressBar, Meter, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, GpuView, ProgressBar, Meter, Rating, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are

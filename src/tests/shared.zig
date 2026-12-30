@@ -243,6 +243,11 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         try b.setSteps(&.{ "First", "Second", "Third" });
         b.setValue(1);
     }
+    const log: *flitz.LogView = try .create(g, .{}, "");
+    log.wanted_rows = 3;
+    for ([_][]const u8{ "One line", "Another line", "And one\twith a tab", "The last one" }) |text| try log.addLine(.{ .text = text });
+    const stars: *flitz.Rating = try .create(g, .{}, "Stars:");
+    stars.setValue(3.5);
     const belongs: *flitz.Label = try .create(g, "Belongs to it", &check.widget);
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
     const cells = [_]flitz.layout.Cell{
@@ -272,6 +277,8 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(numbers),
         fixed(steps),
         fixed(upright_steps),
+        fixed(log),
+        fixed(stars),
         fixed(leads),
         fixed(help),
         fixed(digits),

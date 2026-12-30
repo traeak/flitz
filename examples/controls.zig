@@ -110,6 +110,14 @@ pub fn main(process: std.process.Init) !void {
     try color.setValue(bar.widget.style.get(.selection_color));
     color.group.widget.setCallback(colored, color);
 
+    const stars: *flitz.Rating = try .create(g, .{}, "&Rating:");
+    stars.step = 0.5;
+    stars.setValue(3.5);
+    stars.widget.tooltip = "Half stars count, too";
+    const average: *flitz.Rating = try .create(g, .{}, "On average:");
+    average.read_only = true;
+    average.setValue(4.3);
+
     const scroll: *flitz.ScrollGroup = try .create(g, .{}, "");
     scroll.area.horizontal = .never;
     try scroll.group.widget.setStyle(.box, &flitz.boxes.down.symbol);
@@ -142,7 +150,7 @@ pub fn main(process: std.process.Init) !void {
         fixed(row(&.{ grow(number), grow(scale) })),
         fixed(row(&.{ fixed(range_text), grow(range) })),
         fixed(row(&.{ grow(bar), fixed(color) })),
-        fixed(row(&.{ grow(space), fixed(ok), fixed(cancel) })),
+        fixed(row(&.{ fixed(stars), fixed(average), grow(space), fixed(ok), fixed(cancel) })),
     }), .{});
     try common.run(window);
 }

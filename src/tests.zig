@@ -20,11 +20,13 @@ test {
     _ = @import("tests/icon_view.zig");
     _ = @import("tests/images.zig");
     _ = @import("tests/layout.zig");
+    _ = @import("tests/log_view.zig");
     _ = @import("tests/menus.zig");
     _ = @import("tests/moving_rows.zig");
     _ = @import("tests/numbers.zig");
     _ = @import("tests/pages.zig");
     _ = @import("tests/picture_view.zig");
+    _ = @import("tests/rating.zig");
     _ = @import("tests/right_to_left.zig");
     _ = @import("tests/scale.zig");
     _ = @import("tests/scripts.zig");
