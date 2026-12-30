@@ -698,7 +698,8 @@ entry.repeat = again.value(); // In its callback.
 - The user chooses every how many days, weeks, months or years, on which days of the week or if a month has "day 23" or "the
   fourth Wednesday", or on the last one or the last day of the month if the first day is that, and an end: a last day, a number of times, or both. Below it are the first three dates.
 - It only changes what the user changes. The days in `except` are not shown, but they stay, and the dates leave them out.
-- It is as high as what it shows, so put it in a layout. The window becomes higher if there is no room.
+- It is as high as what it shows, so put it in a layout. The window becomes higher if there is no room. If it should keep its size, measure it before it
+  opens while all of that is shown, and `resize` it to that, as the planner example does. Something else in the layout can have the room until then.
 - While the last day is no date yet, `value()` has the one before, and `isComplete()` is false. It calls back for that, too.
 - `RepeatInput.texts` has the words for other languages. The names of the months and the first day of the week are those of the `Calendar`.
 

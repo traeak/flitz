@@ -26,6 +26,8 @@ const column = flitz.layout.column;
 const fixed = flitz.layout.fixed;
 const grow = flitz.layout.grow;
 
+const reminder_buttons = [_][]const u8{ "Sho&w", "&Again in 5 minutes" };
+
 /// As it is in a calendar file, so that nothing is lost there.
 const Appointment = struct {
     event: calendar.ics.Event,
@@ -640,7 +642,7 @@ const Plan = struct {
             if (!t.due.all_day) text.writer.print(" {s}", .{start.time.write(&time, false)}) catch return error.OutOfMemory;
             if (0 < e.place.len) text.writer.print(", {s}", .{e.place}) catch return error.OutOfMemory;
         }
-        try p.message.open(text.written(), .{ .buttons = &.{ "Sho&w", "&Again in 5 minutes" } });
+        try p.message.open(text.written(), .{ .buttons = &reminder_buttons });
     }
     /// It may be gone, or in another place in the list.
     fn find(p: *const Plan, key: Told.Key) ?usize {
@@ -906,5 +908,19 @@ pub fn main(process: std.process.Init) !void {
         fixed(column(&.{ fixed(plan.title), fixed(plan.calendar), fixed(plan.days), fixed(plan.zone), fixed(plan.about), fixed(plan.repeats), grow(plan.task_list), fixed(plan.new_task), fixed(row(&.{ grow(open), grow(save) })) })),
         grow(plan.planner),
     })) }), .{});
+    // The window has room for the bar with a reminder and for all about what repeats from the start, or it would grow when these
+    // appear. Until then the list of the tasks has it.
+    try plan.message.open("", .{ .buttons = &reminder_buttons });
+    // One of the longest texts for a day in a year.
+    try plan.repeats.setFirst(Date.init(2026, 9, 23).?);
+    var room: flitz.Widget.Size = .{ .w = 0, .h = 0 };
+    for ([_]calendar.Repeat{ .{ .every = .week }, .{ .every = .month }, .{ .every = .year } }) |repeat| {
+        try plan.repeats.setValue(repeat);
+        const size = try window.widget().measure();
+        room = .{ .w = @max(room.w, size.w), .h = @max(room.h, size.h) };
+    }
+    window.widget().resize(.sized(room.w, room.h));
+    plan.message.close();
+    try plan.update();
     try common.run(window);
 }
