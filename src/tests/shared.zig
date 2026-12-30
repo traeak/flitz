@@ -258,6 +258,8 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     try sizes.setSource(.{ .context = g, .vtable = &.{ .item = halfOf, .count = twoIn, .child = childOf } }, 1);
     const shades: *flitz.GradientInput = try .create(g, .{}, "Colors:");
     const spot: *flitz.PointInput = try .create(g, .{}, "");
+    const board: *flitz.BoardView = try .create(g, .{}, "");
+    board.setSource(.{ .context = g, .vtable = &.{ .columns = twoColumns, .columnName = rowNameOf, .count = cardCount, .card = cardOf } });
     const heat: *flitz.HeatMap = try .create(g, .{}, "");
     heat.setSource(.{ .context = g, .vtable = &.{ .value = sumOf, .rowName = rowNameOf, .columnName = rowNameOf } }, 5, 3);
     const times: *flitz.Timeline = try .create(g, .{}, "");
@@ -304,6 +306,7 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(graph),
         fixed(times),
         fixed(heat),
+        fixed(board),
         fixed(curve),
         fixed(leads),
         fixed(help),
@@ -385,6 +388,15 @@ fn two(_: *anyopaque) usize {
 }
 fn one(_: *anyopaque) usize {
     return 1;
+}
+fn twoColumns(_: *anyopaque) usize {
+    return 2;
+}
+fn cardCount(_: *anyopaque, column: usize) usize {
+    return 1 + column;
+}
+fn cardOf(_: *anyopaque, _: flitz.BoardView.Id) flitz.Widget.Error!flitz.BoardView.Card {
+    return .{ .name = "A card", .note = "for you", .color = .red };
 }
 fn sumOf(_: *anyopaque, column: usize, row: usize) ?f64 {
     return @floatFromInt(column + row);

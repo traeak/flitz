@@ -137,7 +137,9 @@ pub fn drawText(c: *Canvas, text: []const u8, area: Rectangle, flags: Flags) Err
 /// instead. The program has to clip it if there may be several lines.
 pub fn drawCut(c: *Canvas, text: []const u8, r: Rectangle, sides: Flags) Error!void {
     const room: f32 = @floatFromInt(r.w);
-    if (std.mem.indexOfScalar(u8, text, '\n') != null or try c.textWidth(text) <= room) return drawText(c, text, r, sides);
+    var flags = sides;
+    flags.raw_label = true;
+    if (std.mem.indexOfScalar(u8, text, '\n') != null or try c.textWidth(text) <= room) return drawText(c, text, r, flags);
     // Numbers without their first digits would be other numbers, so the start is always there, and
     // the end shows that something is missing.
     const dots = "\u{2026}";
@@ -171,7 +173,6 @@ pub fn drawCut(c: *Canvas, text: []const u8, r: Rectangle, sides: Flags) Error!v
         break :rtl p.level == 1;
     };
     const all: Rectangle = .aligned(r, width + dots_width, r.h, sides);
-    var flags = sides;
     flags.align_left = !is_rtl;
     flags.align_right = is_rtl;
     {

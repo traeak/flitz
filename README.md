@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -1377,6 +1377,36 @@ fn child(context: *anyopaque, i: usize, n: usize) usize { ... } // The number of
 
 See examples/sizes.zig, which shows any directory.
 
+## Cards in columns
+
+A `BoardView` has cards in columns, such as what is to be done and what is done. FLTK 2 has nothing like it. The program keeps all
+of them, and is asked only for the ones in view:
+
+```zig
+const board: *flitz.BoardView = try .create(&window.group, .{}, "");
+board.setSource(.{ .context = &chores, .vtable = &.{
+    .columns = columns, .columnName = columnName, .count = count, .card = card,
+    .move = move, .allows = allows, .remove = remove, // What the user may do.
+} });
+
+fn card(context: *anyopaque, id: flitz.BoardView.Id) error{OutOfMemory}!flitz.BoardView.Card { ... } // Its name, note and color.
+/// Called when the mouse button goes up. "to" is where the card is afterwards.
+fn move(context: *anyopaque, id: flitz.BoardView.Id, to: flitz.BoardView.Id) error{OutOfMemory}!void { ... }
+fn allows(context: *anyopaque, id: flitz.BoardView.Id, column: usize) bool { ... } // If it may go to that column.
+```
+
+- While a card is dragged the others make room where it would go. Near an edge the board scrolls, and the escape key puts the card
+  back until the button is released.
+- The arrow keys select other cards, and with ctrl they move the card, as do home and end. Delete removes it.
+- The name has `name_lines` lines, 2 at first, and is divided at its spaces. If that is not enough the hint at the mouse has all of
+  it. Without `has_notes` there is no line for a note.
+- After a callback `reason` tells what the user has done, and `selected` is a card or null. Call `itemsChanged` if the program
+  changes something.
+- The columns fill the widget. If they would get too narrow it scrolls.
+- Cards can only be dragged inside of one board.
+
+See examples/board.zig.
+
 ## Numbers as colors
 
 A `HeatMap` shows numbers in columns and rows as colors, such as how much happens at each hour of each day. FLTK 2 has nothing like
@@ -2078,7 +2108,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
   WizardGroup, StepBar, PageBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, TreeMap, GraphView, Timeline, HeatMap, GpuView, ProgressBar, Meter, Rating, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, TreeMap, GraphView, Timeline, HeatMap, BoardView, GpuView, ProgressBar, Meter, Rating, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are

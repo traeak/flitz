@@ -87,6 +87,8 @@ pub const Meter = @import("Meter.zig");
 pub const TreeMap = @import("TreeMap.zig");
 /// For colors that run into each other.
 pub const GradientInput = @import("GradientInput.zig");
+/// Cards in columns that the user moves.
+pub const BoardView = @import("BoardView.zig");
 /// Numbers that are shown as colors.
 pub const HeatMap = @import("HeatMap.zig");
 /// Rows of bars that begin and end at some time.
