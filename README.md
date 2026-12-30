@@ -607,7 +607,8 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   Days without entries are left out, unless `shows_empty_days` is set. A click on the name of a day calls back with `.day`, too, and a double click
   beside it in the same line adds an entry to that day, as in a month. The user drags entries
   to other days, where they keep their time, and which have a frame then. With `shows_empty_days` the days without entries are there, too,
-  in a paler color, so that something can be dropped on every day. The keys work as elsewhere, so they also move, add, rename and remove. It asks once for all entries, and then for those that
+  in a paler color, so that something can be dropped on every day. The arrow keys stop there as well, where the insert key adds an entry, and
+  `current_day` tells which day it is. The keys work as elsewhere, so they also move, add, rename and remove. It asks once for all entries, and then for those that
   it draws.
 - Call `entriesChanged` and `showDay` after changing `kind`, and `entriesChanged` after `shows_empty_days`.
 - An entry with a `zone` is meant at that time there, and shown at the time that it is in the `zone` of the planner, or where the

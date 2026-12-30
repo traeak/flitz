@@ -920,6 +920,158 @@ test "adding to a day of an agenda with a double click" {
     try expectEqual(day(2026, 12, 2), p.chosen_day.?);
 }
 
+test "the keys go to the days without entries in an agenda" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    p.kind = .agenda;
+    p.agenda_days = 10;
+    p.shows_empty_days = true;
+    p.showDay(day(2026, 12, 2));
+    try x.put(4, "10:00", 4, "11:00", "a");
+    try x.put(7, "22:00", 8, "02:00", "night");
+    p.entriesChanged();
+    try app.check();
+    _ = p.group.widget.takeFocus();
+    // The entry, or the day if it is one without entries.
+    const Stop = union(enum) { entry: usize, day: u8 };
+    const expectAt = struct {
+        fn at(planner: *const calendar.Planner, wanted: Stop) !void {
+            switch (wanted) {
+                .entry => |i| {
+                    try expectEqual(i, planner.current.?);
+                    try expectEqual(null, planner.current_day);
+                },
+                .day => |d| {
+                    try expectEqual(null, planner.current);
+                    try expectEqual(day(2026, 12, d), planner.current_day.?);
+                },
+            }
+        }
+    }.at;
+    const all = [_]Stop{ .{ .day = 2 }, .{ .day = 3 }, .{ .entry = 0 }, .{ .day = 5 }, .{ .day = 6 }, .{ .entry = 1 }, .{ .day = 9 }, .{ .day = 10 }, .{ .day = 11 } };
+    for (all) |stop| {
+        try x.key(.down, .{});
+        try expectAt(p, stop);
+        try x.expectReasons(&.{.selected});
+    }
+    // At the end it stays, and nothing is told.
+    try x.key(.down, .{});
+    try expectAt(p, .{ .day = 11 });
+    try x.expectReasons(&.{});
+    for (1..all.len) |i| {
+        try x.key(.up, .{});
+        try expectAt(p, all[all.len - 1 - i]);
+    }
+    try x.key(.end, .{});
+    try expectAt(p, .{ .day = 11 });
+    try x.key(.home, .{});
+    try expectAt(p, .{ .day = 2 });
+    // Here each stop is another day, so it is the same to the sides.
+    for (all[1..]) |stop| {
+        try x.key(.right, .{});
+        try expectAt(p, stop);
+    }
+    try x.key(.left, .{});
+    try expectAt(p, .{ .day = 10 });
+
+    // It has the color of what is chosen, and only while it is.
+    const colorOf = struct {
+        fn of(planner: *const calendar.Planner, window: *flitz.Window, line: i32) @TypeOf(window.surface.at(0, 0)) {
+            const v = planner.area.view;
+            return window.surface.at(@intCast(v.right() - 5), @intCast(v.y + line * planner.sizes.row + 4));
+        }
+    }.of;
+    // The lines are: 2, 3, 4, a, 5, 6, 7, night, 8, night, 9, 10, 11.
+    try app.check();
+    const plain = colorOf(p, x.window, 12);
+    try expect(!std.meta.eql(plain, colorOf(p, x.window, 11)));
+    try expectEqual(plain, colorOf(p, x.window, 10));
+
+    // What needs an entry does nothing.
+    const before = x.list.items.len;
+    for ([_]@TypeOf(app.current.key){ .delete, .f2, .space }) |key| try press(&x.s, x.window, key, "");
+    try x.key(.right, .{ .alt = true });
+    try expectEqual(before, x.list.items.len);
+    try expectEqual(null, p.renaming);
+    // The insert key adds one there. Then the day is not one of these any more.
+    try expectAt(p, .{ .day = 10 });
+    try x.key(.insert, .{});
+    try x.expectTimes(0, momentOf(10, "08:00"), momentOf(10, "09:00"));
+    try expect(p.renaming != null);
+    try press(&x.s, x.window, .escape, "");
+    try app.check();
+    try expectAt(p, .{ .entry = 0 });
+    try expectEqual(14, p.rows);
+
+    // A click elsewhere, and setCurrent, leave the day. So does the program if it puts something there.
+    try x.key(.down, .{});
+    try expectAt(p, .{ .day = 11 });
+    x.reasons.clearRetainingCapacity();
+    try single(&x.s, x.window, p.area.view.centerX(), p.area.view.y + 4, .{});
+    try expectEqual(null, p.current_day);
+    try x.expectReasons(&.{.selected});
+    try x.key(.home, .{});
+    try expectAt(p, .{ .day = 2 });
+    p.setCurrent(null);
+    try expectEqual(null, p.current_day);
+    try x.key(.home, .{});
+    try x.put(2, "10:00", 2, "11:00", "b");
+    p.entriesChanged();
+    try app.check();
+    try expectEqual(null, p.current_day);
+    // Nor is it there in another kind.
+    try x.key(.end, .{});
+    try expectAt(p, .{ .day = 11 });
+    p.kind = .days;
+    p.entriesChanged();
+    try app.check();
+    try expectEqual(null, p.current_day);
+}
+
+test "the keys scroll an agenda to the days without entries" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    p.kind = .agenda;
+    p.shows_empty_days = true;
+    p.showDay(day(2026, 12, 2));
+    try x.put(4, "10:00", 4, "11:00", "a");
+    p.entriesChanged();
+    try app.check();
+    _ = p.group.widget.takeFocus();
+    const lineOf = struct {
+        fn of(planner: *const calendar.Planner) i32 {
+            const d = planner.current_day orelse return 3;
+            const n = d.number() - planner.first.number();
+            return n + @intFromBool(2 < n);
+        }
+    }.of;
+    // 90 names and an entry.
+    const row = p.sizes.row;
+    const high = p.area.view.h;
+    try x.key(.end, .{});
+    try app.check();
+    try expectEqual(day(2027, 3, 1), p.current_day.?);
+    try expectEqual(91 * row - high, p.area.y);
+    // A page is no more than can be seen, and each time the line is there.
+    var pages: usize = 0;
+    while (lineOf(p) != 0) : (pages += 1) {
+        const old = lineOf(p);
+        try x.key(.page_up, .{});
+        try app.check();
+        const line = lineOf(p);
+        try expect(line < old and (old - line) * row <= high and pages < 20);
+        try expect(p.area.y <= line * row and (line + 1) * row <= p.area.y + high);
+    }
+    try expect(3 < pages);
+    try expectEqual(0, p.area.y);
+    try x.key(.page_down, .{});
+    try expect(5 < lineOf(p));
+}
+
 test "an agenda scrolls while something is dragged in it" {
     var x: PlannerTest = undefined;
     try x.begin(true);

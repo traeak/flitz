@@ -253,6 +253,17 @@ const Piece = struct {
         return piece.starts or piece.column == 0;
     }
 
+    /// For the keys, a day in an agenda that has no entries. The occurrence is this day.
+    fn ofDay(date: Date, name: Name) Piece {
+        return .{ .entry = none, .occurrence = date, .column = name.column, .last = name.column, .top = 0, .bottom = 0, .starts = true, .ends = true, .lane = name.line };
+    }
+
+    fn isDay(piece: Piece) bool {
+        return piece.entry == none;
+    }
+
+    const none = std.math.maxInt(usize);
+
     /// If they are parts of the same one.
     fn isSame(a: Piece, b: Piece) bool {
         return a.entry == b.entry and std.meta.eql(a.occurrence, b.occurrence);
@@ -356,11 +367,16 @@ chosen_day: ?Date = null,
 current: ?usize = null,
 /// If the current one repeats: the day on which the one that was chosen begins, in the zone of the entry. After setCurrent() the next layout finds it.
 occurrence: ?Date = null,
+/// In an agenda with "shows_empty_days" the arrow keys also go to days without entries, and this is the one where they are, for adding an entry with the
+/// insert key. Then "current" is null.
+current_day: ?Date = null,
 sizes: Sizes = .{},
 /// Those in the days that are shown, in the order of days and times.
 pieces: std.ArrayList(Piece) = .empty,
 /// The days that an agenda has, and in which line their names are.
 names: std.ArrayList(Name) = .empty,
+/// If it shows the ones without entries: the pieces with these days between them, see Piece.ofDay().
+stops: std.ArrayList(Piece) = .empty,
 /// What these were made for. Null if there are other entries.
 placed: ?struct { first: Date, days: i32, kind: Kind, shortest: i32 } = null,
 /// In a month: how many lines there would be in each day.
@@ -429,6 +445,7 @@ fn destroy(w: *Widget) void {
     p.group.deinit();
     p.pieces.deinit(app.gpa);
     p.names.deinit(app.gpa);
+    p.stops.deinit(app.gpa);
     app.gpa.destroy(p);
 }
 
@@ -439,6 +456,7 @@ pub fn setSource(p: *Planner, source: ?Source) void {
     Editing.close(p);
     p.source = source;
     p.current = null;
+    p.current_day = null;
     p.occurrence = null;
     p.entriesChanged();
 }
@@ -511,10 +529,11 @@ fn currentEntry(p: *const Planner) Error!?Entry {
 
 /// Of one that repeats it is the first one that is shown. Does not call back.
 pub fn setCurrent(p: *Planner, entry: ?usize) void {
-    if (p.current == entry) return;
+    if (p.current == entry and p.current_day == null) return;
     // Else another one than before would move.
     if (p.push == .away or p.push.isMoving() and p.push != .drop) p.stopMoving();
     p.current = entry;
+    p.current_day = null;
     p.occurrence = null;
     // This finds the day.
     p.group.widget.relayout();
@@ -522,20 +541,28 @@ pub fn setCurrent(p: *Planner, entry: ?usize) void {
 }
 
 fn isCurrent(p: *const Planner, piece: Piece) bool {
+    if (piece.isDay()) return p.current == null and std.meta.eql(p.current_day, piece.occurrence);
     return p.current == piece.entry and std.meta.eql(p.occurrence, piece.occurrence);
 }
 
 /// This may call back, so do nothing after it.
 fn select(p: *Planner, to: ?Piece) void {
-    if (if (to) |piece| p.isCurrent(piece) else p.current == null) return;
-    p.current = if (to) |piece| piece.entry else null;
-    p.occurrence = if (to) |piece| piece.occurrence else null;
+    if (if (to) |piece| p.isCurrent(piece) else p.current == null and p.current_day == null) return;
+    const is_day = if (to) |piece| piece.isDay() else false;
+    const occurrence = if (to) |piece| piece.occurrence else null;
+    p.current = if (is_day) null else if (to) |piece| piece.entry else null;
+    p.occurrence = if (is_day) null else occurrence;
+    p.current_day = if (is_day) occurrence else null;
     p.group.widget.redraw();
     p.tell(.selected);
 }
 
 /// The program may have changed what the current one is.
 fn checkOccurrence(p: *Planner) Error!void {
+    // The day may have entries now, or not be shown any more.
+    if (p.current_day) |day| if (p.current != null or p.pieceOn(Piece.none, day) == null) {
+        p.current_day = null;
+    };
     const old = p.occurrence;
     p.occurrence = null;
     const i = p.current orelse return;
@@ -778,18 +805,20 @@ fn place(p: *Planner) Error!void {
     if (p.kind == .agenda) {
         p.rows = 0;
         p.names.clearRetainingCapacity();
+        p.stops.clearRetainingCapacity();
         var next: i32 = 0;
         for (p.pieces.items) |*piece| {
             // The name of the day is above the first one.
             if (next <= piece.column) {
-                if (p.shows_empty_days) try p.addNames(next, piece.column);
+                if (p.shows_empty_days) try p.addEmptyDays(next, piece.column);
                 try p.addNames(piece.column, piece.column + 1);
                 next = piece.column + 1;
             }
             piece.lane = p.rows;
             p.rows += 1;
+            if (p.shows_empty_days) try p.stops.append(app.gpa, piece.*);
         }
-        if (p.shows_empty_days) try p.addNames(next, p.columnCount());
+        if (p.shows_empty_days) try p.addEmptyDays(next, p.columnCount());
         return;
     }
     try findLanes(p.pieces.items);
@@ -806,6 +835,17 @@ fn addNames(p: *Planner, from_column: i32, until: i32) Error!void {
         try p.names.append(app.gpa, .{ .column = column, .line = p.rows });
         p.rows += 1;
     }
+}
+
+fn addEmptyDays(p: *Planner, from_column: i32, until: i32) Error!void {
+    const start = p.names.items.len;
+    try p.addNames(from_column, until);
+    for (p.names.items[start..]) |name| try p.stops.append(app.gpa, .ofDay(p.first.addDays(name.column) orelse break, name));
+}
+
+/// Where the keys go.
+fn keyStops(p: *const Planner) []const Piece {
+    return if (p.kind == .agenda and p.shows_empty_days) p.stops.items else p.pieces.items;
 }
 
 fn placeOne(p: *Planner, whole: *std.ArrayList(Piece), i: usize, occurrence: ?Date, span: Span, shortest: i32) Error!void {
@@ -1148,7 +1188,7 @@ fn drawCheck(p: *const Planner, c: *Canvas, r: Rectangle, piece: Piece, e: Entry
 }
 
 fn pieceOn(p: *const Planner, entry: usize, occurrence: ?Date) ?Piece {
-    for (p.pieces.items) |piece| if (piece.entry == entry and std.meta.eql(piece.occurrence, occurrence)) return piece;
+    for (if (entry == Piece.none) p.keyStops() else p.pieces.items) |piece| if (piece.entry == entry and std.meta.eql(piece.occurrence, occurrence)) return piece;
     return null;
 }
 
@@ -1301,7 +1341,7 @@ fn layout(w: *Widget) Error!void {
         if (p.wanted == .entry and !a.view.isEmpty()) if (p.pieceOn(p.wanted.entry[0], p.wanted.entry[1])) |piece| {
             const old = a.y;
             // With the name of the day, if it is the first one there.
-            const is_first = p.pieces.items[p.firstFrom(piece.lane - 1)].lane == piece.lane;
+            const is_first = if (p.nameAt(piece.lane)) |i| p.names.items[i].line == piece.lane - 1 else false;
             const top = (piece.lane - @intFromBool(is_first)) * p.sizes.row;
             a.y = @min(@max(a.y, (piece.lane + 1) * p.sizes.row - a.view.h), top);
             if (a.y != old) a.arrange(inside, size);
@@ -2068,8 +2108,7 @@ fn handleKey(p: *Planner) Error!bool {
         },
         .page_up, .page_down => if (p.kind == .agenda) {
             const to = p.pageAway(key == .page_up) orelse return true;
-            try p.showOne(to.entry, to.occurrence);
-            p.select(to);
+            try p.goTo(to);
             return true;
         } else {
             try p.turnPage(if (key == .page_up) -1 else 1);
@@ -2083,15 +2122,24 @@ fn handleKey(p: *Planner) Error!bool {
         .left, .right, .up, .down, .home, .end => true,
         else => false,
     };
-    try p.showOne(to.entry, to.occurrence);
-    p.select(to);
+    try p.goTo(to);
     return true;
+}
+
+/// This may call back, so do nothing after it.
+fn goTo(p: *Planner, to: Piece) Error!void {
+    if (to.isDay()) {
+        p.wanted = .{ .entry = .{ to.entry, to.occurrence } };
+        p.group.widget.relayout();
+    } else try p.showOne(to.entry, to.occurrence);
+    p.select(to);
 }
 
 /// For adding one with the keyboard.
 fn usualDay(p: *const Planner) Date {
     if (p.kind == .days) return p.first;
     const today = p.momentNow().date;
+    if (p.current_day) |day| return day;
     if (p.kind == .agenda) return if (p.shownDays().contains(today)) today else p.first;
     const start = p.shownMonth();
     return if (today.year == start.year and today.month == start.month) today else start;
@@ -2101,10 +2149,10 @@ fn usualDay(p: *const Planner) Date {
 fn pageAway(p: *const Planner, back: bool) ?Piece {
     const page = @max(1, @divTrunc(p.area.view.h, p.sizes.row) - 1);
     var best: ?Piece = null;
-    const here = for (p.pieces.items) |piece| {
+    const here = for (p.keyStops()) |piece| {
         if (p.isCurrent(piece)) break piece.lane;
     } else return p.nextOne(.home);
-    for (p.pieces.items) |piece| {
+    for (p.keyStops()) |piece| {
         if (!piece.leads()) continue;
         if (back) {
             if (here <= piece.lane) break;
@@ -2120,7 +2168,7 @@ fn pageAway(p: *const Planner, back: bool) ?Piece {
 
 /// Of those that are shown. Null if there is none in this direction.
 fn nextOne(p: *const Planner, key: @TypeOf(app.current.key)) ?Piece {
-    const all = p.pieces.items;
+    const all = p.keyStops();
     if (all.len == 0) return null;
     const here = for (all, 0..) |piece, i| {
         if (p.isCurrent(piece)) break i;
@@ -2146,7 +2194,7 @@ fn nextOne(p: *const Planner, key: @TypeOf(app.current.key)) ?Piece {
             return null;
         },
         .left, .right => {
-            // In the next day that has some, the one that begins at the nearest time.
+            // In the next day that has some, or is shown without any, the one that begins at the nearest time.
             const back = key == .left;
             var best: ?Piece = null;
             for (all) |piece| {
@@ -2165,10 +2213,11 @@ fn nextOne(p: *const Planner, key: @TypeOf(app.current.key)) ?Piece {
 }
 
 fn lastOne(p: *const Planner) ?Piece {
-    var i = p.pieces.items.len;
+    const all = p.keyStops();
+    var i = all.len;
     while (0 < i) {
         i -= 1;
-        if (p.pieces.items[i].leads()) return p.pieces.items[i];
+        if (all[i].leads()) return all[i];
     }
     return null;
 }
@@ -2334,14 +2383,18 @@ fn drawAgenda(p: *Planner, c: *Canvas, moment: Moment) Error!void {
         if (!c.isVisible(line)) continue;
         // Those without entries are paler, with a line between them.
         const is_empty = below == entry.line + 1;
-        const face = if (is_empty) back.lerp(button, 0.45) else button;
+        const chosen = p.current == null and std.meta.eql(p.current_day, @as(?Date, day));
+        const face = if (chosen) (if (inactive) selection.lerp(back, 0.5) else selection) else if (is_empty) back.lerp(button, 0.45) else button;
+        const r: Rectangle = .init(line.x, line.y, line.w, line.h - @intFromBool(is_empty));
         c.color = face;
-        c.fillRect(.init(line.x, line.y, line.w, line.h - @intFromBool(is_empty)));
+        c.fillRect(r);
         c.font = if (day.eql(moment.date)) font.bold() else font;
-        c.color = w.style.get(.label_color).contrast(face);
+        c.color = (if (chosen) w.style.get(.selection_text_color) else w.style.get(.label_color)).contrast(face);
         if (inactive) c.color = c.color.lerp(face, 0.5);
+        c.background = face;
         var buffer: [200]u8 = undefined;
         try label_text.drawCut(c, nameText(&buffer, day, moment.date.year), .init(line.x + pad, line.y, line.w - 2 * pad, line.h), sides);
+        if (chosen and w.isFocused()) c.focusRect(r);
     }
     c.font = font;
     for (p.pieces.items[p.firstFrom(top)..]) |piece| {
