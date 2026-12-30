@@ -254,6 +254,9 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     const numbers_of_pages: *flitz.PageBar = try .create(g, .{}, "Pages:");
     numbers_of_pages.setPages(20);
     numbers_of_pages.setValue(9);
+    const sizes: *flitz.TreeMap = try .create(g, .{}, "");
+    try sizes.setSource(.{ .context = g, .vtable = &.{ .item = halfOf, .count = twoIn, .child = childOf } }, 1);
+    const shades: *flitz.GradientInput = try .create(g, .{}, "Colors:");
     const belongs: *flitz.Label = try .create(g, "Belongs to it", &check.widget);
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
     const cells = [_]flitz.layout.Cell{
@@ -287,6 +290,8 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(stars),
         fixed(texts),
         fixed(numbers_of_pages),
+        fixed(sizes),
+        fixed(shades),
         fixed(leads),
         fixed(help),
         fixed(digits),
@@ -348,6 +353,17 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     errdefer testing.allocator.free(pixels);
     try expectNoneCancels(window.widget());
     return pixels;
+}
+
+/// For a TreeMap: every item is half as large as the one that it is in, and has two others down to number 15.
+fn halfOf(_: *anyopaque, i: usize) flitz.Widget.Error!flitz.TreeMap.Item {
+    return .{ .name = "An item", .size = 1 / @as(f64, @floatFromInt(i)) };
+}
+fn twoIn(_: *anyopaque, i: usize) usize {
+    return if (i < 8) 2 else 0;
+}
+fn childOf(_: *anyopaque, i: usize, n: usize) usize {
+    return 2 * i + n;
 }
 
 pub fn currentLabel(b: *flitz.Browser) ![]const u8 {

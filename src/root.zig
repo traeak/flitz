@@ -83,6 +83,10 @@ pub const walk = @import("walk.zig");
 pub const ProgressBar = @import("ProgressBar.zig");
 /// For numbers that go up and down, with colored ranges.
 pub const Meter = @import("Meter.zig");
+/// Boxes as large as what they stand for.
+pub const TreeMap = @import("TreeMap.zig");
+/// For colors that run into each other.
+pub const GradientInput = @import("GradientInput.zig");
 /// Two texts beside each other, and how they differ.
 pub const DiffView = @import("DiffView.zig");
 /// Finds out how two texts differ.

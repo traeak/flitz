@@ -179,12 +179,16 @@ pub fn count(k: *const Chart) usize {
 
 /// What it is drawn with.
 pub fn colorOf(k: *const Chart, series: usize) Color {
-    if (k.series.items[series].color) |color| return color;
-    const back = k.widget.style.get(.color);
+    return k.series.items[series].color orelse usualColor(k.widget.style, series);
+}
+
+/// One of "colors", or gray after the last one, on the background of this style.
+pub fn usualColor(style: *const Style, n: usize) Color {
+    const back = style.get(.color);
     const s = back.split();
     const is_dark = @as(u32, s.r) * 3 + @as(u32, s.g) * 6 + s.b < 1280;
-    if (series < colors.len) return if (is_dark) colors_on_dark[series] else colors[series];
-    return back.lerp(k.widget.style.get(.text_color), 0.45);
+    if (n < colors.len) return if (is_dark) colors_on_dark[n] else colors[n];
+    return back.lerp(style.get(.text_color), 0.45);
 }
 
 // The scale

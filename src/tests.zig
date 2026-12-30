@@ -17,6 +17,7 @@ test {
     _ = @import("tests/fields.zig");
     _ = @import("tests/files.zig");
     _ = @import("tests/fonts.zig");
+    _ = @import("tests/gradient.zig");
     _ = @import("tests/hex_view.zig");
     _ = @import("tests/icon_view.zig");
     _ = @import("tests/images.zig");
@@ -37,5 +38,6 @@ test {
     _ = @import("tests/tabs.zig");
     _ = @import("tests/text.zig");
     _ = @import("tests/themes.zig");
+    _ = @import("tests/tree_map.zig");
     _ = @import("tests/windows.zig");
 }

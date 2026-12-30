@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -409,6 +409,24 @@ level.setValue(-20);
 - Like a ProgressBar it is not mirrored in programs that are read from right to left.
 
 FLTK 2 has none of this. See examples/meters.zig.
+
+`GradientInput` is for colors that run into each other:
+
+```zig
+const gradient: *flitz.GradientInput = try .create(&window.group, .{}, "Colors:");
+try gradient.setStops(&.{ .{ .at = 0, .color = .yellow }, .{ .at = 0.4, .color = .red }, .{ .at = 1, .color = .black } }); // Copies them.
+const half_way = gradient.value(0.5); // Or flitz.GradientInput.colorAt() for stops of one's own.
+```
+
+- A click on the bar adds a color, and a double click there or on a pin opens a window to choose another one. Pins can be dragged past
+  each other, and are gone if they are dragged far away. The escape key undoes that until the button is released. Two always
+  stay.
+- With the keyboard: left and right move the pin, with shift ten times as far, up and down go to the others, insert and delete
+  add and remove one, and enter chooses its color.
+- `current` is the pin that the user chose last. `setColor` and `moveTo` change it, such as from fields beside the bar.
+- Like a slider it is not mirrored in programs that are read from right to left.
+
+FLTK 2 has no such thing. See examples/gradient.zig.
 
 `PageBar` has numbers for pages, such as those of a long list of results: 1 … 4 5 6 … 20.
 
@@ -1308,6 +1326,33 @@ try log.addLine(.{ .text = "The disk is nearly full", .color = .red });
 
 See examples/log.zig, which also shows any text file.
 
+## Boxes for sizes
+
+A `TreeMap` shows what something is full of, such as a disk: every item is a box, as large as the item is, and what is in it are
+boxes inside of that one. FLTK 2 has nothing like it.
+
+```zig
+const map: *flitz.TreeMap = try .create(&window.group, .{}, "");
+try map.setSource(.{ .context = &disk, .vtable = &.{ .item = item, .count = count, .child = child } }, root);
+
+fn item(context: *anyopaque, i: usize) error{OutOfMemory}!flitz.TreeMap.Item { ... } // Its name and size.
+fn count(context: *anyopaque, i: usize) usize { ... } // How many are in it.
+fn child(context: *anyopaque, i: usize, n: usize) usize { ... } // The number of one of them.
+```
+
+- The program chooses the numbers of the items. It is only asked for what is in boxes that are large enough to be seen, and
+  again when the widget gets another size. If a size changes call `itemsChanged`.
+- A double click, or the enter key, goes into an item that has others, which then gets all the room, and backspace goes back.
+  `enter` and `leave` do that for the program.
+- After a callback `reason` tells if the user selected another item, went into one or out of it, or made a double click on one
+  that has nothing in it. `current` is the selected item and `top` the one with all the room.
+- The arrow keys go to the next box in that direction. Ctrl with the up key goes to the box around it, and with the down key
+  into it.
+- The outermost boxes that have others in them get the colors of a `Chart`, and the rest is gray, unless the items have their own
+  colors.
+
+See examples/sizes.zig, which shows any directory.
+
 ## Comparing texts
 
 `DiffView` shows two texts beside each other, such as a file before and after a change. Lines that belong together are at the same
@@ -1916,10 +1961,10 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
   WizardGroup, StepBar, PageBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, GpuView, ProgressBar, Meter, Rating, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, TreeMap, GpuView, ProgressBar, Meter, Rating, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
+  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
   Planner, AppointmentForm, TaskForm, ZoneInput and RepeatInput.
 - Images in other formats, such as WebP, TIFF and SVG.
 - The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
