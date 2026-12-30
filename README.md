@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -409,6 +409,22 @@ level.setValue(-20);
 - Like a ProgressBar it is not mirrored in programs that are read from right to left.
 
 FLTK 2 has none of this. See examples/meters.zig.
+
+`StepBar` shows the steps of something that is done one after the other, such as the pages of a `WizardGroup`: a number and a
+name for each, and a check mark once it is done.
+
+```zig
+const steps: *flitz.StepBar = try .create(.horizontal, g, .{});
+try steps.setSteps(&.{ "Place", "Parts", "Ready" });
+steps.widget.setCallback(goTo, null); // pages.setCurrent(pages.group.children.items[steps.value]);
+steps.setValue(1); // The first one is done.
+```
+
+- The user can click on the steps where they were already, or go there with the arrow keys. `reach` is the last one of these;
+  set it to a lower one if later steps have to be done again. With `can_choose = false` it only shows something.
+- If there is not enough room for all names only the current step has one. A `.vertical` one always has all of them.
+
+FLTK 2 has none of this either. See examples/dials.zig.
 
 `Label` is text that belongs to another widget, from fltkl: a click on it, or the letter
 after its `&`, works like one on the button, or moves the focus there. It has the
@@ -1210,6 +1226,34 @@ fn rename(context: *anyopaque, i: usize, name: []const u8) error{OutOfMemory}!bo
 
 See examples/icons.zig, which can also show the pictures in a directory.
 
+## Bytes
+
+`HexView` shows bytes as hexadecimal numbers and as characters beside them. It asks a `Source` only for the bytes that can be
+seen, so it does not matter how large a file or a disk is. FLTK 2 has nothing like it.
+
+```zig
+const view: *flitz.HexView = try .create(&window.group, .{}, "");
+view.setSource(.{ .context = file, .vtable = &.{ .size = size, .read = read, .write = write } });
+
+fn read(context: *anyopaque, at: u64, to: []u8) error{OutOfMemory}!usize { ... }
+fn write(context: *anyopaque, at: u64, bytes: []const u8) error{OutOfMemory}!bool { ... }
+```
+
+- `setBytes` shows bytes that are in memory, without a source of one's own. The user cannot change these.
+- `read` returns how many bytes it could read. The next one is shown as "??", and so is the rest of that row.
+- With `write` the user can type and paste over the bytes, but never insert or remove any. There is no undo; a program that
+  wants it can keep the old bytes in `write`.
+- `color` in the source gives bytes a color behind them, such as for the parts of a file.
+- A row has as many bytes as there is room for, which are 1, 2, 4, 8 and so on, or always `bytes_per_row`. With
+  `shows_text = false` there are only the numbers.
+- The arrow, page, home and end keys go through the bytes and select them with shift; F6 goes from the numbers to the characters
+  and back. Ctrl+C copies what is selected as numbers or as characters, whichever the user is in, up to `max_copied` bytes.
+- `selected`, `select` and `setCursor` are for the program, and `find` looks for bytes. It reads all of them up to there before it
+  returns. After a callback `reason` tells if the user moved or changed something.
+- If the program changes the bytes, or how many there are, it has to call `changed`.
+
+See examples/hex.zig, which shows any file.
+
 ## Windows
 
 `window.setState` makes a window minimized, maximized, fullscreen or normal again, and
@@ -1791,9 +1835,9 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 ## Not there yet
 
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
-  WizardGroup, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
+  WizardGroup, StepBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, GpuView, ProgressBar, Meter, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, GpuView, ProgressBar, Meter, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are

@@ -55,6 +55,8 @@ pub const Chart = @import("Chart.zig");
 pub const IconView = @import("IconView.zig");
 /// Can be made larger and smaller, and moved.
 pub const PictureView = @import("PictureView.zig");
+/// Bytes as numbers and characters.
+pub const HexView = @import("HexView.zig");
 pub const StatusBar = @import("StatusBar.zig");
 pub const TextBuffer = @import("TextBuffer.zig");
 /// Also the text editor, see its createEditor().
@@ -108,6 +110,8 @@ pub const MovingImage = @import("MovingImage.zig");
 /// Also moving ones.
 pub const Picture = @import("Picture.zig");
 pub const WizardGroup = @import("WizardGroup.zig");
+/// Shows which of several steps are done, such as the pages of a WizardGroup.
+pub const StepBar = @import("StepBar.zig");
 /// For drawing with Vulkan and the like.
 pub const GpuView = @import("GpuView.zig");
 /// Rows and columns, see Group.setLayout.

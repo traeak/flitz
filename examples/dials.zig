@@ -19,6 +19,7 @@ var wheel: *flitz.ThumbWheel = undefined;
 var slider: *flitz.ValueSlider = undefined;
 var shown: *flitz.ValueOutput = undefined;
 var pages: *flitz.WizardGroup = undefined;
+var steps: *flitz.StepBar = undefined;
 var back: *flitz.Button = undefined;
 var forward: *flitz.Button = undefined;
 
@@ -54,6 +55,14 @@ fn look(w: *flitz.Widget, _: ?*anyopaque) void {
 
 fn step(_: *flitz.Widget, data: ?*anyopaque) void {
     if (data == null) pages.next() else pages.previous();
+    steps.setValue(pages.value().?);
+    pageChanged();
+}
+fn goTo(_: *flitz.Widget, _: ?*anyopaque) void {
+    pages.setCurrent(pages.group.children.items[steps.value]);
+    pageChanged();
+}
+fn pageChanged() void {
     const i = pages.value().?;
     if (0 < i) back.widget.activate() else back.widget.deactivate();
     if (i + 1 < pages.group.children.items.len) forward.widget.activate() else forward.widget.deactivate();
@@ -103,6 +112,9 @@ pub fn main(process: std.process.Init) !void {
         const page: *flitz.Group = try .create(&pages.group, .{}, "");
         try page.setLayout(column(&.{grow(try flitz.Widget.createLabel(page, text))}), .{ .border = 8 });
     }
+    steps = try .create(.horizontal, g, .{});
+    try steps.setSteps(&.{ "First", "Second", "Last" });
+    steps.widget.setCallback(goTo, null);
     back = try .create(g, .{}, "&Back");
     back.widget.setCallback(step, @constCast(&{}));
     back.widget.deactivate();
@@ -115,6 +127,7 @@ pub fn main(process: std.process.Init) !void {
         fixed(wheel),
         fixed(slider),
         fixed(row(&.{ fixed(shown), fixed(on), fixed(again), fixed(flat), fixed(colors), grow(space) })),
+        fixed(steps),
         grow(pages),
         fixed(row(&.{ grow(space), fixed(back), fixed(forward) })),
     }), .{});

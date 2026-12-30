@@ -234,6 +234,15 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     for ([_][]const u8{ "One text", "Another text", "And a third one that is long" }) |name| {
         _ = try flitz.Button.create(&documents.group, .{}, name);
     }
+    const numbers: *flitz.HexView = try .create(g, .{}, "");
+    numbers.wanted_rows = 2;
+    numbers.setBytes("Some bytes that are more than two rows of them");
+    const steps: *flitz.StepBar = try .create(.horizontal, g, .{});
+    const upright_steps: *flitz.StepBar = try .create(.vertical, g, .{});
+    for ([_]*flitz.StepBar{ steps, upright_steps }) |b| {
+        try b.setSteps(&.{ "First", "Second", "Third" });
+        b.setValue(1);
+    }
     const belongs: *flitz.Label = try .create(g, "Belongs to it", &check.widget);
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
     const cells = [_]flitz.layout.Cell{
@@ -260,6 +269,9 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(viewer),
         fixed(icons),
         fixed(documents),
+        fixed(numbers),
+        fixed(steps),
+        fixed(upright_steps),
         fixed(leads),
         fixed(help),
         fixed(digits),
