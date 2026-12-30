@@ -737,6 +737,110 @@ test "dragging in an agenda" {
     try x.expectTimes(1, momentOf(28, "09:00"), momentOf(28, "10:00"));
 }
 
+test "an agenda with the days that have no entries" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    p.kind = .agenda;
+    p.agenda_days = 10;
+    p.shows_empty_days = true;
+    p.entriesChanged();
+    p.showDay(day(2026, 12, 2));
+    try app.check();
+    // Also if there are no entries at all, and then nothing is said about that below them.
+    try expectEqual(10, p.rows);
+    const free = p.area.view;
+    try expect(10 * p.sizes.row < @divTrunc(free.h, 2));
+    const plain = x.window.surface.at(@intCast(free.right() - 1), @intCast(free.bottom() - 1));
+    for (@intCast(free.y + 10 * p.sizes.row)..@intCast(free.bottom())) |down| {
+        for (@intCast(free.x)..@intCast(free.right())) |across| try expectEqual(plain, x.window.surface.at(@intCast(across), @intCast(down)));
+    }
+    try x.put(4, "09:00", 4, "10:00", "a");
+    try x.put(4, "11:00", 4, "12:00", "b");
+    try x.put(7, "22:00", 8, "02:00", "night");
+    p.entriesChanged();
+    try app.check();
+    // The lines are: 2, 3, 4, a, b, 5, 6, 7, night, 8, night, 9, 10, 11.
+    try expectEqual(14, p.rows);
+    for ([_]i32{ 3, 4, 8, 10 }, p.pieces.items) |line, piece| try expectEqual(line, piece.lane);
+    const view = p.area.view;
+    const row = p.sizes.row;
+    const middle = struct {
+        fn of(planner: *const calendar.Planner, line: i32) [2]i32 {
+            const v = planner.area.view;
+            return .{ v.centerX(), v.y - planner.area.y + line * planner.sizes.row + @divTrunc(planner.sizes.row, 2) };
+        }
+    }.of;
+    // A click on the name of each one tells which it is, and on an entry it does not.
+    for ([_]i32{ 0, 1, 2, 5, 6, 7, 9, 11, 13 }, [_]u8{ 2, 3, 4, 5, 6, 7, 8, 9, 11 }) |line, d| {
+        const at = middle(p, line);
+        try single(&x.s, x.window, at[0], at[1], .{});
+        try x.expectReasons(&.{.day});
+        try expectEqual(day(2026, 12, d), p.chosen_day.?);
+    }
+    // Nor does one between two entries.
+    try single(&x.s, x.window, view.centerX(), view.y + 4 * row - 1, .{});
+    try x.expectReasons(&.{});
+    // Those without entries are paler, with a line between them.
+    const colorAt = struct {
+        fn of(window: *flitz.Window, v: flitz.Rectangle, y: i32) @TypeOf(window.surface.at(0, 0)) {
+            return window.surface.at(@intCast(v.right() - 5), @intCast(v.y + y));
+        }
+    }.of;
+    const empty = colorAt(x.window, view, 2);
+    try expectEqual(empty, colorAt(x.window, view, row + 2));
+    try expect(!std.meta.eql(empty, colorAt(x.window, view, row - 1)));
+    try expect(!std.meta.eql(empty, colorAt(x.window, view, 2 * row + 2)));
+
+    // An entry can be dropped on one of them, which has a frame around its only line.
+    try holdTo(&x.s, x.window, middle(p, 3), middle(p, 6));
+    try app.check();
+    try expectEqual(momentOf(6, "09:00").number(), p.offered.?.start);
+    try expect(!std.meta.eql(empty, colorAt(x.window, view, 6 * row)));
+    try expectEqual(empty, colorAt(x.window, view, 6 * row + @divTrunc(row, 2)));
+    try expect(!std.meta.eql(empty, colorAt(x.window, view, 7 * row - 1)));
+    try expectEqual(empty, colorAt(x.window, view, 5 * row + 2));
+    const at = middle(p, 6);
+    try mouse(&x.s, x.window, at[0], at[1], false);
+    try x.expectTimes(2, momentOf(6, "09:00"), momentOf(6, "10:00"));
+    try expectEqual(14, p.rows);
+    // The last day, and nothing below it.
+    try x.drag(middle(p, 6), middle(p, 13));
+    try x.expectTimes(2, momentOf(11, "09:00"), momentOf(11, "10:00"));
+    try x.drag(middle(p, 13), middle(p, 14));
+    try x.expectTimes(2, momentOf(11, "09:00"), momentOf(11, "10:00"));
+
+    // Going to an entry shows the name of its day, too, and the first day in the view may begin above it.
+    p.agenda_days = 90;
+    const far = day(2027, 2, 1);
+    try x.list.append(testing.allocator, .{ .start = .{ .date = far, .time = timeOf("09:00") }, .end = .{ .date = far, .time = timeOf("10:00") }, .name = "far" });
+    p.entriesChanged();
+    p.show(3);
+    try app.check();
+    // The lines before it: 61 names, and four entries.
+    try expectEqual(66, p.pieces.items[4].lane);
+    const shown = p.entryRect(3).?;
+    try expect(0 < p.area.y and view.y + row <= shown.y);
+    try single(&x.s, x.window, shown.centerX(), shown.centerY() - row, .{});
+    try expectEqual(far, p.chosen_day.?);
+    // It only asks for what it draws, and there is nothing to ask for here.
+    p.area.scrollBy(0, 1e6);
+    try app.check();
+    x.asked = 0;
+    p.group.widget.redraw();
+    try app.check();
+    try expectEqual(0, x.asked);
+    // There is a scrollbar now.
+    try expectEqual(empty, colorAt(x.window, p.area.view, view.h - @divTrunc(row, 2)));
+
+    // Without them it is as before.
+    p.shows_empty_days = false;
+    p.entriesChanged();
+    try app.check();
+    try expectEqual(10, p.rows);
+}
+
 test "an agenda scrolls while something is dragged in it" {
     var x: PlannerTest = undefined;
     try x.begin(true);

@@ -604,11 +604,11 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   the program can show only the `chosen_day`, as the example does. The wheel and page up and down go to other months.
   `shownMonth` tells which one it is. `shows_weeks` adds the numbers of the weeks at the side, as in a `Calendar`.
 - With `kind = .agenda` it is a list of what is to happen in the next `agenda_days`, which are 90, from the day of `showDay` on.
-  Days without entries are left out. A click on the name of a day calls back with `.day`, too. The user drags entries
-  to other days, where they keep their time, and which have a frame then. That is only for the days that are there, but the small `Calendar` of the example has
-  all of them. The keys work as elsewhere, so they also move, add, rename and remove. It asks once for all entries, and then for those that
+  Days without entries are left out, unless `shows_empty_days` is set. A click on the name of a day calls back with `.day`, too. The user drags entries
+  to other days, where they keep their time, and which have a frame then. With `shows_empty_days` the days without entries are there, too,
+  in a paler color, so that something can be dropped on every day. The keys work as elsewhere, so they also move, add, rename and remove. It asks once for all entries, and then for those that
   it draws.
-- Call `entriesChanged` and `showDay` after changing `kind`.
+- Call `entriesChanged` and `showDay` after changing `kind`, and `entriesChanged` after `shows_empty_days`.
 - An entry with a `zone` is meant at that time there, and shown at the time that it is in the `zone` of the planner, or where the
   user is if that is null. `change` and `remove` get the times and days of the zone of the entry. If it repeats, then on the days
   there, also when only one of the two places has put its clocks forward. The tooltip has both times. Without a zone it is at the

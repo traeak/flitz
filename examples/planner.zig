@@ -675,7 +675,8 @@ const Plan = struct {
     /// As many as the menu says, with this one.
     fn showDays(p: *Plan, day: Date) void {
         const i = p.days.value() orelse 2;
-        p.planner.kind = if (i == 3) .month else if (i == 4) .agenda else .days;
+        p.planner.kind = if (i == 3) .month else if (3 < i) .agenda else .days;
+        p.planner.shows_empty_days = i == 5;
         if (i < 3) p.planner.days = ([_]u8{ 1, 3, 7 })[i];
         p.planner.entriesChanged();
         p.planner.showDay(day);
@@ -842,7 +843,7 @@ pub fn main(process: std.process.Init) !void {
         plan.calendar.today = time.date;
         plan.planner.showDay(time.date);
     }
-    for ([_][]const u8{ "One day", "Three days", "A week", "A month", "An agenda" }) |name| _ = try plan.days.add(name, null, null);
+    for ([_][]const u8{ "One day", "Three days", "A week", "A month", "An agenda", "Agenda, all days" }) |name| _ = try plan.days.add(name, null, null);
     plan.days.setValue(2);
     plan.planner.shows_weeks = true;
     plan.days.widget().setCallback(Plan.daysChosen, &plan);

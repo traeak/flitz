@@ -170,7 +170,8 @@ pub const Kind = enum {
     days,
     /// The weeks of a month below each other.
     month,
-    /// A list with the days one after the other, but only those that have entries. It begins with the day of showDay().
+    /// A list with the days one after the other, but only those that have entries, unless "shows_empty_days" is set. It begins with
+    /// the day of showDay().
     agenda,
 };
 
@@ -316,6 +317,9 @@ days: u8 = 7,
 kind: Kind = .days,
 /// How many days an agenda is for.
 agenda_days: u16 = 90,
+/// If an agenda also has the names of the days without entries, such as for dropping something there. Call entriesChanged() after
+/// setting it.
+shows_empty_days: bool = false,
 /// If a month has the numbers of the weeks at the side, by the rules of ISO.
 shows_weeks: bool = false,
 /// The height of an hour. If null it follows the size of the text.
@@ -352,6 +356,8 @@ occurrence: ?Date = null,
 sizes: Sizes = .{},
 /// Those in the days that are shown, in the order of days and times.
 pieces: std.ArrayList(Piece) = .empty,
+/// The days that an agenda has, and in which line their names are.
+names: std.ArrayList(struct { column: i32, line: i32 }) = .empty,
 /// What these were made for. Null if there are other entries.
 placed: ?struct { first: Date, days: i32, kind: Kind, shortest: i32 } = null,
 /// In a month: how many lines there would be in each day.
@@ -419,6 +425,7 @@ fn destroy(w: *Widget) void {
     p.depart();
     p.group.deinit();
     p.pieces.deinit(app.gpa);
+    p.names.deinit(app.gpa);
     app.gpa.destroy(p);
 }
 
@@ -767,12 +774,19 @@ fn place(p: *Planner) Error!void {
     }
     if (p.kind == .agenda) {
         p.rows = 0;
-        for (p.pieces.items, 0..) |*piece, i| {
+        p.names.clearRetainingCapacity();
+        var next: i32 = 0;
+        for (p.pieces.items) |*piece| {
             // The name of the day is above the first one.
-            if (i == 0 or p.pieces.items[i - 1].column != piece.column) p.rows += 1;
+            if (next <= piece.column) {
+                if (p.shows_empty_days) try p.addNames(next, piece.column);
+                try p.addNames(piece.column, piece.column + 1);
+                next = piece.column + 1;
+            }
             piece.lane = p.rows;
             p.rows += 1;
         }
+        if (p.shows_empty_days) try p.addNames(next, p.columnCount());
         return;
     }
     try findLanes(p.pieces.items);
@@ -780,6 +794,15 @@ fn place(p: *Planner) Error!void {
     p.rows = try findRows(whole.items);
     try p.pieces.appendSlice(app.gpa, whole.items);
     std.mem.sort(Piece, p.pieces.items, {}, Piece.before);
+}
+
+/// One line of an agenda for each of these days, without the last one.
+fn addNames(p: *Planner, from_column: i32, until: i32) Error!void {
+    var column = from_column;
+    while (column < until) : (column += 1) {
+        try p.names.append(app.gpa, .{ .column = column, .line = p.rows });
+        p.rows += 1;
+    }
 }
 
 fn placeOne(p: *Planner, whole: *std.ArrayList(Piece), i: usize, occurrence: ?Date, span: Span, shortest: i32) Error!void {
@@ -975,10 +998,8 @@ fn numberRect(p: *const Planner, column: i32) Rectangle {
 fn openedAtMouse(p: *const Planner) ?i32 {
     if (p.kind == .agenda and Widget.eventInside(p.area.view)) {
         const line = @divFloor(app.current.y - p.agendaLine(0).y, p.sizes.row);
-        const i = p.firstFrom(line);
-        if (p.pieces.items.len <= i) return null;
-        const piece = p.pieces.items[i];
-        return if (piece.lane == line + 1) piece.column else null;
+        const name = p.names.items[p.nameAt(line) orelse return null];
+        return if (name.line == line) name.column else null;
     }
     if (p.kind != .month or !Widget.eventInside(p.area.view)) return null;
     const column = p.columnAtMouse();
@@ -1001,6 +1022,18 @@ fn firstFrom(p: *const Planner, line: i32) usize {
         if (p.pieces.items[i].lane < line) low = i + 1 else high = i;
     }
     return low;
+}
+
+/// Which day of an agenda this line belongs to. Null below the last one.
+fn nameAt(p: *const Planner, line: i32) ?usize {
+    if (p.rows <= line) return null;
+    var low: usize = 0;
+    var high = p.names.items.len;
+    while (low < high) {
+        const i = low + (high - low) / 2;
+        if (p.names.items[i].line <= line) low = i + 1 else high = i;
+    }
+    return if (low == 0) null else low - 1;
 }
 
 /// Where a part of an entry is in the widget now.
@@ -1111,8 +1144,7 @@ pub fn entryAtPlace(p: *const Planner, x: i32, y: i32) ?usize {
 fn agendaDayAtMouse(p: *const Planner) ?i32 {
     const view = p.area.view;
     const y = std.math.clamp(app.current.y, view.y, @max(view.y, view.bottom() - 1));
-    const i = p.firstFrom(@divFloor(y - p.agendaLine(0).y, p.sizes.row));
-    return if (i < p.pieces.items.len) p.pieces.items[i].column else null;
+    return p.names.items[p.nameAt(@divFloor(y - p.agendaLine(0).y, p.sizes.row)) orelse return null].column;
 }
 
 /// The nearest one that is shown.
@@ -2255,38 +2287,44 @@ fn drawAgenda(p: *Planner, c: *Canvas, moment: Moment) Error!void {
     c.font = font;
     c.color = back;
     c.fillRect(view);
-    if (p.pieces.items.len == 0) {
+    if (p.rows == 0) {
         c.color = ink.lerp(back, 0.4);
         try label_text.drawText(c, nothing_text, view, .{ .raw_label = true, .align_wrap = true });
     }
-    const begin = p.firstFrom(@divFloor(p.area.y, p.sizes.row));
+    const top = @divFloor(p.area.y, p.sizes.row);
     const moving = p.isMoved();
     // All lines of the day where something would be dropped.
     var landing: ?Rectangle = null;
-    for (p.pieces.items[begin..], begin..) |piece, i| {
+    const first_name = p.nameAt(top) orelse p.names.items.len;
+    for (p.names.items[first_name..], first_name..) |entry, i| {
+        const line = p.agendaLine(entry.line);
+        if (view.bottom() <= line.y) break;
+        const below = if (i + 1 < p.names.items.len) p.names.items[i + 1].line else p.rows;
+        if (p.offered != null and p.offered_row == entry.column) landing = line.merge(p.agendaLine(below - 1));
+        const day = p.first.addDays(entry.column) orelse break;
+        if (!c.isVisible(line)) continue;
+        // Those without entries are paler, with a line between them.
+        const is_empty = below == entry.line + 1;
+        const face = if (is_empty) back.lerp(button, 0.45) else button;
+        c.color = face;
+        c.fillRect(.init(line.x, line.y, line.w, line.h - @intFromBool(is_empty)));
+        c.font = if (day.eql(moment.date)) font.bold() else font;
+        c.color = w.style.get(.label_color).contrast(face);
+        if (inactive) c.color = c.color.lerp(face, 0.5);
+        var buffer: [200]u8 = undefined;
+        const name = Calendar.day_names[@backingInt(day.weekday())];
+        const month = Calendar.month_names[day.month - 1];
+        const text = if (day.year == moment.date.year)
+            std.fmt.bufPrint(&buffer, "{s} {d} {s}", .{ name, day.day, month })
+        else
+            std.fmt.bufPrint(&buffer, "{s} {d} {s} {d}", .{ name, day.day, month, day.year });
+        try label_text.drawCut(c, text catch name, .init(line.x + pad, line.y, line.w - 2 * pad, line.h), sides);
+    }
+    c.font = font;
+    for (p.pieces.items[p.firstFrom(top)..]) |piece| {
         const line = p.agendaLine(piece.lane);
-        if (view.bottom() + p.sizes.row <= line.y) break;
-        // Also the line above it, which has the name of the day if it is the first one there.
-        if (p.offered != null and p.offered_row == piece.column) landing = p.agendaLine(piece.lane - 1).merge(line).merge(landing orelse line);
-        if (i == 0 or p.pieces.items[i - 1].column != piece.column) if (p.first.addDays(piece.column)) |day| {
-            const r = p.agendaLine(piece.lane - 1);
-            c.color = button;
-            c.fillRect(r);
-            const is_today = day.eql(moment.date);
-            c.font = if (is_today) font.bold() else font;
-            c.color = w.style.get(.label_color).contrast(button);
-            if (inactive) c.color = c.color.lerp(button, 0.5);
-            var buffer: [200]u8 = undefined;
-            const name = Calendar.day_names[@backingInt(day.weekday())];
-            const month = Calendar.month_names[day.month - 1];
-            const text = if (day.year == moment.date.year)
-                std.fmt.bufPrint(&buffer, "{s} {d} {s}", .{ name, day.day, month })
-            else
-                std.fmt.bufPrint(&buffer, "{s} {d} {s} {d}", .{ name, day.day, month, day.year });
-            try label_text.drawCut(c, text catch name, .init(r.x + pad, r.y, r.w - 2 * pad, r.h), sides);
-            c.font = font;
-        };
-        if (view.bottom() <= line.y or !c.isVisible(line)) continue;
+        if (view.bottom() <= line.y) break;
+        if (!c.isVisible(line)) continue;
         const e = try p.entryOn(piece.entry, piece.occurrence) orelse continue;
         const r = p.rectOf(piece);
         // It is faint where it was before, as in the other kinds.
