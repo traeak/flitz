@@ -19,6 +19,7 @@ test {
     _ = @import("tests/fonts.zig");
     _ = @import("tests/curve.zig");
     _ = @import("tests/gradient.zig");
+    _ = @import("tests/graph_view.zig");
     _ = @import("tests/hex_view.zig");
     _ = @import("tests/icon_view.zig");
     _ = @import("tests/images.zig");

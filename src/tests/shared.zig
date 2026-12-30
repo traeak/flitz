@@ -258,6 +258,8 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     try sizes.setSource(.{ .context = g, .vtable = &.{ .item = halfOf, .count = twoIn, .child = childOf } }, 1);
     const shades: *flitz.GradientInput = try .create(g, .{}, "Colors:");
     const spot: *flitz.PointInput = try .create(g, .{}, "");
+    const graph: *flitz.GraphView = try .create(g, .{}, "");
+    graph.setSource(.{ .context = g, .vtable = &.{ .count = two, .node = nodeOf, .linkCount = one, .link = linkBetween } });
     const curve: *flitz.CurveInput = try .create(g, .{}, "");
     const belongs: *flitz.Label = try .create(g, "Belongs to it", &check.widget);
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
@@ -295,6 +297,7 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(sizes),
         fixed(shades),
         fixed(spot),
+        fixed(graph),
         fixed(curve),
         fixed(leads),
         fixed(help),
@@ -368,6 +371,20 @@ fn twoIn(_: *anyopaque, i: usize) usize {
 }
 fn childOf(_: *anyopaque, i: usize, n: usize) usize {
     return 2 * i + n;
+}
+
+/// For a GraphView: two nodes with a link between them.
+fn two(_: *anyopaque) usize {
+    return 2;
+}
+fn one(_: *anyopaque) usize {
+    return 1;
+}
+fn nodeOf(_: *anyopaque, i: usize) flitz.Widget.Error!flitz.GraphView.Node {
+    return .{ .name = "A node", .x = @intCast(10 + 120 * i), .y = 10, .inputs = &.{"in"}, .outputs = &.{"out"} };
+}
+fn linkBetween(_: *anyopaque, _: usize) flitz.GraphView.Link {
+    return .{ .from = 0, .to = 1 };
 }
 
 pub fn currentLabel(b: *flitz.Browser) ![]const u8 {

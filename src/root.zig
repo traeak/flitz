@@ -87,6 +87,8 @@ pub const Meter = @import("Meter.zig");
 pub const TreeMap = @import("TreeMap.zig");
 /// For colors that run into each other.
 pub const GradientInput = @import("GradientInput.zig");
+/// Boxes that are connected with lines.
+pub const GraphView = @import("GraphView.zig");
 /// A point that sets two numbers.
 pub const PointInput = @import("PointInput.zig");
 /// A curve through points that can be moved.

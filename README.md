@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -1377,6 +1377,40 @@ fn child(context: *anyopaque, i: usize, n: usize) usize { ... } // The number of
 
 See examples/sizes.zig, which shows any directory.
 
+## Boxes with lines between them
+
+A `GraphView` has boxes with inputs and outputs that the user connects, such as filters that work on a picture one after the other.
+FLTK 2 has nothing like it. The program keeps the nodes and links, and tells about them by number:
+
+```zig
+const view: *flitz.GraphView = try .create(&window.group, .{}, "");
+view.setSource(.{ .context = &graph, .vtable = &.{
+    .count = count, .node = node, .linkCount = linkCount, .link = link,
+    .move = move, .allows = allows, .connect = connect, .disconnect = disconnect, .remove = remove, // What the user may do.
+} });
+
+fn node(context: *anyopaque, i: usize) error{OutOfMemory}!flitz.GraphView.Node { // Its place, and what it has at both sides.
+    return .{ .name = "Blur", .x = 20, .y = 40, .inputs = &.{ "picture", "radius" }, .outputs = &.{"picture"} };
+}
+fn link(context: *anyopaque, i: usize) flitz.GraphView.Link { ... } // .{ .from = 0, .output = 0, .to = 2, .input = 1 }
+fn allows(context: *anyopaque, new: flitz.GraphView.Link) bool { ... } // Such as no circles.
+```
+
+- The user drags from an output to an input or the other way. The link of an input can be dragged to another one, or away from it,
+  which removes it. The escape key undoes what the mouse does until the button is released.
+- The background moves everything, and so does the middle button anywhere. At the edge of the view dragging goes on by itself.
+- After a callback `reason` tells what the user has done, and `selected` is a node, a link or null. A node calls back when it has been
+  moved, and `move` is called all the time.
+- Call `itemsChanged` if the program changes something. What the functions above do needs no call.
+- Places are pixels for text of the normal size. With larger text the nodes are farther apart.
+- With the keyboard: the arrow keys select the next node in that direction, with ctrl they move it, and delete removes what is
+  selected. Connecting needs the mouse.
+- Names of nodes and of what is at their sides are asked for again when they are drawn, and only of those in view. If they get longer
+  call `itemsChanged`.
+- It is not mirrored in programs that are read from right to left, as the places are those of the program.
+
+See examples/graph.zig, which calculates.
+
 ## Comparing texts
 
 `DiffView` shows two texts beside each other, such as a file before and after a change. Lines that belong together are at the same
@@ -1985,7 +2019,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
   WizardGroup, StepBar, PageBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, TreeMap, GpuView, ProgressBar, Meter, Rating, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, TreeMap, GraphView, GpuView, ProgressBar, Meter, Rating, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
