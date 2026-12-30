@@ -38,6 +38,157 @@ fn calendarCell(k: *const flitz.Calendar, column: i32, row: i32) [2]i32 {
     return .{ w.rect.x + r.x + @divTrunc(r.w * (2 * column + 1), 2 * columns), w.rect.y + r.y + @divTrunc(r.h * (2 * row + 1), 16) };
 }
 
+test "dropping something on a day of a calendar" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(0, 0, "test");
+    defer window.destroy();
+    const field: *flitz.Input = try .create(&window.group, .{}, "");
+    try field.setText("word");
+    const k: *flitz.Calendar = try .create(&window.group, .{}, "");
+    k.today = day(2026, 12, 24);
+    k.widget.setCallback(countCall, null);
+    k.setDate(day(2026, 12, 24));
+    try window.group.setLayout(flitz.layout.column(&.{ fixed(field), fixed(k) }), .{});
+    const delay = flitz.Calendar.turn_delay;
+    defer flitz.Calendar.turn_delay = delay;
+    flitz.Calendar.turn_delay = 0.15;
+    const Place = struct {
+        last: ?flitz.Date = null,
+        destroys: bool = false,
+
+        fn accepts(_: ?*anyopaque, _: *flitz.Calendar, d: ?flitz.Date) bool {
+            // Not on a Sunday.
+            const wanted = d orelse return true;
+            return wanted.weekday() != .sunday;
+        }
+        fn acceptsDays(_: ?*anyopaque, _: *flitz.Calendar, d: ?flitz.Date) bool {
+            return d != null;
+        }
+        fn receive(context: ?*anyopaque, c: *flitz.Calendar, d: flitz.Date) app.Error!void {
+            const p: *@This() = @ptrCast(@alignCast(context.?));
+            p.last = d;
+            expectText("word", app.current.text) catch unreachable;
+            if (p.destroys) c.widget.destroy();
+        }
+        fn wait(c: *const flitz.Calendar, seconds: f64) !bool {
+            const old = c.page.month;
+            const end = app.now() + @as(i96, @intFromFloat(seconds * std.time.ns_per_s));
+            while (app.now() < end) {
+                try app.wait(0.02);
+                if (c.page.month != old) return true;
+            }
+            return false;
+        }
+    };
+    var place: Place = .{};
+    shared.calls = 0;
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    const from = [2]i32{ field.widget.rect.x + 8, field.widget.rect.centerY() };
+    const again = struct {
+        fn hold(f: *flitz.Input, x: *Setup, w: *flitz.Window, a: [2]i32, b: [2]i32) !void {
+            _ = f.widget.takeFocus();
+            f.select(0, 4);
+            try holdTo(x, w, a, b);
+            try app.check();
+        }
+    }.hold;
+    // Without "receiving" nothing can be dropped.
+    const friday = calendarCell(k, 4, 5);
+    try again(field, &s, window, from, friday);
+    try expectEqual(null, k.landing);
+    try mouse(&s, window, friday[0], friday[1], false);
+    k.receiving = .{ .context = &place, .accepts = Place.accepts, .receive = Place.receive };
+    // The day is marked, but not chosen.
+    const r = k.widget.rect;
+    const inside = k.widget.style.get(.box).inset(k.widget.flags, .sized(r.w, r.h));
+    const cell_width = @divFloor(inside.w, 7);
+    const corner = [2]u32{ @intCast(r.x + inside.x + @divTrunc(inside.w - 7 * cell_width, 2) + 4 * cell_width), @intCast(friday[1]) };
+    const plain = window.surface.at(corner[0], corner[1]);
+    try again(field, &s, window, from, friday);
+    try expectEqual(day(2026, 12, 25), k.landing.?);
+    try expect(window.surface.at(corner[0], corner[1]) != plain);
+    // Also on the day of today, and one of another month. A Sunday, the names of the days and the title take nothing.
+    for ([_][2]i32{ .{ 3, 5 }, .{ 0, 2 }, .{ 6, 5 }, .{ 2, 1 }, .{ 3, 0 } }, [_]?flitz.Date{ day(2026, 12, 24), day(2026, 11, 30), null, null, null }) |cell, wanted| {
+        const p = calendarCell(k, cell[0], cell[1]);
+        try moveTo(&s, window, p[0], p[1]);
+        try expectEqual(wanted, k.landing);
+    }
+    try app.check();
+    try expectEqual(plain, window.surface.at(corner[0], corner[1]));
+    // Held on an arrow the page turns, but not at once, and then again.
+    const next = calendarCell(k, 5, 0);
+    try moveTo(&s, window, next[0], next[1]);
+    try expectEqual(null, k.landing);
+    try expect(!try Place.wait(k, 0.05));
+    try expect(try Place.wait(k, 2));
+    try expect(!try Place.wait(k, 0.05));
+    try expect(try Place.wait(k, 2));
+    try expectEqual(2, k.page.month);
+    // On another arrow it begins anew, and beside them it stops.
+    const back = calendarCell(k, 1, 0);
+    try moveTo(&s, window, back[0], back[1]);
+    try expect(!try Place.wait(k, 0.05));
+    try expect(try Place.wait(k, 2));
+    try expectEqual(1, k.page.month);
+    // The first of January is a Friday.
+    const first = calendarCell(k, 4, 2);
+    // It has to be held all the time.
+    try moveTo(&s, window, first[0], first[1]);
+    flitz.Calendar.turn_delay = 0.5;
+    try moveTo(&s, window, back[0], back[1]);
+    try expect(!try Place.wait(k, 0.3));
+    try moveTo(&s, window, first[0], first[1]);
+    try moveTo(&s, window, back[0], back[1]);
+    try expect(!try Place.wait(k, 0.3));
+    flitz.Calendar.turn_delay = 0.15;
+    try moveTo(&s, window, first[0], first[1]);
+    try expect(!try Place.wait(k, 0.3));
+    try mouse(&s, window, first[0], first[1], false);
+    try expectEqual(day(2027, 1, 1), place.last.?);
+    try expectEqual(null, k.landing);
+    // What is chosen stays that, and there is no callback.
+    try expectEqual(day(2026, 12, 24), k.date.?);
+    try expectEqual(0, shared.calls);
+    // Nothing happens on an arrow, nor after the escape key.
+    place.last = null;
+    try again(field, &s, window, from, next);
+    try mouse(&s, window, next[0], next[1], false);
+    try expect(!try Place.wait(k, 0.3));
+    try again(field, &s, window, from, next);
+    try press(&s, window, .escape, "");
+    try expect(!try Place.wait(k, 0.3));
+    try mouse(&s, window, next[0], next[1], false);
+    try expectEqual(null, place.last);
+    // The arrows are only for what can be dropped.
+    k.receiving.?.accepts = struct {
+        fn never(_: ?*anyopaque, _: *flitz.Calendar, _: ?flitz.Date) bool {
+            return false;
+        }
+    }.never;
+    try again(field, &s, window, from, next);
+    try expect(!try Place.wait(k, 0.3));
+    try moveTo(&s, window, first[0], first[1]);
+    try expectEqual(null, k.landing);
+    try mouse(&s, window, first[0], first[1], false);
+    try expectEqual(null, place.last);
+    // Days beyond the limits are not asked for.
+    k.receiving.?.accepts = Place.acceptsDays;
+    k.limits.maximum = day(2026, 12, 31);
+    try again(field, &s, window, from, first);
+    try expectEqual(null, k.landing);
+    try mouse(&s, window, first[0], first[1], false);
+    k.limits = .{};
+    // It may go away then.
+    place.destroys = true;
+    try again(field, &s, window, from, first);
+    try mouse(&s, window, first[0], first[1], false);
+    try expectEqual(day(2027, 1, 1), place.last.?);
+}
+
 test "choosing a day in a calendar" {
     var s: Setup = undefined;
     try s.start();

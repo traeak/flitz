@@ -58,6 +58,19 @@ pub const Limits = struct {
     }
 };
 
+/// For what the user drags here from other widgets and programs, onto one of the days. That day is marked meanwhile, and holding it on an
+/// arrow turns the page.
+pub const Receiving = struct {
+    context: ?*anyopaque = null,
+    /// It was dropped on this day, see app.current.dragged_from and app.current.text. May destroy the calendar.
+    receive: *const fn (?*anyopaque, *Calendar, Date) app.Error!void,
+    /// If it can be, for a day within the limits. Null is for an arrow: if there can be such a day in other months. Must not change anything.
+    accepts: *const fn (?*anyopaque, *Calendar, ?Date) bool,
+};
+
+/// How long the user has to hold something on an arrow before the page turns, and then for each further one. In seconds.
+pub var turn_delay: f64 = 0.8;
+
 const Page = struct {
     year: u16,
     month: u8,
@@ -95,6 +108,11 @@ held: Held = .nothing,
 /// Where the period would end with a click here.
 hover: ?Date = null,
 popup: ?*Popup = null,
+receiving: ?Receiving = null,
+/// Where something would be dropped.
+landing: ?Date = null,
+/// What the arrow below that does. While it is not 0 there is a timeout.
+turns: i32 = 0,
 
 const State = struct { date: ?Date = null, other: ?Date = null, awaits_end: bool = false };
 
@@ -340,6 +358,36 @@ fn change(k: *Calendar, wanted: Date, other: Date, held: bool) void {
     w.flags.changed = true;
 }
 
+/// Something is dragged over it. False if it cannot be dropped, except on an arrow.
+fn offer(k: *Calendar) Error!bool {
+    const r = k.receiving orelse return false;
+    var day: ?Date = null;
+    var turns: i32 = 0;
+    switch (k.partAtMouse()) {
+        .day => |d| if (k.limits.allows(d) and r.accepts(r.context, k, d)) {
+            day = d;
+        },
+        .months => |n| if (r.accepts(r.context, k, null)) {
+            turns = n;
+        },
+        .title, .nothing => {},
+    }
+    try k.setLanding(day, turns);
+    return day != null or turns != 0;
+}
+
+fn setLanding(k: *Calendar, day: ?Date, turns: i32) Error!void {
+    const w = &k.widget;
+    if (!std.meta.eql(k.landing, day)) w.redraw();
+    k.landing = day;
+    if (k.turns == turns) return;
+    if (k.turns != 0) w.removeTimeout();
+    k.turns = 0;
+    if (turns == 0) return;
+    try w.addTimeout(turn_delay);
+    k.turns = turns;
+}
+
 fn wheel(k: *Calendar) bool {
     const by = if (app.current.dy != 0) app.current.dy else app.current.dx;
     if (by == 0) return false;
@@ -416,6 +464,28 @@ fn handleOwn(k: *Calendar, e: Event) bool {
         .leave => {
             k.setHover(null);
             return Widget.handleDefault(w, e);
+        },
+        .dnd_drag => return k.offer() catch |err| {
+            app.fail(err);
+            return false;
+        },
+        .dnd_leave => k.setLanding(null, 0) catch unreachable,
+        .dnd_drop => {
+            const d = k.landing orelse {
+                k.setLanding(null, 0) catch unreachable;
+                return false;
+            };
+            k.setLanding(null, 0) catch unreachable;
+            const r = k.receiving orelse return false;
+            r.receive(r.context, k, d) catch |err| app.fail(err);
+        },
+        .timeout => {
+            if (k.turns == 0) return true;
+            k.turnPage(k.turns);
+            w.repeatTimeout(turn_delay) catch |err| {
+                k.turns = 0;
+                app.fail(err);
+            };
         },
         .focus, .unfocus => w.redraw(),
         else => return Widget.handleDefault(w, e),
@@ -516,6 +586,7 @@ fn drawGrid(k: *const Calendar, c: *Canvas, g: *const Grid) Error!void {
             const is_end = is_chosen and (d.eql(chosen.?.first) or d.eql(chosen.?.last));
             const is_offered = if (offered) |p| p.contains(d) else false;
             const is_pale = !std.meta.eql(k.page, Page.of(d)) or !k.limits.allows(d) or flags.inactive_r;
+            const lands = if (k.landing) |l| l.eql(d) else false;
             c.color = if (is_pale) pale else line;
             if (is_chosen or is_offered) {
                 const color = w.style.get(.selection_color);
@@ -527,7 +598,15 @@ fn drawGrid(k: *const Calendar, c: *Canvas, g: *const Grid) Error!void {
                 c.color = if (is_pale and !is_end) ink.lerp(below, 0.5) else ink;
             }
             try kind.draw(c, std.fmt.bufPrint(&buffer, "{d}", .{d.day}) catch unreachable, r, raw);
-            if (d.eql(now)) c.strokeRect(r);
+            if (lands) {
+                // The day that is chosen can be seen below it.
+                const wide = @max(1, w.scaled(2));
+                c.color = if (is_end) line else w.style.get(.selection_color);
+                c.fillRect(.init(r.x, r.y, r.w, wide));
+                c.fillRect(.init(r.x, r.bottom() - wide, r.w, wide));
+                c.fillRect(.init(r.x, r.y, wide, r.h));
+                c.fillRect(.init(r.right() - wide, r.y, wide, r.h));
+            } else if (d.eql(now)) c.strokeRect(r);
         }
     }
 }

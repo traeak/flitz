@@ -496,6 +496,9 @@ if (stay.period()) |p| ...; // p.first, p.last and p.days()
   first click, when it is one day and `awaits_end` is set. The ends are always days that can be chosen, but there may be others
   between them, such as weekends; with `crosses = false` it stops before those.
 - The escape key brings back what was chosen before, while the mouse button is still down.
+- With `receiving` things from other widgets can be dropped on a day, such as an entry of a planner. Its `accepts` says for which days,
+  and the one below the mouse is marked. For an arrow it is asked with null; if that is true, holding something there turns the page after
+  `Calendar.turn_delay` (0.8 seconds), and so on. This does not change what is chosen. See [Drag and drop](#drag-and-drop).
 - `Date.format` is for all fields: 2026-12-24, 24.12.2026 or 12/24/2026. The first one can always be typed, too.
 - `Calendar.first_day`, `month_names` and `day_names` are for other countries and languages. The language of the system is not
   asked. `shows_weeks` adds the numbers of the weeks, by the rules of ISO.
@@ -592,6 +595,8 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
 - With the `dragging` of the planner an entry can be dragged to other widgets, such as a task back to its list. The function in it is called when the
   mouse leaves the planner, and calls `app.startDrag`, or returns false for an entry that stays. If the user comes back with it, it is moved as if it had not
   been outside. Then it is only the sides inside of the planner that show other days, as beside it are the other widgets.
+- `moveToDay` moves an entry to another day as if the user had dragged it there, and shows it: it keeps its time, and `change` is called. The example does
+  this for what is dropped on a day of its small `Calendar`.
 - With `kind = .month` it shows a month instead, with the weeks below each other and every entry as a line. Those that are in several days
   go through all of these. The user drags them to other days, where they keep their time. If a day has more than there is room
   for they are counted, and the tooltip has their names. A click there or on the number of the day calls back with `.day`, so that

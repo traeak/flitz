@@ -8,7 +8,8 @@
 //! opens a form for all of it, F2 changes only the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. Below the calendar are tasks: type a new one,
 //! check those that are done, and change all else with the button behind them. Those with a date are in the planner, too, with a box to check
 //! and the same form after a double click, and can be dragged like the appointments. A task can also be dragged from
-//! the list into the planner, such as to give it a date, and back, which takes the date away. It reads and writes the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
+//! the list into the planner, such as to give it a date, and back, which takes the date away.
+//! Appointments and tasks can be dropped on a day of the small calendar, too, where the arrows lead to other months. It reads and writes the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
 //! a minute, and says it again five minutes later if the user wants that.
 
 const std = @import("std");
@@ -206,6 +207,7 @@ const Plan = struct {
         // It would still not be shown in the planner.
         if (task.state == .canceled) return false;
         p.carried = p.keyOf(p.list.items.len + i);
+        p.carried_day = null;
         // Other widgets and programs get the name.
         try app.startDrag(&list.group.widget, if (task.name.len == 0) "Task" else task.name);
         return true;
@@ -215,19 +217,32 @@ const Plan = struct {
         if (app.current.dragged_from != &p.task_list.group.widget) return null;
         return p.find(p.carried orelse return null);
     }
-    /// Out of the planner, such as back to the list. Only tasks, as appointments always have a date.
+    /// Out of the planner, such as back to the list or to a day in the calendar.
     fn startDragOut(context: *anyopaque, planner: *Planner) app.Error!bool {
         const p = from(context);
         const i = planner.current orelse return false;
-        const todo = p.todoAt(i) orelse return false;
         p.carried = p.keyOf(i);
         p.carried_day = planner.occurrence;
-        try app.startDrag(&planner.group.widget, if (todo.task.name.len == 0) "Task" else todo.task.name);
+        const name = (try entry(p, i)).name;
+        try app.startDrag(&planner.group.widget, if (name.len == 0) "Appointment" else name);
         return true;
     }
+    /// Any day will do.
+    fn acceptsOnDay(context: ?*anyopaque, _: *flitz.Calendar, _: ?Date) bool {
+        const p = from(context.?);
+        const source = app.current.dragged_from orelse return false;
+        return p.carried != null and (source == &p.planner.group.widget or source == &p.task_list.group.widget);
+    }
+    fn dropOnDay(context: ?*anyopaque, _: *flitz.Calendar, day: Date) app.Error!void {
+        const p = from(context.?);
+        const i = p.find(p.carried orelse return) orelse return;
+        try p.planner.moveToDay(i, p.carried_day, day);
+    }
+    /// Appointments always have a date.
     fn acceptsTask(context: ?*anyopaque, _: *flitz.Widget) bool {
         const p = from(context.?);
-        return app.current.dragged_from == &p.planner.group.widget and p.carried != null;
+        const carried = p.carried orelse return false;
+        return app.current.dragged_from == &p.planner.group.widget and carried.is_task;
     }
     /// It has no date any more.
     fn dropTask(context: ?*anyopaque, _: *flitz.Widget) app.Error!void {
@@ -803,6 +818,7 @@ pub fn main(process: std.process.Init) !void {
     plan.task_list.rows = 6;
     plan.task_list.dragging = .{ .context = &plan, .start = Plan.startDrag };
     plan.task_list.group.widget.dropping = .{ .context = &plan, .accepts = Plan.acceptsTask, .drop = Plan.dropTask };
+    plan.calendar.receiving = .{ .context = &plan, .accepts = Plan.acceptsOnDay, .receive = Plan.dropOnDay };
     plan.planner.dragging = .{ .context = &plan, .start = Plan.startDragOut };
     plan.task_list.group.widget.setCallback(Plan.listChosen, &plan);
     plan.new_task.widget.tooltip = "Type a new task, and press enter.";

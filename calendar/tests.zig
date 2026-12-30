@@ -615,6 +615,67 @@ test "dragging out of a planner" {
     try expectEqual(1, taken.count);
 }
 
+test "moving an entry of a planner to a day" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    try x.put(22, "22:00", 23, "01:30", "Call");
+    // It keeps its time, and is shown there.
+    try p.moveToDay(0, null, day(2027, 2, 10));
+    const february: calendar.Moment = .{ .date = day(2027, 2, 10), .time = timeOf("22:00") };
+    try x.expectTimes(0, february, .{ .date = day(2027, 2, 11), .time = timeOf("01:30") });
+    try x.expectReasons(&.{.changed});
+    try expectEqual(0, p.current);
+    try expect(p.shownDays().contains(day(2027, 2, 10)));
+    // It is there already.
+    try p.moveToDay(0, null, day(2027, 2, 10));
+    try x.expectReasons(&.{});
+    // The program may refuse it, and one that cannot be changed stays.
+    for (0..3) |i| {
+        x.refuses = i == 0;
+        x.list.items[0].read_only = i == 1;
+        if (i == 2) p.setSource(.{ .context = &x, .vtable = &PlannerTest.fixed_ones });
+        try p.moveToDay(0, null, day(2026, 12, 24));
+        try expectEqual(february, x.list.items[0].start);
+        try x.expectReasons(&.{});
+    }
+    x.refuses = false;
+    x.list.items[0].read_only = false;
+    p.setSource(.{ .context = &x, .vtable = &PlannerTest.all });
+    // A task without a date is due on that day, also if its hidden entry has the same one.
+    x.list.clearRetainingCapacity();
+    try x.list.append(testing.allocator, .{ .start = momentOf(1, "00:00"), .end = momentOf(1, "00:00"), .all_day = true, .check = false, .hidden = true });
+    p.entriesChanged();
+    x.list.items[0].name = "Thing";
+    try p.moveToDay(0, null, day(2026, 12, 1));
+    try x.expectReasons(&.{.changed});
+    try expect(x.list.items[0].all_day);
+    try x.expectTimes(0, momentOf(1, "00:00"), momentOf(2, "00:00"));
+    // Of one that repeats it is this one, or the first one, whatever the current one is.
+    x.list.clearRetainingCapacity();
+    try x.put(21, "09:00", 21, "10:00", "each day");
+    x.list.items[0].repeat = .{ .every = .day };
+    try x.put(21, "12:00", 21, "13:00", "other");
+    p.setCurrent(1);
+    try p.moveToDay(0, day(2026, 12, 23), day(2026, 12, 25));
+    try expectEqual(day(2026, 12, 23), x.told_day);
+    try x.expectTimes(0, momentOf(23, "09:00"), momentOf(23, "10:00"));
+    try expectEqual(day(2026, 12, 25), p.occurrence);
+    try p.moveToDay(0, null, day(2026, 12, 22));
+    try expectEqual(day(2026, 12, 23), x.told_day);
+    try x.expectTimes(0, momentOf(22, "09:00"), momentOf(22, "10:00"));
+    // The day is that in the planner, and the program hears that of the entry.
+    const tokyo = calendar.Zone.fromRule("Asia/Tokyo", "JST-9").?;
+    p.zone = &calendar.Zone.utc;
+    x.list.clearRetainingCapacity();
+    try x.put(24, "03:00", 24, "04:00", "there");
+    x.list.items[0].zone = &tokyo;
+    p.entriesChanged();
+    try p.moveToDay(0, null, day(2026, 12, 25));
+    try x.expectTimes(0, momentOf(26, "03:00"), momentOf(26, "04:00"));
+}
+
 test "what cannot be dragged from a list into a planner" {
     var t: DragTest = undefined;
     try t.begin();

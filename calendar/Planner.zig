@@ -548,6 +548,19 @@ fn tell(p: *Planner, reason: Reason) void {
 }
 
 /// The same.
+/// As if the user had dragged this entry to another day, such as after it was dropped on a Calendar. It keeps its time, and one without a date is for
+/// the whole day. Calls "change" and shows the entry. With a repeat the occurrence is the one that is moved, and null is the first one. This calls back,
+/// so do nothing after it if that may destroy the planner.
+pub fn moveToDay(p: *Planner, entry: usize, occurrence: ?Date, day: Date) Error!void {
+    if (!try p.canChange(entry)) return;
+    const own = (try p.entryAt(entry)).?;
+    const which = if (own.repeat != null) occurrence orelse own.start.date else null;
+    const old: Span = .of((try p.entryOn(entry, which)).?);
+    const by = @as(i64, day.number()) * Time.day - dayOf(old.start);
+    if (by == 0 and !own.hidden) return;
+    try p.changeTo(entry, which, .{ .start = old.start + by, .end = old.end + by, .all_day = old.all_day });
+}
+
 fn add(p: *Planner, span: Span) Error!void {
     const s = p.source orelse return;
     const call = s.vtable.add orelse return;
