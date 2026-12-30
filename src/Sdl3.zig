@@ -568,10 +568,11 @@ fn checkRect(b: *Sdl3, s: *Shown) void {
         r.h = units.lengthBack(h);
     }
     if (r.eql(s.rect)) return;
+    const has_moved = r.x != s.rect.x or r.y != s.rect.y;
     s.rect = r;
     const window = s.window;
-    // Its place was relative to the old one.
-    if (b.grabbed and s.kind == .normal) app.dispatch(window, .grab_lost);
+    // The place of the menu was relative to the old one. It stays if only the size changes, such as to make room for a message.
+    if (b.grabbed and s.kind == .normal and has_moved) app.dispatch(window, .grab_lost);
     app.dispatch(window, .{ .rect = r });
 }
 
