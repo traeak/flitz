@@ -83,6 +83,12 @@ pub const walk = @import("walk.zig");
 pub const ProgressBar = @import("ProgressBar.zig");
 /// For numbers that go up and down, with colored ranges.
 pub const Meter = @import("Meter.zig");
+/// Two texts beside each other, and how they differ.
+pub const DiffView = @import("DiffView.zig");
+/// Finds out how two texts differ.
+pub const diff = @import("diff.zig");
+/// The numbers of pages.
+pub const PageBar = @import("PageBar.zig");
 /// Stars, for how good something is.
 pub const Rating = @import("Rating.zig");
 pub const ValueInput = @import("ValueInput.zig");
@@ -173,6 +179,7 @@ test {
     @import("std").testing.refAllDecls(@This());
     _ = @import("color.zig");
     _ = @import("fonts.zig");
+    _ = @import("diff.zig");
     _ = @import("digits.zig");
     _ = @import("html.zig");
     _ = @import("line_break.zig");

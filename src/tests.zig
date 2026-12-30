@@ -11,6 +11,7 @@ test {
     _ = @import("tests/browsers.zig");
     _ = @import("tests/dates.zig");
     _ = @import("tests/dialogs.zig");
+    _ = @import("tests/diff_view.zig");
     _ = @import("tests/drag.zig");
     _ = @import("tests/drawing.zig");
     _ = @import("tests/fields.zig");
@@ -24,6 +25,7 @@ test {
     _ = @import("tests/menus.zig");
     _ = @import("tests/moving_rows.zig");
     _ = @import("tests/numbers.zig");
+    _ = @import("tests/page_bar.zig");
     _ = @import("tests/pages.zig");
     _ = @import("tests/picture_view.zig");
     _ = @import("tests/rating.zig");

@@ -21,6 +21,7 @@ const ScrollArea = @import("ScrollArea.zig");
 const Scrollbar = @import("Scrollbar.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
+const plain_text = @import("plain_text.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const LogView = @This();
 
@@ -31,8 +32,6 @@ pub var default_style: Style = .{ .parent = &Style.default, .text_font = .courie
 /// More bytes than this are not copied.
 pub var max_copied: usize = 16 << 20;
 
-/// So many bytes of a line are shown. All of it is copied.
-const longest = 4096;
 /// Pixels are counted with 31 bits, and there has to be some room for sums.
 const highest = 1 << 30;
 
@@ -397,31 +396,9 @@ fn measureSeen(v: *LogView) Error!bool {
     return old < v.widest;
 }
 
-/// With spaces for tabs, and without other control characters. Valid until the next one.
+/// Valid until the next one.
 fn shownText(v: *LogView, text: []const u8) Error![]const u8 {
-    const out = &v.buffer;
-    out.clearRetainingCapacity();
-    var column: usize = 0;
-    var i: usize = 0;
-    while (i < text.len) {
-        if (longest <= out.items.len) {
-            try out.appendSlice(app.gpa, "\u{2026}");
-            break;
-        }
-        const c = text[i];
-        var n: usize = std.unicode.utf8ByteSequenceLength(c) catch 1;
-        if (text.len - i < n or !std.unicode.utf8ValidateSlice(text[i..][0..n])) n = 1;
-        if (c == '\t') {
-            const spaces = 8 - column % 8;
-            try out.appendNTimes(app.gpa, ' ', spaces);
-            column += spaces;
-        } else if (!std.ascii.isControl(c)) {
-            try out.appendSlice(app.gpa, text[i..][0..n]);
-            column += 1;
-        }
-        i += n;
-    }
-    return out.items;
+    return plain_text.shown(app.gpa, &v.buffer, text);
 }
 
 /// The one there, or the nearest one that is in view.

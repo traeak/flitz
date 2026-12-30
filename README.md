@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -409,6 +409,20 @@ level.setValue(-20);
 - Like a ProgressBar it is not mirrored in programs that are read from right to left.
 
 FLTK 2 has none of this. See examples/meters.zig.
+
+`PageBar` has numbers for pages, such as those of a long list of results: 1 … 4 5 6 … 20.
+
+```zig
+const numbers: *flitz.PageBar = try .create(&window.group, .{}, "Page:");
+numbers.setPages(20);
+numbers.widget.setCallback(show, null); // Uses numbers.value, which is 0 for the first one.
+```
+
+- It shows as many numbers as there is room for, and with five or more always the first and the last. A click on "…" goes to the
+  middle of what is left out there.
+- The arrow keys go to the next page, page up and page down ten further, and home and end to the first and last one.
+
+FLTK 2 has no such thing. See examples/compare.zig.
 
 `Rating` is a row of stars, for how good something is:
 
@@ -1294,6 +1308,31 @@ try log.addLine(.{ .text = "The disk is nearly full", .color = .red });
 
 See examples/log.zig, which also shows any text file.
 
+## Comparing texts
+
+`DiffView` shows two texts beside each other, such as a file before and after a change. Lines that belong together are at the same
+height, and what differs has a color and a sign. If only a part of a line was changed that part is stronger. FLTK 2 has nothing
+like it.
+
+```zig
+const view: *flitz.DiffView = try .create(&window.group, .{}, "");
+try view.setTexts(before, after); // Copies them.
+```
+
+- N and P, or Ctrl with the down and up keys, go to the next difference and the one before. `next`, `previous`, `goTo` and
+  `current` do that for the program, and `parts` are all of them.
+- `setContext(3)` only leaves three equal lines around each difference. The others become one row, which a click or the enter key
+  opens.
+- The user selects lines on one side, and Ctrl+C copies them. F6 goes to the other side.
+- `old_color` and `new_color` can be changed.
+- It is only for looking; the texts cannot be edited.
+- Lines are compared as they are, so another space makes a difference, but "\r\n" at the end is the same as "\n".
+
+`flitz.diff.compare` does the same for the lines of a program, without a widget. It finds the shortest list of changes, unless there
+are more than about two thousand in one piece; then it takes a good one.
+
+See examples/compare.zig, which compares any two files.
+
 ## Windows
 
 `window.setState` makes a window minimized, maximized, fullscreen or normal again, and
@@ -1875,9 +1914,9 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 ## Not there yet
 
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
-  WizardGroup, StepBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
+  WizardGroup, StepBar, PageBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, GpuView, ProgressBar, Meter, Rating, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, GpuView, ProgressBar, Meter, Rating, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are

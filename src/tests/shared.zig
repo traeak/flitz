@@ -248,6 +248,12 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     for ([_][]const u8{ "One line", "Another line", "And one\twith a tab", "The last one" }) |text| try log.addLine(.{ .text = text });
     const stars: *flitz.Rating = try .create(g, .{}, "Stars:");
     stars.setValue(3.5);
+    const texts: *flitz.DiffView = try .create(g, .{}, "");
+    texts.wanted_rows = 3;
+    try texts.setTexts("Both\nThe old one\n", "Both\nThe new one\nAnd one more\n");
+    const numbers_of_pages: *flitz.PageBar = try .create(g, .{}, "Pages:");
+    numbers_of_pages.setPages(20);
+    numbers_of_pages.setValue(9);
     const belongs: *flitz.Label = try .create(g, "Belongs to it", &check.widget);
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
     const cells = [_]flitz.layout.Cell{
@@ -279,6 +285,8 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(upright_steps),
         fixed(log),
         fixed(stars),
+        fixed(texts),
+        fixed(numbers_of_pages),
         fixed(leads),
         fixed(help),
         fixed(digits),
