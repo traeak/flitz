@@ -9,7 +9,7 @@
 //! check those that are done, and change all else with the button behind them. Those with a date are in the planner, too, with a box to check
 //! and the same form after a double click, and can be dragged like the appointments. A task can also be dragged from
 //! the list into the planner, such as to give it a date, and back, which takes the date away.
-//! Appointments and tasks can be dropped on a day of the small calendar, too, also from an agenda, where the arrows lead to other months. It reads and writes the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
+//! Appointments and tasks can be dropped on a day of the small calendar, too, where the arrows lead to other months. It reads and writes the calendar files (.ics) of other programs. Shortly before something begins a bar at the top says so, for the first time after less than
 //! a minute, and says it again five minutes later if the user wants that.
 
 const std = @import("std");

@@ -615,7 +615,7 @@ test "dragging out of a planner" {
     try expectEqual(1, taken.count);
 }
 
-test "dragging out of an agenda" {
+test "dragging in an agenda" {
     var t: DragTest = undefined;
     try t.begin();
     const x = &t.x;
@@ -627,7 +627,7 @@ test "dragging out of an agenda" {
     try x.put(22, "10:00", 22, "11:00", "each day");
     x.list.items[0].repeat = .{ .every = .day, .times = 3 };
     try x.put(23, "22:00", 24, "02:00", "night");
-    try x.list.append(testing.allocator, .{ .start = momentOf(25, "00:00"), .end = momentOf(26, "00:00"), .name = "task", .all_day = true, .check = false });
+    try x.list.append(testing.allocator, .{ .start = momentOf(26, "00:00"), .end = momentOf(27, "00:00"), .name = "task", .all_day = true, .check = false });
     p.kind = .agenda;
     p.showDay(day(2026, 12, 22));
     p.entriesChanged();
@@ -636,73 +636,149 @@ test "dragging out of an agenda" {
         fn of(r: flitz.Rectangle) [2]i32 {
             return .{ r.centerX(), r.centerY() };
         }
-    }.of;
+        fn ofDay(planner: *const calendar.Planner, entry: usize, up: i32) [2]i32 {
+            const r = planner.entryRect(entry).?;
+            return .{ r.centerX(), r.centerY() - up * planner.sizes.row };
+        }
+    };
     const outside = [2]i32{ 850, 200 };
-    const second = middle(p.occurrenceRect(0, day(2026, 12, 23)).?);
-    const task = middle(p.entryRect(2).?);
-    // Without "dragging" nothing happens.
-    try x.drag(second, outside);
-    try expectEqual(0, taken.asked);
-    try x.expectReasons(&.{.selected});
-    p.dragging = .{ .context = &taken, .start = Taken.start };
-    // It begins at once, but nothing can be dropped in the agenda itself.
-    try holdTo(&x.s, window, second, task);
-    try expectEqual(1, taken.started);
-    try expectEqual(0, p.current);
-    try expectEqual(day(2026, 12, 23), p.occurrence);
+    const below = [2]i32{ 300, 390 };
+    // The lines are: 22, each day, 23, each day, night, 24, night, each day, 26, task.
+    try expectEqual(10, p.rows);
+    // Onto an entry, where it keeps its time. The day has a frame, and it is faint where it was.
+    const night = middle.ofDay(p, 1, 0);
+    const task = middle.ofDay(p, 2, 0);
+    const name = p.entryRect(1).?;
+    const words: flitz.Rectangle = .init(p.sizes.side, name.y + 2, 60, name.h - 4);
+    const edge = [2]u32{ @intCast(p.area.view.right() - 1), @intCast(task[1]) };
+    const plain = window.surface.at(edge[0], edge[1]);
+    // The upper edge of the name of the day.
+    const upper = [2]u32{ @intCast(task[0]), @intCast(p.entryRect(2).?.y - p.sizes.row) };
+    const plain_name = window.surface.at(upper[0], upper[1]);
+    const before = brightness(window, words);
+    try holdTo(&x.s, window, night, task);
+    try app.check();
+    try expectEqual(momentOf(26, "22:00").number(), p.offered.?.start);
+    try expect(window.surface.at(edge[0], edge[1]) != plain);
+    try expectEqual(window.surface.at(edge[0], edge[1]), window.surface.at(upper[0], upper[1]));
+    try expect(before < brightness(window, words));
+    // Below the last day there is no place.
+    try moveTo(&x.s, window, below[0], below[1]);
     try expectEqual(null, p.offered);
-    try mouse(&x.s, window, task[0], task[1], false);
-    try expectEqual(0, taken.count);
-    // Outside it can, also after it was back.
-    try holdTo(&x.s, window, second, outside);
-    try moveTo(&x.s, window, task[0], task[1]);
-    try expectEqual(null, p.offered);
-    try moveTo(&x.s, window, outside[0], outside[1]);
-    try mouse(&x.s, window, outside[0], outside[1], false);
-    try expectEqual(1, taken.count);
-    try expectEqual(2, taken.started);
-    // The escape key ends it.
-    try holdTo(&x.s, window, task, outside);
-    try press(&x.s, window, .escape, "");
-    try mouse(&x.s, window, outside[0], outside[1], false);
-    try expectEqual(1, taken.count);
-    try expectEqual(3, taken.started);
-    try expectEqual(2, p.current);
-    try x.expectReasons(&.{.selected});
-    // The box of a task and the name of a day are for clicks.
-    const names = p.entryRect(2).?;
-    for ([_][2]i32{ middle((try p.checkRect(2)).?), .{ names.centerX(), names.y - @divTrunc(p.sizes.row, 2) } }) |from| {
-        try x.drag(from, outside);
-        try expectEqual(3, taken.started);
-    }
-    try expectEqual(false, x.list.items[2].check);
-    // The program is asked once if it keeps it there, and the next click is an ordinary one.
-    taken.starts = false;
-    try holdTo(&x.s, window, second, task);
-    try moveTo(&x.s, window, outside[0], outside[1]);
-    try expectEqual(4, taken.started);
-    try expectEqual(null, p.group.widget.cursor);
-    try mouse(&x.s, window, outside[0], outside[1], false);
-    taken.starts = true;
-    x.reasons.clearRetainingCapacity();
-    try mouse(&x.s, window, task[0], task[1], true);
-    try mouse(&x.s, window, task[0], task[1], false);
-    try x.expectReasons(&.{.selected});
-    // One that cannot be changed stays.
-    x.list.items[2].read_only = true;
-    try x.drag(task, outside);
-    try expectEqual(4, taken.started);
-    // Nothing was changed by all this.
-    try x.expectTimes(0, momentOf(22, "10:00"), momentOf(22, "11:00"));
+    try app.check();
+    try expectEqual(plain, window.surface.at(edge[0], edge[1]));
+    try expectEqual(plain_name, window.surface.at(upper[0], upper[1]));
+    try mouse(&x.s, window, below[0], below[1], false);
     try x.expectTimes(1, momentOf(23, "22:00"), momentOf(24, "02:00"));
-    // It is still an ordinary one in the other kinds.
-    x.list.items[2].read_only = false;
-    p.kind = .days;
+    try x.expectReasons(&.{.selected});
+    try x.drag(night, task);
+    // The program put it behind the task.
+    try x.expectTimes(2, momentOf(26, "22:00"), momentOf(27, "02:00"));
+    try x.expectReasons(&.{.changed});
+    try app.check();
+    // Onto the name of a day. It is held at its second day, and that goes there.
+    const second = p.pieces.items[p.pieces.items.len - 1];
+    try expectEqual(2, second.entry);
+    try x.drag(middle.ofDay(p, 2, -2), middle.ofDay(p, 1, 1));
+    try x.expectTimes(2, momentOf(25, "22:00"), momentOf(26, "02:00"));
+    try app.check();
+    x.reasons.clearRetainingCapacity();
+    // On its own day nothing changes.
+    try x.drag(middle.ofDay(p, 1, 0), middle.ofDay(p, 1, 1));
+    try x.expectReasons(&.{.selected});
+    // Of one that repeats it is this one, and the program moves all of them as far.
+    try x.drag(middle.of(p.occurrenceRect(0, day(2026, 12, 23)).?), middle.ofDay(p, 1, 0));
+    try expectEqual(day(2026, 12, 23), x.told_day);
+    try x.expectTimes(0, momentOf(25, "10:00"), momentOf(25, "11:00"));
+    // Those that cannot be changed stay.
+    try app.check();
+    x.list.items[1].read_only = true;
+    try x.drag(middle.ofDay(p, 1, 0), middle.ofDay(p, 0, 0));
+    try x.expectTimes(1, momentOf(26, "00:00"), momentOf(27, "00:00"));
+
+    // From a list. One without a date is for the whole day.
+    x.list.clearRetainingCapacity();
+    try x.put(23, "09:00", 23, "10:00", "a");
+    try x.list.append(testing.allocator, .{ .start = momentOf(1, "00:00"), .end = momentOf(1, "00:00"), .name = "Thing", .all_day = true, .check = false, .hidden = true });
     p.entriesChanged();
     try app.check();
-    try x.drag(x.at(22, "10:30"), x.at(22, "12:30"));
-    try expectEqual(4, taken.started);
-    try x.expectReasons(&.{ .selected, .changed });
+    x.carried = 1;
+    try t.hold(below);
+    try expectEqual(null, p.arriving);
+    try mouse(&x.s, window, below[0], below[1], false);
+    try expect(x.list.items[1].hidden);
+    try t.drop(middle.ofDay(p, 0, 1));
+    try expect(x.list.items[1].all_day);
+    try x.expectTimes(1, momentOf(23, "00:00"), momentOf(24, "00:00"));
+    x.carried = 0;
+    x.list.items[1] = .{ .start = momentOf(28, "00:00"), .end = momentOf(29, "00:00"), .name = "b", .all_day = true };
+    p.entriesChanged();
+    try app.check();
+    try t.drop(middle.ofDay(p, 1, 0));
+    try x.expectTimes(1, momentOf(28, "09:00"), momentOf(28, "10:00"));
+
+    // Out of the planner, and back.
+    p.dragging = .{ .context = &taken, .start = Taken.start };
+    const from = middle.ofDay(p, 1, 0);
+    try holdTo(&x.s, window, from, outside);
+    try expectEqual(1, taken.started);
+    try expectEqual(null, p.offered);
+    try moveTo(&x.s, window, from[0], from[1]);
+    try expect(p.offered != null);
+    try moveTo(&x.s, window, outside[0], outside[1]);
+    try expectEqual(null, p.offered);
+    try mouse(&x.s, window, outside[0], outside[1], false);
+    try expectEqual(1, taken.count);
+    try holdTo(&x.s, window, from, outside);
+    try moveTo(&x.s, window, below[0], below[1]);
+    try press(&x.s, window, .escape, "");
+    try mouse(&x.s, window, below[0], below[1], false);
+    try expectEqual(1, taken.count);
+    try x.expectTimes(1, momentOf(28, "09:00"), momentOf(28, "10:00"));
+}
+
+test "an agenda scrolls while something is dragged in it" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    const delay = calendar.Planner.turn_delay;
+    defer calendar.Planner.turn_delay = delay;
+    calendar.Planner.turn_delay = 0.1;
+    // Also what is for whole days.
+    try x.list.append(testing.allocator, .{ .start = momentOf(2, "00:00"), .end = momentOf(3, "00:00"), .name = "a", .all_day = true });
+    try x.put(2, "11:00", 2, "12:00", "each day");
+    x.list.items[1].repeat = .{ .every = .day };
+    p.kind = .agenda;
+    p.entriesChanged();
+    p.showDay(day(2026, 12, 2));
+    try app.check();
+    const from = p.entryRect(0).?;
+    const view = p.area.view;
+    const first = p.first;
+    const at = [2]i32{ view.centerX(), view.bottom() - 3 };
+    try holdTo(&x.s, x.window, .{ from.centerX(), from.centerY() }, at);
+    const old = p.offered.?.start;
+    for (0..12) |_| try app.wait(0.06);
+    try expect(0 < p.area.y);
+    try expect(old < p.offered.?.start);
+    // The days stay the same ones, also at the sides.
+    try moveTo(&x.s, x.window, view.right() + 3, view.centerY());
+    for (0..5) |_| try app.wait(0.06);
+    try expectEqual(first, p.first);
+    const y = p.area.y;
+    try app.wait(0.06);
+    try expectEqual(y, p.area.y);
+    // Below the planner it is the last day that is seen, also if there are no more.
+    p.area.scrollBy(0, 1e6);
+    try moveTo(&x.s, x.window, view.centerX(), view.bottom() + 40);
+    try expectEqual(day(2027, 3, 1).number(), @divFloor(p.offered.?.start, 86400));
+    p.area.scrollBy(0, -1000);
+    try moveTo(&x.s, x.window, view.centerX(), view.centerY());
+    // The day whose lines begin above the view is the one at its top.
+    const to = p.offered.?.start;
+    try mouse(&x.s, x.window, view.centerX(), view.centerY(), false);
+    try expectEqual(to, x.list.items[1].start.number());
 }
 
 test "moving an entry of a planner to a day" {
@@ -775,7 +851,7 @@ test "what cannot be dragged from a list into a planner" {
     try t.putTask();
     const place = x.at(24, "11:05");
     const old = x.list.items[0];
-    // The program does not know it, or it cannot be changed, or an agenda has no place for it.
+    // The program does not know it, or it cannot be changed, or an agenda without entries has no place for it.
     for (0..4) |i| {
         x.carried = if (i == 0) null else 0;
         x.list.items[0].read_only = i == 1;
@@ -2156,7 +2232,7 @@ test "an agenda in a planner" {
     try single(&x.s, x.window, b.centerX(), b.centerY() - row, .{});
     try x.expectReasons(&.{.day});
     try expectEqual(day(2026, 12, 5), p.chosen_day.?);
-    // Nothing is dragged here, and nothing is added below the last one.
+    // It cannot be moved below the last one, and nothing is added there.
     try x.drag(.{ b.centerX(), b.centerY() }, .{ b.centerX(), b.centerY() + 3 * row });
     try x.expectTimes(1, momentOf(5, "08:00"), momentOf(5, "08:30"));
     for (0..2) |_| {

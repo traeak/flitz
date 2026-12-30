@@ -591,11 +591,11 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
 - With `dragged` in the source, things from other widgets can be dropped in the planner, such as tasks from a list. If
   `app.current.dragged_from` is that list it returns the number of the entry that the user drags, which can be a `hidden` one without a date. The planner
   shows where it would be, and calls `change` when it is dropped. In a month it keeps its time, and is for the whole day if it has none. The list
-  needs a `dragging`, see [Drag and drop](#drag-and-drop). Nothing can be dropped in an agenda.
+  needs a `dragging`, see [Drag and drop](#drag-and-drop). In an agenda, too,
+  and there it can be dropped on the name or the entries of a day.
 - With the `dragging` of the planner an entry can be dragged to other widgets, such as a task back to its list. The function in it is called when the
   mouse leaves the planner, and calls `app.startDrag`, or returns false for an entry that stays. If the user comes back with it, it is moved as if it had not
-  been outside. Then it is only the sides inside of the planner that show other days, as beside it are the other widgets. In an agenda the
-  function is called as soon as the user drags an entry.
+  been outside. Then it is only the sides inside of the planner that show other days, as beside it are the other widgets.
 - `moveToDay` moves an entry to another day as if the user had dragged it there, and shows it: it keeps its time, and `change` is called. The example does
   this for what is dropped on a day of its small `Calendar`.
 - With `kind = .month` it shows a month instead, with the weeks below each other and every entry as a line. Those that are in several days
@@ -604,8 +604,9 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
   the program can show only the `chosen_day`, as the example does. The wheel and page up and down go to other months.
   `shownMonth` tells which one it is. `shows_weeks` adds the numbers of the weeks at the side, as in a `Calendar`.
 - With `kind = .agenda` it is a list of what is to happen in the next `agenda_days`, which are 90, from the day of `showDay` on.
-  Days without entries are left out. A click on the name of a day calls back with `.day`, too. Nothing can be moved there with the mouse,
-  but with `dragging` it can be dragged to other widgets, and the keys work as elsewhere, so they also move, add, rename and remove. It asks once for all entries, and then for those that
+  Days without entries are left out. A click on the name of a day calls back with `.day`, too. The user drags entries
+  to other days, where they keep their time, and which have a frame then. That is only for the days that are there, but the small `Calendar` of the example has
+  all of them. The keys work as elsewhere, so they also move, add, rename and remove. It asks once for all entries, and then for those that
   it draws.
 - Call `entriesChanged` and `showDay` after changing `kind`.
 - An entry with a `zone` is meant at that time there, and shown at the time that it is in the `zone` of the planner, or where the

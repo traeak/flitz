@@ -1107,8 +1107,17 @@ pub fn entryAtPlace(p: *const Planner, x: i32, y: i32) ?usize {
     return if (p.pieceAt(x, y)) |piece| piece.entry else null;
 }
 
+/// The day in an agenda whose name or entries are at the height of the mouse. Null below the last one.
+fn agendaDayAtMouse(p: *const Planner) ?i32 {
+    const view = p.area.view;
+    const y = std.math.clamp(app.current.y, view.y, @max(view.y, view.bottom() - 1));
+    const i = p.firstFrom(@divFloor(y - p.agendaLine(0).y, p.sizes.row));
+    return if (i < p.pieces.items.len) p.pieces.items[i].column else null;
+}
+
 /// The nearest one that is shown.
 fn columnAtMouse(p: *const Planner) i32 {
+    if (p.kind == .agenda) return p.agendaDayAtMouse() orelse 0;
     const view = p.area.view;
     const n = if (p.kind == .month) 7 else p.columnCount();
     const room = @max(1, view.w - p.sizes.side);
@@ -1121,11 +1130,11 @@ fn columnAtMouse(p: *const Planner) i32 {
     return column + 7 * @divTrunc((down + 1) * p.weekCount() - 1, high);
 }
 
-/// The same in seconds. In a month it is when the day begins.
+/// The same in seconds. In a month or an agenda it is when the day begins.
 fn timeAtMouse(p: *const Planner) i64 {
     const view = p.area.view;
     const column = p.columnAtMouse();
-    if (p.kind == .month) return (@as(i64, p.first.number()) + column) * Time.day;
+    if (p.kind != .days) return (@as(i64, p.first.number()) + column) * Time.day;
     const y = std.math.clamp(app.current.y, view.y, @max(view.y, view.bottom())) - view.y + p.area.y;
     const time = @min(Time.day, @divTrunc(@as(i64, y) * hour, p.sizes.hour));
     return (@as(i64, p.first.number()) + column) * Time.day + time;
@@ -1571,8 +1580,6 @@ fn dragged(p: *Planner) Error!void {
         p.was_inside = false;
         Tooltip.exit();
         p.pointAt(if (to == .move) .move else if (p.pushed_row) .we else .ns);
-        // There is no place in an agenda that it could be moved to.
-        if (p.kind == .agenda) return if (!p.dragOut()) p.stopMoving();
     }
     if (p.push == .move and !Widget.eventInside(.sized(p.group.widget.rect.w, p.group.widget.rect.h)) and p.dragOut()) return;
     try p.moveOn();
@@ -1613,7 +1620,6 @@ fn isBack(p: *const Planner) bool {
 /// Something from elsewhere is over the planner. False if it cannot be dropped here.
 fn arrive(p: *Planner) Error!bool {
     if (p.isBack()) {
-        if (p.kind == .agenda) return false;
         if (p.push == .away) p.push = .move;
         try p.moveOn();
         return p.offered != null;
@@ -1640,7 +1646,6 @@ fn arrive(p: *Planner) Error!bool {
 fn entryFromElsewhere(p: *const Planner) Error!?usize {
     const s = p.source orelse return null;
     const call = s.vtable.dragged orelse return null;
-    if (p.kind == .agenda) return null;
     const i = try call(s.context) orelse return null;
     return if (try p.canChange(i)) i else null;
 }
@@ -1662,7 +1667,7 @@ fn placeFor(p: *const Planner, e: Entry) ?Span {
     const at = p.timeAtMouse();
     const today = dayOf(at);
     const whole: Span = .{ .start = today, .end = today + if (e.all_day) length else Time.day, .all_day = true };
-    if (p.kind == .month) {
+    if (p.kind != .days) {
         if (e.all_day) return whole;
         const start = today + own.start - dayOf(own.start);
         return .{ .start = start, .end = start + length };
@@ -1701,6 +1706,10 @@ fn moveOn(p: *Planner) Error!void {
     try p.layoutNow();
     // That may have found out that there are other entries.
     if (!p.push.isMoving()) return;
+    if (p.kind == .agenda and p.agendaDayAtMouse() == null) {
+        p.offered = null;
+        return w.redraw();
+    }
     const at = p.timeAtMouse();
     const step = p.stepSeconds();
     const to: Span = if (p.arriving) |e| p.placeFor(e) orelse {
@@ -1724,7 +1733,7 @@ fn moveOn(p: *Planner) Error!void {
         const today = dayOf(at);
         const in_rows = app.current.y < p.area.view.y;
         // To another day at the same time.
-        if (p.kind == .month and p.push == .move) break :moved .{ .start = at - p.pushed_at, .end = at - p.pushed_at + old.end - old.start, .all_day = old.all_day };
+        if (p.kind != .days and p.push == .move) break :moved .{ .start = at - p.pushed_at, .end = at - p.pushed_at + old.end - old.start, .all_day = old.all_day };
         if (old.all_day) break :moved switch (p.push) {
             .start => .{ .start = @min(today, old.end - Time.day), .end = old.end, .all_day = true },
             .end => .{ .start = old.start, .end = @max(today, old.start) + Time.day, .all_day = true },
@@ -1746,7 +1755,7 @@ fn moveOn(p: *Planner) Error!void {
         };
     };
     const row = p.rowAtMouse();
-    if (!std.meta.eql(p.offered, @as(?Span, to)) or ((to.all_day or p.kind == .month) and p.offered_row != row)) {
+    if (!std.meta.eql(p.offered, @as(?Span, to)) or ((to.all_day or p.kind != .days) and p.offered_row != row)) {
         p.offered = to;
         p.offered_row = row;
         w.redraw();
@@ -1762,7 +1771,7 @@ fn moveOn(p: *Planner) Error!void {
 /// sides, also over the hours, and in a month above and below, too.
 fn pageAtMouse(p: *Planner) i32 {
     const view = p.area.view;
-    if (!p.push.isMoving() or p.offered == null or view.isEmpty()) return 0;
+    if (!p.push.isMoving() or p.offered == null or view.isEmpty() or p.kind == .agenda) return 0;
     const side = @min(p.sizes.side, view.w);
     const x = (if (app.right_to_left) view.right() - 1 - app.current.x else app.current.x - view.x) - side;
     const y = app.current.y - view.y;
@@ -1786,8 +1795,9 @@ fn sideAt(at: i32, room: i32, near: i32) i32 {
     return if (room - near <= at) 1 else 0;
 }
 
-/// The nearest one for whole days.
+/// The nearest one for whole days. In an agenda it is the day.
 fn rowAtMouse(p: *const Planner) i32 {
+    if (p.kind == .agenda) return p.columnAtMouse();
     if (p.kind == .month) {
         const y = app.current.y - p.lineRect(p.columnAtMouse(), 0).y;
         return std.math.clamp(@divFloor(y, p.sizes.row), 0, @max(0, p.shown_rows - 1));
@@ -1798,6 +1808,7 @@ fn rowAtMouse(p: *const Planner) i32 {
 /// See ScrollArea.edgeAtMouse(). Not for whole days, nor above the hours if one can be let go there.
 fn scrollAtMouse(p: *const Planner) i32 {
     const span = p.offered orelse return 0;
+    if (p.kind == .agenda) return p.area.edgeAtMouse();
     if (p.kind == .month or span.all_day or (p.all_day_row and app.current.y < p.area.view.y)) return 0;
     return p.area.edgeAtMouse();
 }
@@ -2249,9 +2260,14 @@ fn drawAgenda(p: *Planner, c: *Canvas, moment: Moment) Error!void {
         try label_text.drawText(c, nothing_text, view, .{ .raw_label = true, .align_wrap = true });
     }
     const begin = p.firstFrom(@divFloor(p.area.y, p.sizes.row));
+    const moving = p.isMoved();
+    // All lines of the day where something would be dropped.
+    var landing: ?Rectangle = null;
     for (p.pieces.items[begin..], begin..) |piece, i| {
         const line = p.agendaLine(piece.lane);
         if (view.bottom() + p.sizes.row <= line.y) break;
+        // Also the line above it, which has the name of the day if it is the first one there.
+        if (p.offered != null and p.offered_row == piece.column) landing = p.agendaLine(piece.lane - 1).merge(line).merge(landing orelse line);
         if (i == 0 or p.pieces.items[i - 1].column != piece.column) if (p.first.addDays(piece.column)) |day| {
             const r = p.agendaLine(piece.lane - 1);
             c.color = button;
@@ -2273,15 +2289,17 @@ fn drawAgenda(p: *Planner, c: *Canvas, moment: Moment) Error!void {
         if (view.bottom() <= line.y or !c.isVisible(line)) continue;
         const e = try p.entryOn(piece.entry, piece.occurrence) orelse continue;
         const r = p.rectOf(piece);
-        const chosen = p.isCurrent(piece);
+        // It is faint where it was before, as in the other kinds.
+        const is_faint = moving and p.isCurrent(piece);
+        const chosen = !is_faint and p.isCurrent(piece);
         const face = if (!chosen) back else if (inactive) selection.lerp(back, 0.5) else selection;
         c.color = face;
         c.fillRect(r);
         const own = p.colorOf(e);
-        c.color = if (inactive) own.lerp(back, 0.6) else own;
+        c.color = if (inactive or is_faint) own.lerp(back, 0.6) else own;
         c.fillRect(Widget.placedIn(.init(r.x, r.y, pad, r.h), r));
         c.background = face;
-        const text_color = if (chosen) w.style.get(.selection_text_color).contrast(face) else ink;
+        const text_color = if (chosen) w.style.get(.selection_text_color).contrast(face) else if (is_faint) ink.lerp(back, 0.5) else ink;
         var buffer: [30]u8 = undefined;
         c.color = text_color.lerp(face, 0.3);
         try label_text.drawText(c, partText(&buffer, piece, e), Widget.placedIn(.init(r.x + 2 * pad, r.y, p.sizes.side - 2 * pad, r.h), r), sides);
@@ -2296,6 +2314,14 @@ fn drawAgenda(p: *Planner, c: *Canvas, moment: Moment) Error!void {
             try label_text.drawCut(c, e.name, place_, sides);
         }
         if (chosen and w.isFocused()) c.focusRect(r);
+    }
+    if (landing) |r| {
+        c.color = selection;
+        const wide = @max(1, w.scaled(2));
+        c.fillRect(.init(r.x, r.y, r.w, wide));
+        c.fillRect(.init(r.x, r.bottom() - wide, r.w, wide));
+        c.fillRect(.init(r.x, r.y, wide, r.h));
+        c.fillRect(.init(r.right() - wide, r.y, wide, r.h));
     }
     try p.drawTomorrow(c, moment);
 }
