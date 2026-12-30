@@ -99,6 +99,8 @@ pub const GraphView = @import("GraphView.zig");
 pub const PointInput = @import("PointInput.zig");
 /// A curve through points that can be moved.
 pub const CurveInput = @import("CurveInput.zig");
+/// A field to draw in by hand.
+pub const SketchInput = @import("SketchInput.zig");
 /// Two texts beside each other, and how they differ.
 pub const DiffView = @import("DiffView.zig");
 /// Finds out how two texts differ.

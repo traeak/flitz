@@ -258,6 +258,9 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     try sizes.setSource(.{ .context = g, .vtable = &.{ .item = halfOf, .count = twoIn, .child = childOf } }, 1);
     const shades: *flitz.GradientInput = try .create(g, .{}, "Colors:");
     const spot: *flitz.PointInput = try .create(g, .{}, "");
+    const sketch: *flitz.SketchInput = try .create(g, .{}, "");
+    sketch.has_line = true;
+    try sketch.add(.{ .points = &.{ .{ .x = 5, .y = 5 }, .{ .x = 30, .y = 20, .pressure = 0.5 }, .{ .x = 60, .y = 5 } } });
     const board: *flitz.BoardView = try .create(g, .{}, "");
     board.setSource(.{ .context = g, .vtable = &.{ .columns = twoColumns, .columnName = rowNameOf, .count = cardCount, .card = cardOf } });
     const heat: *flitz.HeatMap = try .create(g, .{}, "");
@@ -307,6 +310,7 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(times),
         fixed(heat),
         fixed(board),
+        fixed(sketch),
         fixed(curve),
         fixed(leads),
         fixed(help),

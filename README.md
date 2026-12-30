@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -1377,6 +1377,30 @@ fn child(context: *anyopaque, i: usize, n: usize) usize { ... } // The number of
 
 See examples/sizes.zig, which shows any directory.
 
+## Drawing by hand
+
+A `SketchInput` is a field to draw in with the mouse or a pen, such as for a signature. FLTK 2 has nothing like it:
+
+```zig
+const sketch: *flitz.SketchInput = try .create(&window.group, .{}, "&Signature:");
+sketch.width = 3; // Of new lines, where the pen is pressed as hard as possible.
+sketch.color = .rgb(32, 48, 96); // Null for the text color.
+sketch.has_line = true; // To sign on.
+
+var lines = sketch.lines(); // To save them. `add` takes them back.
+while (lines.next()) |line| try save(line.points, line.width, line.color);
+```
+
+- It keeps the lines and not a picture. `drawIn` draws them at another place, and smaller if they have to be.
+- With a pen the lines are thinner where it is pressed less. The mouse has only one width.
+- With `tool = .erase`, or the other end of the pen, it erases whole lines.
+- `undo` and `redo` go through all steps, also for the user with ctrl+Z and ctrl+Y. The delete key clears it, and that can be undone.
+  The escape key takes back what is being drawn.
+- Where the mouse leaves the field the line ends, and another one begins where it comes back.
+- It calls back after each line. Writing it into a picture file is not there yet.
+
+See examples/sketch.zig, and examples/pen.zig for a widget of your own that uses a pen.
+
 ## Cards in columns
 
 A `BoardView` has cards in columns, such as what is to be done and what is done. FLTK 2 has nothing like it. The program keeps all
@@ -2111,7 +2135,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, TreeMap, GraphView, Timeline, HeatMap, BoardView, GpuView, ProgressBar, Meter, Rating, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
+  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, SketchInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
   Planner, AppointmentForm, TaskForm, ZoneInput and RepeatInput.
 - Images in other formats, such as WebP, TIFF and SVG.
 - The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
