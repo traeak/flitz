@@ -217,6 +217,34 @@ pub fn setFirst(r: *RepeatInput, first: Date) Error!void {
     try r.refresh();
 }
 
+/// How large a widget around this one has to be such as its window, for all that the user can choose here, also if nothing repeats now
+/// or this is hidden. A window that has this size before it opens does not grow later. Changes nothing.
+pub fn measureIn(r: *RepeatInput, around: *const Widget) Error!Widget.Size {
+    const w = &r.group.widget;
+    const old = .{ .first = r.first, .every = r.repeat.every, .on = r.on.value(), .visible = w.visible() };
+    var most: Widget.Size = .{ .w = 0, .h = 0 };
+    {
+        defer {
+            r.first = old.first;
+            r.repeat.every = old.every;
+            _ = r.on.widget.setState(old.on);
+            setVisible(w, old.visible);
+        }
+        // The text for a day in a year is one of the longest then.
+        r.first = .{ .year = 2026, .month = 9, .day = 23 };
+        _ = r.on.widget.setState(true);
+        setVisible(w, true);
+        for (std.enums.values(@TypeOf(r.repeat.every))) |every| {
+            r.repeat.every = every;
+            try r.refresh();
+            const size = try around.measure();
+            most = .{ .w = @max(most.w, size.w), .h = @max(most.h, size.h) };
+        }
+    }
+    try r.refresh();
+    return most;
+}
+
 fn weekdays(r: *const RepeatInput) Repeat.Weekdays {
     return if (r.repeat.weekdays.count() == 0) .initMany(&.{r.first.weekday()}) else r.repeat.weekdays;
 }

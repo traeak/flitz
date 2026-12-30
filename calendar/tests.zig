@@ -3860,6 +3860,141 @@ test "the callback of an appointment form may destroy it" {
     try expectEqual(1, calls);
 }
 
+test "measuring forms for all that can be chosen in them" {
+    var x: FormTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.f;
+    const window = x.window;
+    const w = window.widget();
+    try x.typeIn(f.repeat.until.input, "2027-");
+    const small = try w.measure();
+    const wanted = x.f.event();
+    const room = try f.measureIn(w);
+    try expect(small.h < room.h and small.w <= room.w);
+    // Nothing has changed, and nobody is told.
+    try testing.expectEqualDeep(wanted, f.event());
+    try expectEqual(small, try w.measure());
+    try expectText("2027-", f.repeat.until.input.text());
+    try expectEqual(day(2026, 12, 23), f.repeat.first);
+    try expect(!f.repeat.on.value() and f.repeat.group.widget.visible() and !f.repeat.until.group.widget.visible());
+    calls = 0;
+    w.resize(.sized(room.w, room.h));
+    try app.check();
+    try expectEqual(0, calls);
+    const expectFits = struct {
+        fn fits(of: *flitz.Window, size: flitz.Widget.Size) !void {
+            try app.check();
+            try expectEqual(size, flitz.Widget.Size{ .w = of.widget().rect.w, .h = of.widget().rect.h });
+        }
+    }.fits;
+    // The window has the same size with all of these, in the longest month, too.
+    for ([_]bool{ false, true }) |all_day| {
+        var e = x.meeting();
+        e.start.date = day(2026, 9, 23);
+        e.end.date = day(2026, 9, 23);
+        if (all_day) e = .{ .start = momentOf(23, "00:00"), .end = momentOf(24, "00:00"), .all_day = true };
+        try f.setEvent(e);
+        try expectFits(window, room);
+        try x.toggle(f.repeat.on);
+        for (0..4) |i| {
+            f.repeat.every.choose(f.repeat.every.group.children.items[i]);
+            try expectFits(window, room);
+            if (i == 2) f.repeat.by.choose(f.repeat.by.group.children.items[1]);
+            try expectFits(window, room);
+        }
+        try x.toggle(f.all_day);
+        try expectFits(window, room);
+        try x.toggle(f.repeat.on);
+        try expectFits(window, room);
+    }
+    // Those that it was given stay in the list, also if another one is chosen now.
+    var other = x.meeting();
+    other.reminders = &.{ 7, 90 };
+    try f.setEvent(other);
+    f.reminder.choose(f.reminder.group.children.items[2]);
+    try app.check();
+    const count = f.reminder.group.children.items.len;
+    try expectEqualSlices(i32, &.{5}, f.event().reminders);
+    _ = try f.measureIn(w);
+    try expectEqual(2, f.reminder.value().?);
+    try expectEqual(count, f.reminder.group.children.items.len);
+    f.reminder.choose(f.reminder.group.children.items[count - 1]);
+    try expectEqualSlices(i32, &.{ 7, 90 }, f.event().reminders);
+    // Nor does a problem make it wider, and it is not shown any more after measuring.
+    other.reminders = &.{};
+    try f.setEvent(other);
+    _ = try f.measureIn(w);
+    try expectText(" ", f.note.label);
+    // The list of several reminders has made the window wider.
+    try app.check();
+    w.resize(.sized(room.w, room.h));
+    try x.typeIn(f.start_day.input, "2026-1");
+    try expect(f.problem() != null);
+    try expectFits(window, room);
+    // In another language that text may be the widest thing there is.
+    const old_text = calendar.AppointmentForm.texts.repeats_more;
+    calendar.AppointmentForm.texts.repeats_more = "It also repeats in a way that cannot be shown here, which takes a lot of words to say in this language";
+    defer calendar.AppointmentForm.texts.repeats_more = old_text;
+    try expect(room.w < (try f.measureIn(w)).w);
+    // What repeats stays as it is, and is hidden again if it was.
+    const weekly: calendar.Repeat = .{ .every = .week, .interval = 2 };
+    try f.repeat.setValue(weekly);
+    f.repeat.group.widget.hide();
+    const lower = (try w.measure()).h;
+    try expect(lower < (try f.repeat.measureIn(w)).h);
+    try expect(!f.repeat.group.widget.visible());
+    try expectEqual(lower, (try w.measure()).h);
+    try testing.expectEqualDeep(weekly, f.repeat.value().?);
+    // One that is instead of a day of another one can't repeat, so there is no room for that.
+    var single_day = x.meeting();
+    single_day.occurrence = .{ .date = day(2026, 12, 23) };
+    try f.setEvent(single_day);
+    try expect((try f.measureIn(w)).h < small.h);
+    try expect(!f.repeat.group.widget.visible());
+}
+
+test "measuring the form of a task for all that can be chosen in it" {
+    var x: TaskTest = undefined;
+    try x.start();
+    defer x.end();
+    const f = x.f;
+    const w = x.window.widget();
+    // Without a date there is neither a time nor a repeat.
+    const small = try w.measure();
+    const room = try f.measureIn(w);
+    try expect(small.h < room.h);
+    try expectEqual(small, try w.measure());
+    try expect(!f.repeat.group.widget.visible() and !f.due_time.group.widget.visible());
+    w.resize(.sized(room.w, room.h));
+    try app.check();
+    var t = x.timed();
+    t.repeat = .{ .every = .year };
+    for ([_]bool{ true, false }) |all_day| {
+        t.all_day = all_day;
+        try f.setTask(t);
+        try app.check();
+        try expectEqual(room, flitz.Widget.Size{ .w = w.rect.w, .h = w.rect.h });
+    }
+    // The words for the reminders are other ones if there is only a start.
+    t.due = null;
+    for ([_]bool{ true, false }) |all_day| {
+        t.all_day = all_day;
+        try f.setTask(t);
+        try app.check();
+        try expectEqual(room, flitz.Widget.Size{ .w = w.rect.w, .h = w.rect.h });
+    }
+    const chosen = f.reminder.group.children.items[2].label;
+    const same = try testing.allocator.dupe(u8, chosen);
+    defer testing.allocator.free(same);
+    _ = try f.measureIn(w);
+    try expectText(same, f.reminder.group.children.items[2].label);
+    t.repeat = null;
+    t.other = "RECURRENCE-ID:20261223T090000\r\n";
+    try f.setTask(t);
+    try expect((try f.measureIn(w)).h < room.h);
+}
+
 test "asking for an appointment" {
     var x: FormTest = undefined;
     try x.start();
@@ -3888,6 +4023,17 @@ test "asking for an appointment" {
     // While something is wrong the enter key does nothing.
     var bad = x.meeting();
     bad.end = momentOf(22, "09:00");
+    // The window has the same size if it repeats, or is for a whole day.
+    const plain = a.seen;
+    var again = x.meeting();
+    again.repeat = .{ .every = .year };
+    const whole: calendar.ics.Event = .{ .start = momentOf(23, "00:00"), .end = momentOf(24, "00:00"), .all_day = true };
+    for ([_]calendar.ics.Event{ again, whole }) |e| {
+        a = .{ .s = &x.s, .key = .escape };
+        try a.later();
+        try expectEqual(.canceled, try Appointment.ask(gpa, "Appointment", e, &x.zones, .{ .can_remove = true }));
+        try expectEqual(plain, a.seen);
+    }
     a = .{ .s = &x.s, .key = .enter };
     try a.later();
     var b: Answer = .{ .s = &x.s, .key = .escape };
@@ -4737,6 +4883,14 @@ test "asking for a task" {
     a = .{ .s = &x.s, .x = 30 };
     try a.later();
     try expectEqual(.remove, try TaskForm.ask(gpa, "Task", .{}, &x.zones, .{ .can_remove = true }));
+    // The window has the same size if it repeats.
+    const plain = a.seen;
+    var again = x.timed();
+    again.repeat = .{ .every = .week };
+    a = .{ .s = &x.s, .key = .escape };
+    try a.later();
+    try expectEqual(.canceled, try TaskForm.ask(gpa, "Task", again, &x.zones, .{ .can_remove = true }));
+    try expectEqual(plain, a.seen);
     // The callback may destroy it.
     const f: *TaskForm = try .create(&x.window.group, .{}, "", &x.zones);
     f.group.widget.setCallback(destroyOther, &f.group.widget);

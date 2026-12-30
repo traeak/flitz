@@ -911,16 +911,8 @@ pub fn main(process: std.process.Init) !void {
     // The window has room for the bar with a reminder and for all about what repeats from the start, or it would grow when these
     // appear. Until then the list of the tasks has it.
     try plan.message.open("", .{ .buttons = &reminder_buttons });
-    // One of the longest texts for a day in a year.
-    try plan.repeats.setFirst(Date.init(2026, 9, 23).?);
-    var room: flitz.Widget.Size = .{ .w = 0, .h = 0 };
-    for ([_]calendar.Repeat{ .{ .every = .week }, .{ .every = .month }, .{ .every = .year } }) |repeat| {
-        try plan.repeats.setValue(repeat);
-        const size = try window.widget().measure();
-        room = .{ .w = @max(room.w, size.w), .h = @max(room.h, size.h) };
-    }
+    const room = try plan.repeats.measureIn(window.widget());
     window.widget().resize(.sized(room.w, room.h));
     plan.message.close();
-    try plan.update();
     try common.run(window);
 }

@@ -246,6 +246,15 @@ pub fn problem(f: *const AppointmentForm) ?Problem {
     return null;
 }
 
+/// How large a widget around the form has to be, such as its window, for all that the user can choose in it. Changes nothing.
+pub fn measureIn(f: *AppointmentForm, around: *const Widget) Error!Widget.Size {
+    for ([_]*Widget{ &f.start_time.group.widget, &f.end_time.group.widget }) |w| w.show();
+    const notes = texts.problems ++ [_][]const u8{texts.repeats_more};
+    const size = try forms.measureIn(f, around, f.given.occurrence == null, &.{.start}, &notes);
+    try f.refresh();
+    return size;
+}
+
 /// Of whole days.
 fn lastDay(e: ics.Event) Date {
     const day = if (e.end.time.number() == 0) e.end.date.addDays(-1) orelse e.end.date else e.end.date;

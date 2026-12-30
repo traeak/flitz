@@ -95,6 +95,29 @@ pub fn otherReminders(old: []const i32, other: *?[]const i32, all_day: bool) []c
 
 // The window
 
+fn larger(a: Widget.Size, b: Widget.Size) Widget.Size {
+    return .{ .w = @max(a.w, b.w), .h = @max(a.h, b.h) };
+}
+
+/// How large a widget around a form has to be with all that it can show. "notes" are the texts for the line below. The first of the
+/// anchors is that of now. Afterwards the form has to show again which times it has, and its note.
+pub fn measureIn(f: anytype, around: *const Widget, can_repeat: bool, anchors: []const Anchor, notes: []const []const u8) Error!Widget.Size {
+    var most = if (can_repeat) try f.repeat.measureIn(around) else try around.measure();
+    for (notes) |text| {
+        f.note.setLabel(text);
+        most = larger(most, try around.measure());
+    }
+    const index = f.reminder.value();
+    for (anchors) |anchor| for ([_]bool{ false, true }) |all_day| {
+        _ = try showReminders(f.reminder, &.{}, all_day, anchor);
+        most = larger(most, try around.measure());
+    };
+    // The given ones are there also if the user has chosen another one.
+    _ = try showReminders(f.reminder, if (f.given_reminders.len == 0) f.given.reminders else f.given_reminders, f.given.all_day, anchors[0]);
+    f.reminder.setValue(index);
+    return most;
+}
+
 pub fn Answer(comptime T: type) type {
     return union(enum) {
         canceled,
@@ -157,6 +180,9 @@ pub fn ask(
     try g.setLayout(layouts.column(&.{ layouts.grow(q.form), layouts.fixed(row) }), .{ .spacing = 10, .border = 10 });
     Question.update(&q.form.group.widget, &q);
     q.form.name.select(q.form.name.text().len, 0);
+    // It keeps this size when the user turns on what is hidden now. Until then the text has the room.
+    const size = try q.form.measureIn(window.widget());
+    window.widget().resize(.sized(size.w, size.h));
     try window.exec();
     switch (q.chosen) {
         .canceled => return .canceled,

@@ -293,6 +293,16 @@ pub fn problem(f: *const TaskForm) ?Problem {
     return null;
 }
 
+/// How large a widget around the form has to be, such as its window, for all that the user can choose in it. Changes nothing.
+pub fn measureIn(f: *TaskForm, around: *const Widget) Error!Widget.Size {
+    for ([_]*Widget{ &f.start_time.group.widget, &f.due_time.group.widget }) |w| w.show();
+    const notes = texts.problems ++ [_][]const u8{ texts.repeats_more, texts.all_days };
+    const now = f.anchor();
+    const size = try forms.measureIn(f, around, !f.given.isInstead(), &.{ now, if (now == .start) .due else .start }, &notes);
+    f.refresh();
+    return size;
+}
+
 fn isClear(f: *const TaskForm, day: *const DateInput, time: *const TimeInput) bool {
     if (day.isEmpty()) return true;
     return day.value() != null and (f.given.all_day or time.value() != null);
