@@ -160,7 +160,7 @@ pub const Reason = enum {
     checked,
     /// Other days are shown.
     turned,
-    /// In an agenda a click on the name of a day. In a month one on its number, or on how many of its entries have no room there. The program could show only
+    /// In an agenda a click on the name of a day, but not beside it in the same line. In a month one on its number, or on how many of its entries have no room there. The program could show only
     /// this day then, see "chosen_day".
     day,
 };
@@ -258,6 +258,9 @@ const Piece = struct {
         return a.entry == b.entry and std.meta.eql(a.occurrence, b.occurrence);
     }
 };
+
+/// Of a day in an agenda.
+const Name = struct { column: i32, line: i32 };
 
 const Sizes = struct {
     line: i32 = 1,
@@ -357,7 +360,7 @@ sizes: Sizes = .{},
 /// Those in the days that are shown, in the order of days and times.
 pieces: std.ArrayList(Piece) = .empty,
 /// The days that an agenda has, and in which line their names are.
-names: std.ArrayList(struct { column: i32, line: i32 }) = .empty,
+names: std.ArrayList(Name) = .empty,
 /// What these were made for. Null if there are other entries.
 placed: ?struct { first: Date, days: i32, kind: Kind, shortest: i32 } = null,
 /// In a month: how many lines there would be in each day.
@@ -995,16 +998,42 @@ fn numberRect(p: *const Planner, column: i32) Rectangle {
 }
 
 /// The day whose number, or whose count, is at the mouse.
-fn openedAtMouse(p: *const Planner) ?i32 {
-    if (p.kind == .agenda and Widget.eventInside(p.area.view)) {
-        const line = @divFloor(app.current.y - p.agendaLine(0).y, p.sizes.row);
-        const name = p.names.items[p.nameAt(line) orelse return null];
-        return if (name.line == line) name.column else null;
+fn openedAtMouse(p: *const Planner) Error!?i32 {
+    if (p.kind == .agenda) {
+        const name = p.nameAtMouse() orelse return null;
+        const day = p.first.addDays(name.column) orelse return null;
+        const line = p.agendaLine(name.line);
+        const w = &p.group.widget;
+        const today = p.momentNow().date;
+        const font = w.style.get(.text_font);
+        var buffer: [200]u8 = undefined;
+        const wide = try app.fonts.width(if (day.eql(today)) font.bold() else font, w.style.get(.text_size), nameText(&buffer, day, today.year));
+        const r = Widget.placedIn(.init(line.x, line.y, @as(i32, @intFromFloat(@ceil(wide))) + 2 * p.sizes.pad, line.h), line);
+        return if (Widget.eventInside(r)) name.column else null;
     }
     if (p.kind != .month or !Widget.eventInside(p.area.view)) return null;
     const column = p.columnAtMouse();
     if (Widget.eventInside(p.numberRect(column))) return column;
     return if (0 < p.shown_rows and Widget.eventInside(p.lineRect(column, p.shown_rows - 1)) and 0 < p.hiddenIn(column)) column else null;
+}
+
+/// The one of an agenda in whose line the mouse is, also beside the name.
+fn nameAtMouse(p: *const Planner) ?Name {
+    if (!Widget.eventInside(p.area.view)) return null;
+    const line = @divFloor(app.current.y - p.agendaLine(0).y, p.sizes.row);
+    const name = p.names.items[p.nameAt(line) orelse return null];
+    return if (name.line == line) name else null;
+}
+
+/// Of a day in an agenda. In other years than this one it has the year, too.
+fn nameText(buffer: *[200]u8, day: Date, year: @FieldType(Date, "year")) []const u8 {
+    const name = Calendar.day_names[@backingInt(day.weekday())];
+    const month = Calendar.month_names[day.month - 1];
+    const text = if (day.year == year)
+        std.fmt.bufPrint(buffer, "{s} {d} {s}", .{ name, day.day, month })
+    else
+        std.fmt.bufPrint(buffer, "{s} {d} {s} {d}", .{ name, day.day, month, day.year });
+    return text catch name;
 }
 
 /// One line of an agenda in the widget now.
@@ -1561,7 +1590,7 @@ fn pushed(p: *Planner) Error!void {
     p.pushed_row = p.kind == .month or Widget.eventInside(p.rowsRect());
     if (p.pushed_row) p.pushed_at = dayOf(p.pushed_at);
     const piece = p.pieceAt(app.current.x, app.current.y) orelse {
-        if (p.openedAtMouse()) |column| {
+        if (try p.openedAtMouse()) |column| {
             // The next click may be on something else that the program shows then.
             app.current.is_click = false;
             p.chosen_day = p.first.addDays(column) orelse return;
@@ -1575,8 +1604,8 @@ fn pushed(p: *Planner) Error!void {
             return p.group.widget.relayout();
         }
         if (p.kind == .days and p.isOverHours()) return;
-        // There is no place for others in an agenda.
-        if (p.kind != .agenda) p.push = .empty;
+        // In an agenda the place for others is beside the names of the days.
+        if (p.kind != .agenda or p.nameAtMouse() != null) p.push = .empty;
         // Only the second click where there is nothing is a double click.
         if (p.current != null) app.current.clicks = 0;
         return p.select(null);
@@ -1604,7 +1633,7 @@ fn dragged(p: *Planner) Error!void {
             else => return,
         };
         if (to == .new) {
-            if (s.vtable.add == null or (p.pushed_row and !p.all_day_row)) return;
+            if (s.vtable.add == null or p.kind == .agenda or (p.pushed_row and !p.all_day_row)) return;
         } else if (!try p.canChange(p.current orelse return)) return;
         p.push = to;
         p.held = if (to == .new) null else .of(try p.currentEntry() orelse return);
@@ -1882,8 +1911,8 @@ fn released(p: *Planner) Error!void {
     // Else a third click would be another double click.
     app.current.is_click = false;
     if (was != .empty) return if (p.current != null) p.tell(.activated);
-    if (p.pushed_row and p.all_day_row) return p.add(.{ .start = p.pushed_at, .end = p.pushed_at + Time.day, .all_day = true });
-    if (p.kind == .month) {
+    if ((p.pushed_row or p.kind == .agenda) and p.all_day_row) return p.add(.{ .start = p.pushed_at, .end = p.pushed_at + Time.day, .all_day = true });
+    if (p.kind != .days) {
         const at = p.pushed_at + p.work_start.number();
         return p.add(.{ .start = at, .end = at + p.usualSeconds() });
     }
@@ -1920,7 +1949,7 @@ fn showTooltip(p: *Planner) Error!void {
         return Tooltip.enter(w, area, hint);
     };
     // What has no room.
-    if (p.openedAtMouse()) |column| if (0 < p.hiddenIn(column)) {
+    if (try p.openedAtMouse()) |column| if (0 < p.hiddenIn(column)) {
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(app.gpa);
         for (p.pieces.items) |piece| {
@@ -2312,13 +2341,7 @@ fn drawAgenda(p: *Planner, c: *Canvas, moment: Moment) Error!void {
         c.color = w.style.get(.label_color).contrast(face);
         if (inactive) c.color = c.color.lerp(face, 0.5);
         var buffer: [200]u8 = undefined;
-        const name = Calendar.day_names[@backingInt(day.weekday())];
-        const month = Calendar.month_names[day.month - 1];
-        const text = if (day.year == moment.date.year)
-            std.fmt.bufPrint(&buffer, "{s} {d} {s}", .{ name, day.day, month })
-        else
-            std.fmt.bufPrint(&buffer, "{s} {d} {s} {d}", .{ name, day.day, month, day.year });
-        try label_text.drawCut(c, text catch name, .init(line.x + pad, line.y, line.w - 2 * pad, line.h), sides);
+        try label_text.drawCut(c, nameText(&buffer, day, moment.date.year), .init(line.x + pad, line.y, line.w - 2 * pad, line.h), sides);
     }
     c.font = font;
     for (p.pieces.items[p.firstFrom(top)..]) |piece| {

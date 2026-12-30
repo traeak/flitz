@@ -5,7 +5,7 @@
 
 //! A week with appointments. Drag over an empty place to add one, drag one to move it, and drag its edges to make it longer
 //! or shorter. The row above the hours is for whole days, and things can be dragged there and back. A double click
-//! opens a form for all of it, F2 changes only the name, and Delete removes it. In a month or an agenda a click on a day shows only that one. Below the calendar are tasks: type a new one,
+//! opens a form for all of it, F2 changes only the name, and Delete removes it. In a month or an agenda a click on the number or name of a day shows only that one, and a double click beside it adds one there. Below the calendar are tasks: type a new one,
 //! check those that are done, and change all else with the button behind them. Those with a date are in the planner, too, with a box to check
 //! and the same form after a double click, and can be dragged like the appointments. A task can also be dragged from
 //! the list into the planner, such as to give it a date, and back, which takes the date away.

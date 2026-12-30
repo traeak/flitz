@@ -775,12 +775,12 @@ test "an agenda with the days that have no entries" {
     // A click on the name of each one tells which it is, and on an entry it does not.
     for ([_]i32{ 0, 1, 2, 5, 6, 7, 9, 11, 13 }, [_]u8{ 2, 3, 4, 5, 6, 7, 8, 9, 11 }) |line, d| {
         const at = middle(p, line);
-        try single(&x.s, x.window, at[0], at[1], .{});
+        try single(&x.s, x.window, view.x + 20, at[1], .{});
         try x.expectReasons(&.{.day});
         try expectEqual(day(2026, 12, d), p.chosen_day.?);
     }
     // Nor does one between two entries.
-    try single(&x.s, x.window, view.centerX(), view.y + 4 * row - 1, .{});
+    try single(&x.s, x.window, view.x + 20, view.y + 4 * row - 1, .{});
     try x.expectReasons(&.{});
     // Those without entries are paler, with a line between them.
     const colorAt = struct {
@@ -822,7 +822,7 @@ test "an agenda with the days that have no entries" {
     try expectEqual(66, p.pieces.items[4].lane);
     const shown = p.entryRect(3).?;
     try expect(0 < p.area.y and view.y + row <= shown.y);
-    try single(&x.s, x.window, shown.centerX(), shown.centerY() - row, .{});
+    try single(&x.s, x.window, view.x + 20, shown.centerY() - row, .{});
     try expectEqual(far, p.chosen_day.?);
     // It only asks for what it draws, and there is nothing to ask for here.
     p.area.scrollBy(0, 1e6);
@@ -839,6 +839,85 @@ test "an agenda with the days that have no entries" {
     p.entriesChanged();
     try app.check();
     try expectEqual(10, p.rows);
+}
+
+test "adding to a day of an agenda with a double click" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    p.kind = .agenda;
+    p.agenda_days = 10;
+    p.shows_empty_days = true;
+    p.showDay(day(2026, 12, 2));
+    try x.put(4, "10:00", 4, "11:00", "a");
+    p.entriesChanged();
+    try app.check();
+    // The lines are: 2, 3, 4, a, 5, 6 and so on.
+    const Click = struct {
+        fn twice(y: *PlannerTest, across: i32, down: i32) !void {
+            for (0..2) |_| {
+                try mouse(&y.s, y.window, across, down, true);
+                try mouse(&y.s, y.window, across, down, false);
+            }
+        }
+        fn line(planner: *const calendar.Planner, i: i32) i32 {
+            return planner.area.view.y + i * planner.sizes.row + @divTrunc(planner.sizes.row, 2);
+        }
+    };
+    const view = p.area.view;
+    const beside = view.centerX();
+    // One click does nothing, nor does dragging.
+    try single(&x.s, x.window, beside, Click.line(p, 1), .{});
+    try x.drag(.{ beside, Click.line(p, 1) }, .{ beside, Click.line(p, 5) });
+    try expectEqual(1, x.list.items.len);
+    try x.expectReasons(&.{});
+    // Two on a day without entries. It begins with the work, and the user can type its name.
+    try app.wait(0.6);
+    try Click.twice(&x, beside, Click.line(p, 1));
+    try expectEqual(2, x.list.items.len);
+    try x.expectTimes(0, momentOf(3, "08:00"), momentOf(3, "09:00"));
+    try x.expectReasons(&.{.added});
+    try expectEqual(0, p.renaming.?);
+    try press(&x.s, x.window, .escape, "");
+    try app.check();
+    // Not between two entries.
+    try app.wait(0.6);
+    p.setCurrent(null);
+    try Click.twice(&x, beside, view.y + 3 * p.sizes.row - 1);
+    try expectEqual(2, x.list.items.len);
+    x.reasons.clearRetainingCapacity();
+    // On one that has some. The lines are: 2, 3, new, 4, a, 5.
+    try app.wait(0.6);
+    p.setCurrent(null);
+    try Click.twice(&x, beside, Click.line(p, 3));
+    try x.expectTimes(0, momentOf(4, "08:00"), momentOf(4, "09:00"));
+    try press(&x.s, x.window, .escape, "");
+    // For whole days if there can be such ones, as in a month.
+    p.all_day_row = true;
+    try app.wait(0.6);
+    p.setCurrent(null);
+    try Click.twice(&x, view.right() - 3, Click.line(p, 0));
+    try x.expectTimes(0, momentOf(2, "00:00"), momentOf(3, "00:00"));
+    try expect(x.list.items[0].all_day);
+    try press(&x.s, x.window, .escape, "");
+    x.reasons.clearRetainingCapacity();
+    // On the name it is only for showing that day.
+    try app.wait(0.6);
+    p.setCurrent(null);
+    try Click.twice(&x, view.x + 20, Click.line(p, 0));
+    try expectEqual(4, x.list.items.len);
+    try expectEqual(day(2026, 12, 2), p.chosen_day.?);
+    // From right to left the name is at the right side.
+    app.right_to_left = true;
+    defer app.right_to_left = false;
+    p.group.widget.relayout();
+    try app.check();
+    p.chosen_day = null;
+    try single(&x.s, x.window, p.area.view.x + 20, Click.line(p, 0), .{});
+    try expectEqual(null, p.chosen_day);
+    try single(&x.s, x.window, p.area.view.right() - 20, Click.line(p, 0), .{});
+    try expectEqual(day(2026, 12, 2), p.chosen_day.?);
 }
 
 test "an agenda scrolls while something is dragged in it" {
@@ -2333,7 +2412,7 @@ test "an agenda in a planner" {
     try mouse(&x.s, x.window, b.centerX(), b.centerY(), false);
     try x.expectReasons(&.{ .selected, .activated });
     try expectEqual(1, p.current.?);
-    try single(&x.s, x.window, b.centerX(), b.centerY() - row, .{});
+    try single(&x.s, x.window, b.x + 20, b.centerY() - row, .{});
     try x.expectReasons(&.{.day});
     try expectEqual(day(2026, 12, 5), p.chosen_day.?);
     // It cannot be moved below the last one, and nothing is added there.
