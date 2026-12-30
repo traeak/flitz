@@ -257,6 +257,8 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     const sizes: *flitz.TreeMap = try .create(g, .{}, "");
     try sizes.setSource(.{ .context = g, .vtable = &.{ .item = halfOf, .count = twoIn, .child = childOf } }, 1);
     const shades: *flitz.GradientInput = try .create(g, .{}, "Colors:");
+    const spot: *flitz.PointInput = try .create(g, .{}, "");
+    const curve: *flitz.CurveInput = try .create(g, .{}, "");
     const belongs: *flitz.Label = try .create(g, "Belongs to it", &check.widget);
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
     const cells = [_]flitz.layout.Cell{
@@ -292,6 +294,8 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(numbers_of_pages),
         fixed(sizes),
         fixed(shades),
+        fixed(spot),
+        fixed(curve),
         fixed(leads),
         fixed(help),
         fixed(digits),

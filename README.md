@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -427,6 +427,30 @@ const half_way = gradient.value(0.5); // Or flitz.GradientInput.colorAt() for st
 - Like a slider it is not mirrored in programs that are read from right to left.
 
 FLTK 2 has no such thing. See examples/gradient.zig.
+
+`PointInput` sets two numbers at once with a point in a field, like the positioner of FLTK 1, and `CurveInput` has a curve through
+points, such as for the brightness of a picture:
+
+```zig
+const light: *flitz.PointInput = try .create(&window.group, .{}, "Light");
+light.setRange(.across, -100, 100, 1); // At the left, at the right, and only multiples of this.
+light.setRange(.up, -100, 100, 1); // At the bottom and at the top.
+light.setValues(-40, 60); // light.across.value and light.up.value are what the user has chosen.
+
+const curve: *flitz.CurveInput = try .create(&window.group, .{}, "Brightness");
+try curve.setPoints(&.{ .{ .x = 0, .y = 0.1 }, .{ .x = 0.4, .y = 0.3 }, .{ .x = 1, .y = 1 } }); // All from 0 to 1. Copies them.
+const y = curve.value(0.5); // Or flitz.CurveInput.valueAt() for points of one's own.
+```
+
+- The arrow keys move the point, with shift ten times as far. The escape key undoes what the mouse does until the button is
+  released.
+- In a curve a click adds a point, and dragging one out of the field removes it. Two always stay, and they cannot go past each
+  other. With the keyboard: page up, page down, home and end choose a point, and insert and delete add and remove one.
+- The curve never goes above or below both of the points around it. With `smooth = false` it has straight lines.
+- `current` is the point that the user chose last, and `moveTo` moves it. `divisions` is for the lines behind the curve.
+- Neither is mirrored in programs that are read from right to left.
+
+See examples/curve.zig.
 
 `PageBar` has numbers for pages, such as those of a long list of results: 1 … 4 5 6 … 20.
 
@@ -1964,7 +1988,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, TreeMap, GpuView, ProgressBar, Meter, Rating, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
-  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
+  HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
   Planner, AppointmentForm, TaskForm, ZoneInput and RepeatInput.
 - Images in other formats, such as WebP, TIFF and SVG.
 - The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
