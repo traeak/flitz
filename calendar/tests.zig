@@ -615,6 +615,96 @@ test "dragging out of a planner" {
     try expectEqual(1, taken.count);
 }
 
+test "dragging out of an agenda" {
+    var t: DragTest = undefined;
+    try t.begin();
+    const x = &t.x;
+    defer x.finish();
+    const p = x.p;
+    const window = x.window;
+    var taken: Taken = .{};
+    t.list.group.widget.dropping = .{ .context = &taken, .accepts = Taken.accept, .drop = Taken.drop };
+    try x.put(22, "10:00", 22, "11:00", "each day");
+    x.list.items[0].repeat = .{ .every = .day, .times = 3 };
+    try x.put(23, "22:00", 24, "02:00", "night");
+    try x.list.append(testing.allocator, .{ .start = momentOf(25, "00:00"), .end = momentOf(26, "00:00"), .name = "task", .all_day = true, .check = false });
+    p.kind = .agenda;
+    p.showDay(day(2026, 12, 22));
+    p.entriesChanged();
+    try app.check();
+    const middle = struct {
+        fn of(r: flitz.Rectangle) [2]i32 {
+            return .{ r.centerX(), r.centerY() };
+        }
+    }.of;
+    const outside = [2]i32{ 850, 200 };
+    const second = middle(p.occurrenceRect(0, day(2026, 12, 23)).?);
+    const task = middle(p.entryRect(2).?);
+    // Without "dragging" nothing happens.
+    try x.drag(second, outside);
+    try expectEqual(0, taken.asked);
+    try x.expectReasons(&.{.selected});
+    p.dragging = .{ .context = &taken, .start = Taken.start };
+    // It begins at once, but nothing can be dropped in the agenda itself.
+    try holdTo(&x.s, window, second, task);
+    try expectEqual(1, taken.started);
+    try expectEqual(0, p.current);
+    try expectEqual(day(2026, 12, 23), p.occurrence);
+    try expectEqual(null, p.offered);
+    try mouse(&x.s, window, task[0], task[1], false);
+    try expectEqual(0, taken.count);
+    // Outside it can, also after it was back.
+    try holdTo(&x.s, window, second, outside);
+    try moveTo(&x.s, window, task[0], task[1]);
+    try expectEqual(null, p.offered);
+    try moveTo(&x.s, window, outside[0], outside[1]);
+    try mouse(&x.s, window, outside[0], outside[1], false);
+    try expectEqual(1, taken.count);
+    try expectEqual(2, taken.started);
+    // The escape key ends it.
+    try holdTo(&x.s, window, task, outside);
+    try press(&x.s, window, .escape, "");
+    try mouse(&x.s, window, outside[0], outside[1], false);
+    try expectEqual(1, taken.count);
+    try expectEqual(3, taken.started);
+    try expectEqual(2, p.current);
+    try x.expectReasons(&.{.selected});
+    // The box of a task and the name of a day are for clicks.
+    const names = p.entryRect(2).?;
+    for ([_][2]i32{ middle((try p.checkRect(2)).?), .{ names.centerX(), names.y - @divTrunc(p.sizes.row, 2) } }) |from| {
+        try x.drag(from, outside);
+        try expectEqual(3, taken.started);
+    }
+    try expectEqual(false, x.list.items[2].check);
+    // The program is asked once if it keeps it there, and the next click is an ordinary one.
+    taken.starts = false;
+    try holdTo(&x.s, window, second, task);
+    try moveTo(&x.s, window, outside[0], outside[1]);
+    try expectEqual(4, taken.started);
+    try expectEqual(null, p.group.widget.cursor);
+    try mouse(&x.s, window, outside[0], outside[1], false);
+    taken.starts = true;
+    x.reasons.clearRetainingCapacity();
+    try mouse(&x.s, window, task[0], task[1], true);
+    try mouse(&x.s, window, task[0], task[1], false);
+    try x.expectReasons(&.{.selected});
+    // One that cannot be changed stays.
+    x.list.items[2].read_only = true;
+    try x.drag(task, outside);
+    try expectEqual(4, taken.started);
+    // Nothing was changed by all this.
+    try x.expectTimes(0, momentOf(22, "10:00"), momentOf(22, "11:00"));
+    try x.expectTimes(1, momentOf(23, "22:00"), momentOf(24, "02:00"));
+    // It is still an ordinary one in the other kinds.
+    x.list.items[2].read_only = false;
+    p.kind = .days;
+    p.entriesChanged();
+    try app.check();
+    try x.drag(x.at(22, "10:30"), x.at(22, "12:30"));
+    try expectEqual(4, taken.started);
+    try x.expectReasons(&.{ .selected, .changed });
+}
+
 test "moving an entry of a planner to a day" {
     var x: PlannerTest = undefined;
     try x.begin(true);

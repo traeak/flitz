@@ -1553,7 +1553,7 @@ fn pushed(p: *Planner) Error!void {
 
 fn dragged(p: *Planner) Error!void {
     if (!p.push.isMoving()) {
-        if (app.current.is_click or p.kind == .agenda) return;
+        if (app.current.is_click) return;
         const s = p.source orelse return;
         const to: Push = switch (p.push) {
             .hold => .move,
@@ -1571,6 +1571,8 @@ fn dragged(p: *Planner) Error!void {
         p.was_inside = false;
         Tooltip.exit();
         p.pointAt(if (to == .move) .move else if (p.pushed_row) .we else .ns);
+        // There is no place in an agenda that it could be moved to.
+        if (p.kind == .agenda) return if (!p.dragOut()) p.stopMoving();
     }
     if (p.push == .move and !Widget.eventInside(.sized(p.group.widget.rect.w, p.group.widget.rect.h)) and p.dragOut()) return;
     try p.moveOn();
@@ -1611,6 +1613,7 @@ fn isBack(p: *const Planner) bool {
 /// Something from elsewhere is over the planner. False if it cannot be dropped here.
 fn arrive(p: *Planner) Error!bool {
     if (p.isBack()) {
+        if (p.kind == .agenda) return false;
         if (p.push == .away) p.push = .move;
         try p.moveOn();
         return p.offered != null;
