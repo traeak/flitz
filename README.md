@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -1381,6 +1381,34 @@ try log.addLine(.{ .text = "The disk is nearly full", .color = .red });
 
 See examples/log.zig, which also shows any text file.
 
+## Messages in bubbles
+
+A `ChatView` shows what people write to each other, with the own messages at the other side. FLTK 2 has nothing like it. The program
+keeps them, and is asked only for those in view:
+
+```zig
+const chat: *flitz.ChatView = try .create(&window.group, .{}, "");
+try chat.setSource(.{ .context = &talk, .vtable = &.{ .count = count, .message = message } });
+
+fn count(context: *anyopaque) usize { ... }
+fn message(context: *anyopaque, i: usize) error{OutOfMemory}!flitz.ChatView.Message {
+    ...
+    return .{ .text = "Good to hear that.", .author = "Robin", .note = "8:55" }; // Or .kind = .own or .notice.
+}
+```
+
+- Call `added` when there are new ones at the end. They are shown if the end was in view. Else a button tells how many have
+  come, and goes there; `new_text` is what is on it. An own message is always shown.
+- When the user gets to the first message it calls back with the `reason` `.at_start`. The program can then put older ones in front of it
+  and call `addedBefore`. What was in view stays where it is.
+- `messageChanged` is for one that is different now, such as if it was read, and `changed` if that may be so for all of them.
+- The name of an author is only above the first of several messages in a row. A `.notice` is in the middle, such as another day.
+- Messages that were not in view yet are counted as high as the others on average, so the scrollbar is not exact at first.
+- The mouse and the arrow keys select messages, with shift several, and ctrl+C copies their texts. A part of a message cannot be selected.
+  `cursor` is the one where the user is, and a double click has the `reason` `.activated`.
+
+See examples/chat.zig.
+
 ## Boxes for sizes
 
 A `TreeMap` shows what something is full of, such as a disk: every item is a box, as large as the item is, and what is in it are
@@ -2163,7 +2191,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup, DockGroup,
   WizardGroup, StepBar, PageBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, TreeMap, GraphView, Timeline, HeatMap, BoardView, GpuView, ProgressBar, Meter, Rating, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, ChatView, DiffView, TreeMap, GraphView, Timeline, HeatMap, BoardView, GpuView, ProgressBar, Meter, Rating, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, SketchInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are

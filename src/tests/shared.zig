@@ -265,6 +265,9 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     for ([_]flitz.DockGroup.Side{ .after, .before, .inside, .below }, [_][]const u8{ "One", "Two", "Three", "Four" }) |side, name| {
         try dock.add(&(try flitz.Button.create(&dock.group, .{}, name)).widget, .{ .side = side });
     }
+    const chat: *flitz.ChatView = try .create(g, .{}, "");
+    chat.wanted_rows = 5;
+    try chat.setSource(.{ .context = g, .vtable = &.{ .count = two, .message = messageOf } });
     const board: *flitz.BoardView = try .create(g, .{}, "");
     board.setSource(.{ .context = g, .vtable = &.{ .columns = twoColumns, .columnName = rowNameOf, .count = cardCount, .card = cardOf } });
     const heat: *flitz.HeatMap = try .create(g, .{}, "");
@@ -316,6 +319,7 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(board),
         fixed(sketch),
         fixed(dock),
+        fixed(chat),
         fixed(curve),
         fixed(leads),
         fixed(help),
@@ -397,6 +401,9 @@ fn two(_: *anyopaque) usize {
 }
 fn one(_: *anyopaque) usize {
     return 1;
+}
+fn messageOf(_: *anyopaque, i: usize) flitz.Widget.Error!flitz.ChatView.Message {
+    return if (i == 0) .{ .text = "Do you come?", .author = "Kim", .note = "9:10" } else .{ .text = "Yes, but a bit later than the others", .kind = .own };
 }
 fn twoColumns(_: *anyopaque) usize {
     return 2;
