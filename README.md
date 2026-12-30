@@ -562,7 +562,7 @@ p.setSource(.{ .context = &data, .vtable = &.{ .count = count, .entry = entry, .
 - A `Moment` is a `Date` with a `Time`. An entry can go over midnight, and is then seen in both days. Those at the same time are
   beside each other.
 - With `change` the user can drag an entry elsewhere, also to another day, and drag its upper or lower edge. With `add` they can
-  drag over an empty place or double click there, with `remove` the Delete key works, and with `rename` F2, or typing the name
+  drag over an empty place or double click there, with `remove` the Delete key works, after which the next entry is the current one, and with `rename` F2, or typing the name
   of a new one. What the source does not have the user cannot do, and an entry can be `read_only`.
 - The program hears of a change once, when the mouse button goes up. The escape key ends the dragging before that. Times go
   to multiples of `step`, which is 15 minutes. Near the upper and lower edge it scrolls.

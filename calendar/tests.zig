@@ -1030,6 +1030,127 @@ test "the keys go to the days without entries in an agenda" {
     try expectEqual(null, p.current_day);
 }
 
+test "removing an entry of a planner leads to the next one" {
+    const names = struct {
+        fn current(y: *const PlannerTest) []const u8 {
+            return y.list.items[y.p.current orelse return "none"].name;
+        }
+    };
+    for ([_]calendar.Planner.Kind{ .days, .month, .agenda }) |kind| {
+        var x: PlannerTest = undefined;
+        try x.begin(true);
+        defer x.finish();
+        const p = x.p;
+        p.kind = kind;
+        // Not in the order of their times.
+        try x.put(24, "10:00", 24, "11:00", "d");
+        try x.put(22, "12:00", 22, "13:00", "c");
+        try x.put(22, "08:00", 22, "09:00", "a");
+        try x.put(22, "10:00", 22, "11:00", "b");
+        // At the same time as another one.
+        try x.put(22, "10:00", 22, "11:00", "b2");
+        p.entriesChanged();
+        p.showDay(day(2026, 12, 21));
+        try app.check();
+        _ = p.group.widget.takeFocus();
+        p.setCurrent(3);
+        try app.check();
+        for ([_][]const u8{ "b2", "c", "d", "a", "none" }) |wanted| {
+            x.reasons.clearRetainingCapacity();
+            try x.key(.delete, .{});
+            try expectText(wanted, names.current(&x));
+            // It is told only once.
+            try x.expectReasons(&.{.removed});
+        }
+        try expectEqual(0, x.list.items.len);
+        // One of those that repeat leads to the next of them. Here the program removes all, so there is only the other entry.
+        try x.put(22, "08:00", 22, "09:00", "each day");
+        x.list.items[0].repeat = .{ .every = .day };
+        try x.put(25, "10:00", 25, "11:00", "e");
+        x.list.items[1].repeat = .{ .every = .day, .times = 2 };
+        p.setCurrent(0);
+        p.entriesChanged();
+        try app.check();
+        try x.key(.delete, .{});
+        try expectText("e", names.current(&x));
+        try expectEqual(day(2026, 12, 25), p.occurrence.?);
+        // It stays if the program refuses.
+        x.refuses = true;
+        x.reasons.clearRetainingCapacity();
+        try x.key(.delete, .{});
+        try expectText("e", names.current(&x));
+        try x.expectReasons(&.{});
+    }
+}
+
+test "removing the last entry of a day in an agenda leads to this day" {
+    var x: PlannerTest = undefined;
+    try x.begin(true);
+    defer x.finish();
+    const p = x.p;
+    p.kind = .agenda;
+    p.shows_empty_days = true;
+    p.showDay(day(2026, 12, 2));
+    try x.put(4, "10:00", 4, "11:00", "a");
+    try x.list.append(testing.allocator, .{ .start = momentOf(4, "00:00"), .end = momentOf(5, "00:00"), .name = "whole", .all_day = true });
+    try x.put(5, "10:00", 5, "11:00", "b");
+    try x.put(20, "10:00", 20, "11:00", "far");
+    p.entriesChanged();
+    try app.check();
+    _ = p.group.widget.takeFocus();
+    // First to the other one of this day.
+    p.setCurrent(1);
+    try app.check();
+    try x.key(.delete, .{});
+    try expectEqual(0, p.current.?);
+    x.reasons.clearRetainingCapacity();
+    try x.key(.delete, .{});
+    try expectEqual(null, p.current);
+    try expectEqual(day(2026, 12, 4), p.current_day.?);
+    try x.expectReasons(&.{.removed});
+    // The keys go on from there, and there is nothing more to remove.
+    try x.key(.delete, .{});
+    try expectEqual(2, x.list.items.len);
+    try x.key(.down, .{});
+    try expectEqual(0, p.current.?);
+    // The last one of a day leads to the next day, if others are left there.
+    try x.put(4, "10:00", 4, "11:00", "c");
+    try x.put(4, "12:00", 4, "13:00", "d");
+    x.list.items[0].start = momentOf(6, "10:00");
+    x.list.items[0].end = momentOf(6, "11:00");
+    p.setCurrent(3);
+    p.entriesChanged();
+    try app.check();
+    try x.key(.delete, .{});
+    try expectEqual(day(2026, 12, 5), p.current_day.?);
+    // What was scrolled stays there.
+    p.setCurrent(1);
+    p.show(1);
+    try app.check();
+    p.area.scrollBy(0, 5 * p.sizes.row);
+    try app.check();
+    const y = p.area.y;
+    try expect(0 < y);
+    try x.key(.delete, .{});
+    try app.check();
+    try expectEqual(day(2026, 12, 20), p.current_day.?);
+    try expectEqual(y, p.area.y);
+    // If that was scrolled away it comes back. Of those at the same time also one with a lower number is the next one.
+    x.list.clearRetainingCapacity();
+    try x.put(3, "10:00", 3, "11:00", "first");
+    try x.put(3, "10:00", 3, "11:00", "second");
+    try x.put(9, "10:00", 9, "11:00", "later");
+    p.entriesChanged();
+    p.setCurrent(1);
+    p.area.scrollBy(0, 1e6);
+    try app.check();
+    try expect(p.area.view.intersect(p.entryRect(0).?).isEmpty());
+    try x.key(.delete, .{});
+    try app.check();
+    try expectEqual(0, p.current.?);
+    try expect(p.area.view.intersect(p.entryRect(0).?).eql(p.entryRect(0).?));
+}
+
 test "the keys scroll an agenda to the days without entries" {
     var x: PlannerTest = undefined;
     try x.begin(true);
@@ -2845,9 +2966,11 @@ test "the keys of a planner" {
     try press(&x.s, x.window, .escape, "");
     x.reasons.clearRetainingCapacity();
     try x.key(.delete, .{});
-    try expectEqual(null, p.current);
+    // The next one takes its place.
+    try expectEqual(1, p.current.?);
     try expectEqual(6, x.list.items.len);
     try x.expectReasons(&.{.removed});
+    p.setCurrent(null);
     try x.key(.delete, .{});
     try expectEqual(6, x.list.items.len);
     // Renaming.

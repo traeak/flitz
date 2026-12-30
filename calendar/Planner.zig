@@ -155,6 +155,7 @@ pub const Reason = enum {
     added,
     /// The current one is at another time.
     changed,
+    /// The current one is the next one now, if there is one.
     removed,
     /// The current one is done now, or not any more.
     checked,
@@ -548,13 +549,17 @@ fn isCurrent(p: *const Planner, piece: Piece) bool {
 /// This may call back, so do nothing after it.
 fn select(p: *Planner, to: ?Piece) void {
     if (if (to) |piece| p.isCurrent(piece) else p.current == null and p.current_day == null) return;
+    p.makeCurrent(to);
+    p.tell(.selected);
+}
+
+fn makeCurrent(p: *Planner, to: ?Piece) void {
     const is_day = if (to) |piece| piece.isDay() else false;
     const occurrence = if (to) |piece| piece.occurrence else null;
     p.current = if (is_day) null else if (to) |piece| piece.entry else null;
     p.occurrence = if (is_day) null else occurrence;
     p.current_day = if (is_day) occurrence else null;
     p.group.widget.redraw();
-    p.tell(.selected);
 }
 
 /// The program may have changed what the current one is.
@@ -640,11 +645,33 @@ fn remove(p: *Planner, entry: usize) Error!void {
     const s = p.source orelse return;
     const call = s.vtable.remove orelse return;
     const e = try p.entryAt(entry) orelse return;
+    const old = p.pieceOn(entry, p.occurrence);
     if (e.read_only or !try call(s.context, entry, p.occurrence)) return;
-    p.current = null;
-    p.occurrence = null;
+    p.makeCurrent(null);
     p.entriesChanged();
+    // The keys go on from where it was.
+    if (old) |piece| {
+        try p.layoutNow();
+        if (p.nextAfter(piece)) |to| {
+            try p.scrollTo(to);
+            p.makeCurrent(to);
+        }
+    }
     p.tell(.removed);
+}
+
+/// The one that takes the place of this one, which is not there any more: the next one, or its day if that is shown without
+/// any now. At the end it is the last one.
+fn nextAfter(p: *const Planner, old: Piece) ?Piece {
+    // One at the same time is not before it, whatever its number is.
+    var from_here = old;
+    from_here.entry = 0;
+    for (p.keyStops()) |piece| {
+        if (!piece.leads()) continue;
+        const is_before = if (piece.isDay()) piece.column < old.column else Piece.before({}, piece, from_here);
+        if (!is_before) return piece;
+    }
+    return p.lastOne();
 }
 
 /// The same. False if there is no box, or none that can be checked.
@@ -2128,11 +2155,14 @@ fn handleKey(p: *Planner) Error!bool {
 
 /// This may call back, so do nothing after it.
 fn goTo(p: *Planner, to: Piece) Error!void {
-    if (to.isDay()) {
-        p.wanted = .{ .entry = .{ to.entry, to.occurrence } };
-        p.group.widget.relayout();
-    } else try p.showOne(to.entry, to.occurrence);
+    try p.scrollTo(to);
     p.select(to);
+}
+
+fn scrollTo(p: *Planner, to: Piece) Error!void {
+    if (!to.isDay()) return p.showOne(to.entry, to.occurrence);
+    p.wanted = .{ .entry = .{ to.entry, to.occurrence } };
+    p.group.widget.relayout();
 }
 
 /// For adding one with the keyboard.
