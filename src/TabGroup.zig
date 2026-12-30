@@ -13,6 +13,7 @@ const std = @import("std");
 const app = @import("app.zig");
 const Event = @import("event.zig").Event;
 const Canvas = @import("Canvas.zig");
+const DockGroup = @import("DockGroup.zig");
 const Group = @import("Group.zig");
 const Item = @import("items.zig").Item;
 const Menu = @import("Menu.zig");
@@ -99,6 +100,8 @@ receiving: ?Receiving = null,
 /// If set, and also "moving", the user can drop a tab outside of all windows to have it in a new one. Alt and shift with the up key
 /// does the same.
 leaving: ?Leaving = null,
+/// The one that has made this. Its cards only go to other places there, also to new ones.
+dock: ?*DockGroup = null,
 /// Why it called back.
 reason: Reason = .chosen,
 /// The tab that the mouse button went down on.
@@ -438,6 +441,11 @@ fn mouseAlong(t: *const TabGroup) Error!i32 {
 /// so tabs of different widths do not change places again and again.
 fn moveOn(t: *TabGroup) Error!void {
     const card = t.pushed.?;
+    if (t.dock) |d| if (try d.offer(t, card)) {
+        leave();
+        t.setOut(false);
+        return t.move(card, t.moved_from.place);
+    };
     const is_offered = try t.offer(card);
     t.setOut(!is_offered and t.isOutside() and t.canLeave(card));
     if (t.is_out) return t.move(card, t.moved_from.place);
@@ -544,6 +552,8 @@ fn below(t: *TabGroup, card: *Widget) ?*TabGroup {
 }
 
 fn takes(to: *TabGroup, t: *TabGroup, card: *Widget) bool {
+    if (to.dock != t.dock) return false;
+    if (to.dock != null) return true;
     const r = to.receiving orelse return false;
     return if (r.accepts) |accepts| accepts(r.context, to, t, card) else true;
 }
@@ -673,7 +683,8 @@ fn placeOpened(t: *TabGroup, card: *Widget, to: *TabGroup, spot: Spot) Error!voi
 
 /// Both call back, so do nothing after it. The card is at the place from where it was dragged. The spot is for a window that is
 /// not open yet.
-fn give(t: *TabGroup, card: *Widget, to: *TabGroup, place: usize, opened: ?Spot) Error!void {
+pub fn give(t: *TabGroup, card: *Widget, to: *TabGroup, place: usize, opened: ?Spot) Error!void {
+    if (t.dock) |d| try d.keepWanted();
     const g = &t.group;
     const all = g.children.items;
     const i = t.indexOf(card).?;
@@ -733,7 +744,10 @@ fn findOthers(t: *TabGroup, card: *Widget, w: *Widget, found: *std.ArrayList(*Ta
 
 /// With "undo" everything is as before it began.
 fn stopPush(t: *TabGroup, undo: bool) void {
-    if (t.push == .move) leave();
+    if (t.push == .move) {
+        leave();
+        if (t.dock) |d| d.setLanding(null);
+    }
     if (t.push == .move and undo) if (t.pushed) |card| if (t.indexOf(card) != null) {
         t.move(card, t.moved_from.place);
         const all = t.group.children.items;
@@ -802,6 +816,13 @@ fn measure(w: *const Widget) Error!Widget.Size {
         .w = @max(size.w + 1000 - inside.w, wide + slope + 1),
         .h = size.h + 1000 - inside.h + try t.stripHeight(),
     };
+}
+
+/// What this would measure with only that card.
+pub fn sizeWith(t: *const TabGroup, card: *const Widget) Error!Widget.Size {
+    const size = try card.measure();
+    const inside = t.group.widget.style.get(.box).inset(.{}, .sized(1000, 1000));
+    return .{ .w = size.w + 1000 - inside.w, .h = size.h + 1000 - inside.h + (try tabLabelSize(card)).h + 2 * lower + 4 };
 }
 
 fn layout(w: *Widget) Error!void {
@@ -885,6 +906,7 @@ fn handleEvent(t: *TabGroup, e: Event) app.Error!bool {
             const from_place = t.moved_from;
             const to = if (was == .move) target else null;
             const landing = if (to) |other| other.landing else null;
+            const docks = if (t.dock) |d| d.landing else null;
             const out = was == .move and t.is_out;
             t.stopPush(false);
             switch (was) {
@@ -892,6 +914,10 @@ fn handleEvent(t: *TabGroup, e: Event) app.Error!bool {
                 .cross => if (try t.crossAtMouse()) |at| if (at == tab) try t.close(at),
                 .middle => if (try t.tabAtMouse()) |at| if (at == tab) try t.close(at),
                 .move => {
+                    if (docks) |place| if (t.indexOf(tab.?) != null) {
+                        try t.dock.?.drop(t, tab.?, place);
+                        return true;
+                    };
                     if (to) |other| if (landing) |place| if (t.indexOf(tab.?) != null) {
                         try t.give(tab.?, other, place, null);
                         return true;
@@ -978,6 +1004,16 @@ fn handleEvent(t: *TabGroup, e: Event) app.Error!bool {
                 _ = try t.giveOut(card, null);
                 return true;
             }
+            if (t.dock) |d| if (w.isFocused() and m.ctrl and m.shift and !m.alt and !m.meta) if (@as(?DockGroup.Side, switch (key) {
+                .left => .before,
+                .right => .after,
+                .up => .above,
+                .down => .below,
+                else => null,
+            })) |side| {
+                try d.moveTo(t, card, side);
+                return true;
+            };
             if (w.isFocused() and key == .delete and t.canClose(card)) {
                 try t.close(card);
                 return true;

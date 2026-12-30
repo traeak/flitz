@@ -261,6 +261,10 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     const sketch: *flitz.SketchInput = try .create(g, .{}, "");
     sketch.has_line = true;
     try sketch.add(.{ .points = &.{ .{ .x = 5, .y = 5 }, .{ .x = 30, .y = 20, .pressure = 0.5 }, .{ .x = 60, .y = 5 } } });
+    const dock: *flitz.DockGroup = try .create(g, .{});
+    for ([_]flitz.DockGroup.Side{ .after, .before, .inside, .below }, [_][]const u8{ "One", "Two", "Three", "Four" }) |side, name| {
+        try dock.add(&(try flitz.Button.create(&dock.group, .{}, name)).widget, .{ .side = side });
+    }
     const board: *flitz.BoardView = try .create(g, .{}, "");
     board.setSource(.{ .context = g, .vtable = &.{ .columns = twoColumns, .columnName = rowNameOf, .count = cardCount, .card = cardOf } });
     const heat: *flitz.HeatMap = try .create(g, .{}, "");
@@ -311,6 +315,7 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(heat),
         fixed(board),
         fixed(sketch),
+        fixed(dock),
         fixed(curve),
         fixed(leads),
         fixed(help),

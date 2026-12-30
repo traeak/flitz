@@ -26,6 +26,8 @@ pub const Scrollbar = @import("Scrollbar.zig");
 pub const ScrollGroup = @import("ScrollGroup.zig");
 pub const ScrollArea = @import("ScrollArea.zig");
 pub const TabGroup = @import("TabGroup.zig");
+/// Panels that the user arranges.
+pub const DockGroup = @import("DockGroup.zig");
 pub const TiledGroup = @import("TiledGroup.zig");
 pub const ColorChooser = @import("ColorChooser.zig");
 /// A field for a color.

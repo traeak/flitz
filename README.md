@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -550,6 +550,37 @@ fn close(context: *anyopaque, t: *flitz.TabGroup, card: *flitz.Widget) flitz.app
 - If the tabs do get narrower the cross goes away when there is no room for it.
 
 See examples/documents.zig.
+
+### Panels that the user arranges
+
+A `DockGroup` has panels around the main part of a window, such as those of an editor. FLTK 2 has nothing like it. The user puts them
+beside each other or together, with a tab for each, drags the edges between them, and closes those that are not needed:
+
+```zig
+const dock: *flitz.DockGroup = try .create(&window.group, .{});
+const text: *flitz.TextDisplay = try .createEditor(&dock.group, .{}, "Text"); // The label is on the tab.
+const files: *flitz.Browser = try .create(&dock.group, .{}, "Files");
+const messages: *flitz.LogView = try .create(&dock.group, .{}, "Messages");
+try dock.add(&text.group.widget, .{ .can_close = false });
+try dock.add(&files.group.widget, .{ .side = .before }); // At the left of all that is there.
+try dock.add(&messages.group.widget, .{ .near = &text.group.widget, .side = .below });
+dock.main = &text.group.widget; // Gets the room that is left over.
+```
+
+- Panels begin with the size that they measure. After the user has arranged something the group keeps the size that it wants, so the window
+  does not grow.
+- A tab that is dragged to a side of a panel gets a place of its own there, and one in the middle or on the tabs goes with the
+  others. At the edges of the whole group it gets all of that side. A frame shows where it would go, and the escape key ends it.
+- With the keyboard, while the tabs have the focus: ctrl and shift with an arrow key takes a panel away from the others at its place, or to a
+  side of the whole group if it is alone. Alt and shift with the left and right keys sends it to the next place.
+- `close` and `open` do what the cross on a tab does, and the opposite, such as for a menu. A panel is only hidden meanwhile, and goes to
+  where it was, with the size that it had. `isOpen` tells which it is.
+- `save` describes the arrangement as text, such as for [Preferences](#preferences), and `restore` reads that. Give the panels names in
+  `add` that stay the same in all languages. If the text is something else `restore` returns false and changes nothing.
+- After a callback `reason` is `.chosen`, `.moved`, `.closed` or `.resized`, and `current` the panel.
+- Panels cannot leave their group, so there are none in windows of their own yet, and the edges can only be moved with the mouse.
+
+See examples/dock.zig.
 
 ## Dates
 
@@ -2129,7 +2160,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 
 ## Not there yet
 
-- There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
+- There are Widget, Group, ScrollGroup, TabGroup, TiledGroup, DockGroup,
   WizardGroup, StepBar, PageBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
   ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, TreeMap, GraphView, Timeline, HeatMap, BoardView, GpuView, ProgressBar, Meter, Rating, ComboBox,

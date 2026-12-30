@@ -22,6 +22,7 @@ test {
     _ = @import("tests/graph_view.zig");
     _ = @import("tests/board_view.zig");
     _ = @import("tests/sketch.zig");
+    _ = @import("tests/dock.zig");
     _ = @import("tests/heat_map.zig");
     _ = @import("tests/hex_view.zig");
     _ = @import("tests/icon_view.zig");
