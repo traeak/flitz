@@ -258,6 +258,8 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     try sizes.setSource(.{ .context = g, .vtable = &.{ .item = halfOf, .count = twoIn, .child = childOf } }, 1);
     const shades: *flitz.GradientInput = try .create(g, .{}, "Colors:");
     const spot: *flitz.PointInput = try .create(g, .{}, "");
+    const heat: *flitz.HeatMap = try .create(g, .{}, "");
+    heat.setSource(.{ .context = g, .vtable = &.{ .value = sumOf, .rowName = rowNameOf, .columnName = rowNameOf } }, 5, 3);
     const times: *flitz.Timeline = try .create(g, .{}, "");
     times.setSource(.{ .context = g, .vtable = &.{ .rows = two, .rowName = rowNameOf, .count = twoIn, .bar = barOf } });
     const graph: *flitz.GraphView = try .create(g, .{}, "");
@@ -301,6 +303,7 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(spot),
         fixed(graph),
         fixed(times),
+        fixed(heat),
         fixed(curve),
         fixed(leads),
         fixed(help),
@@ -382,6 +385,9 @@ fn two(_: *anyopaque) usize {
 }
 fn one(_: *anyopaque) usize {
     return 1;
+}
+fn sumOf(_: *anyopaque, column: usize, row: usize) ?f64 {
+    return @floatFromInt(column + row);
 }
 fn rowNameOf(_: *anyopaque, _: usize) flitz.Widget.Error![]const u8 {
     return "A row";

@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -1377,6 +1377,29 @@ fn child(context: *anyopaque, i: usize, n: usize) usize { ... } // The number of
 
 See examples/sizes.zig, which shows any directory.
 
+## Numbers as colors
+
+A `HeatMap` shows numbers in columns and rows as colors, such as how much happens at each hour of each day. FLTK 2 has nothing like
+it. It asks only for the numbers that are in view:
+
+```zig
+const map: *flitz.HeatMap = try .create(&window.group, .{}, "");
+map.setSource(.{ .context = &data, .vtable = &.{ .value = value, .columnName = hourName, .rowName = dayName } }, 24, 7);
+map.setRange(0, 80); // For the first and the last color.
+map.shows_numbers = true; // Also as text, in cells that have room for it.
+
+fn value(context: *anyopaque, column: usize, row: usize) ?f64 { ... } // Null if there is none.
+```
+
+- The cells fill the widget, and it scrolls if there are too many of them for that. With `square` they are as wide as they are high.
+- The colors are blue at first, and darker for more. `setStops` takes others, such as those of a `GradientInput`.
+- Names are left out where there is no room for all of them. The hint at the mouse always has them and the number. `describe` gives
+  a program the same text.
+- A click or the arrow keys select a cell. After a callback `reason` tells if it was that or a double click.
+- What the colors mean is below the cells. `has_legend = false` removes it.
+
+See examples/heat.zig.
+
 ## Bars that begin and end
 
 A `Timeline` has rows of bars, such as the clips of a film or the tasks of a project. FLTK 2 has nothing like it. The program keeps
@@ -2055,7 +2078,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup,
   WizardGroup, StepBar, PageBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, TreeMap, GraphView, Timeline, GpuView, ProgressBar, Meter, Rating, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, DiffView, TreeMap, GraphView, Timeline, HeatMap, GpuView, ProgressBar, Meter, Rating, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
