@@ -10,7 +10,7 @@ const Color = @import("color.zig").Color;
 const Font = @import("fonts.zig").Font;
 const Symbol = @import("Symbol.zig");
 const boxes = @import("boxes.zig");
-const LabelType = @import("label.zig").LabelType;
+const LabelType = @import("label_text.zig").LabelType;
 const Style = @This();
 
 parent: ?*const Style = null,

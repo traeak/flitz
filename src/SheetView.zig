@@ -26,7 +26,7 @@ const Widget = @import("Widget.zig");
 const boxes = @import("boxes.zig");
 const fields = @import("fields.zig");
 const in_place = @import("in_place.zig");
-const label_text = @import("label.zig");
+const label_text = @import("label_text.zig");
 const SheetView = @This();
 const Editing = in_place.Of(SheetView, "editing", .{ .give = giveText, .key = handleEditorKey });
 

@@ -8,7 +8,7 @@
 
 const std = @import("std");
 const app = @import("app.zig");
-const label_text = @import("label.zig");
+const label_text = @import("label_text.zig");
 const platform = @import("platform.zig");
 const Canvas = @import("Canvas.zig");
 const Event = @import("event.zig").Event;

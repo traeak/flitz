@@ -22,7 +22,7 @@ const Tooltip = @import("Tooltip.zig");
 const TreeMap = @import("TreeMap.zig");
 const Widget = @import("Widget.zig");
 const fields = @import("fields.zig");
-const label_text = @import("label.zig");
+const label_text = @import("label_text.zig");
 const FlameGraph = @This();
 
 const Error = Widget.Error;

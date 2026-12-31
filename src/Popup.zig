@@ -20,7 +20,7 @@ const Widget = @import("Widget.zig");
 const Window = @import("Window.zig");
 const boxes = @import("boxes.zig");
 const items = @import("items.zig");
-const label_text = @import("label.zig");
+const label_text = @import("label_text.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const Popup = @This();
 

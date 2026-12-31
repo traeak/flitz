@@ -13,7 +13,7 @@ const Slider = @import("Slider.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
 const Event = @import("event.zig").Event;
-const label_text = @import("label.zig");
+const label_text = @import("label_text.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const ProgressBar = @This();
 

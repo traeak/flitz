@@ -18,7 +18,7 @@ const Style = @import("Style.zig");
 const Tooltip = @import("Tooltip.zig");
 const Widget = @import("Widget.zig");
 const boxes = @import("boxes.zig");
-const label_text = @import("label.zig");
+const label_text = @import("label_text.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const BoardView = @This();
 

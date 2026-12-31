@@ -20,7 +20,7 @@ const Widget = @import("Widget.zig");
 const Window = @import("Window.zig");
 const Monitor = @import("Monitor.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
-const label_text = @import("label.zig");
+const label_text = @import("label_text.zig");
 const layouts = @import("Layout.zig");
 const DockGroup = @This();
 

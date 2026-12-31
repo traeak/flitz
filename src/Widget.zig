@@ -19,7 +19,7 @@ const Symbol = @import("Symbol.zig");
 const Group = @import("Group.zig");
 const Window = @import("Window.zig");
 const boxes = @import("boxes.zig");
-const label_text = @import("label.zig");
+const label_text = @import("label_text.zig");
 const Flags = @import("flags.zig").Flags;
 const Rectangle = @import("geometry.zig").Rectangle;
 const Widget = @This();
@@ -140,7 +140,7 @@ layout_damage: LayoutDamage = .{ .contents = true },
 when: When = .{ .release = true },
 parent: ?*Group = null,
 callback: Callback = .{ .function = setChanged },
-/// See label.zig for what & and @ do. Change it with setLabel or copyLabel.
+/// See label_text.zig for what & and @ do. Change it with setLabel or copyLabel.
 label: []const u8 = "",
 /// Drawn along with the label. Not owned.
 image: ?*const Symbol = null,

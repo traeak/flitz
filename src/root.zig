@@ -175,7 +175,7 @@ pub const SharedImage = @import("SharedImage.zig");
 pub const StateImage = @import("StateImage.zig");
 pub const TiledImage = @import("TiledImage.zig");
 pub const bidi = @import("bidi.zig");
-pub const label = @import("label.zig");
+pub const label = @import("label_text.zig");
 pub const LabelType = label.LabelType;
 
 pub const Rectangle = @import("geometry.zig").Rectangle;

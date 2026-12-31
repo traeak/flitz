@@ -21,7 +21,7 @@ const Tooltip = @import("Tooltip.zig");
 const Widget = @import("Widget.zig");
 const boxes = @import("boxes.zig");
 const images = @import("image.zig");
-const label_text = @import("label.zig");
+const label_text = @import("label_text.zig");
 const platform = @import("platform.zig");
 const MapView = @This();
 

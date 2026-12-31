@@ -135,7 +135,7 @@ test "labels break where they were measured" {
     const text = "some words that need several lines, because there is little room for them";
     for (scales) |scale| for ([_]i32{ 50, 77, 100, 131 }) |width| {
         const flags: flitz.Flags = .{ .align_wrap = true, .align_left = true, .align_top = true, .align_inside = true };
-        const size = try @import("../label.zig").measureWith(.helvetica, 12, text, width, flags);
+        const size = try @import("../label_text.zig").measureWith(.helvetica, 12, text, width, flags);
         var surface: flitz.Surface = .{ .scale = scale };
         defer surface.deinit(testing.allocator);
         try surface.resize(testing.allocator, flitz.Surface.count(width + 30, scale), flitz.Surface.count(size.h + 30, scale));
@@ -145,7 +145,7 @@ test "labels break where they were measured" {
         c.font = .helvetica;
         c.size = 12;
         c.color = .black;
-        try @import("../label.zig").drawText(&c, text, .init(0, 0, width, size.h), flags);
+        try @import("../label_text.zig").drawText(&c, text, .init(0, 0, width, size.h), flags);
         // The last line is there, and nothing below it.
         const u: flitz.platform.Units = .{ .scale = scale };
         var last: u32 = 0;
