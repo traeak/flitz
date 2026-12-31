@@ -29,6 +29,7 @@ pub const TabGroup = @import("TabGroup.zig");
 /// What people write to each other.
 pub const ChatView = @import("ChatView.zig");
 pub const SheetView = @import("SheetView.zig");
+pub const FlameGraph = @import("FlameGraph.zig");
 pub const CropView = @import("CropView.zig");
 /// Panels that the user arranges.
 pub const DockGroup = @import("DockGroup.zig");

@@ -262,6 +262,9 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     numbers_of_pages.setValue(9);
     const sizes: *flitz.TreeMap = try .create(g, .{}, "");
     try sizes.setSource(.{ .context = g, .vtable = &.{ .item = halfOf, .count = twoIn, .child = childOf } }, 1);
+    const flames: *flitz.FlameGraph = try .create(g, .{}, "");
+    try flames.setSource(sizes.source, 1);
+    flames.wanted_rows = 4;
     const shades: *flitz.GradientInput = try .create(g, .{}, "Colors:");
     const spot: *flitz.PointInput = try .create(g, .{}, "");
     const sketch: *flitz.SketchInput = try .create(g, .{}, "");
@@ -319,6 +322,7 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(texts),
         fixed(numbers_of_pages),
         fixed(sizes),
+        fixed(flames),
         fixed(shades),
         fixed(spot),
         fixed(graph),
@@ -396,7 +400,7 @@ fn sheetCell(_: *anyopaque, p: flitz.SheetView.Place) flitz.Widget.Error!flitz.S
     return .{ .text = if (p.row == 0) "Some text" else "12.5" };
 }
 
-/// For a TreeMap: every item is half as large as the one that it is in, and has two others down to number 15.
+/// For a TreeMap and a FlameGraph: every item is half as large as the one that it is in, and has two others down to number 15.
 fn halfOf(_: *anyopaque, i: usize) flitz.Widget.Error!flitz.TreeMap.Item {
     return .{ .name = "An item", .size = 1 / @as(f64, @floatFromInt(i)) };
 }

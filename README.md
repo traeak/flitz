@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat, run-crop, run-sheet
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat, run-crop, run-sheet, run-flame
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -1502,6 +1502,29 @@ fn child(context: *anyopaque, i: usize, n: usize) usize { ... } // The number of
 
 See examples/sizes.zig, which shows any directory.
 
+## Where the time goes
+
+A `FlameGraph` shows what a program spends its time with: every function is a bar, as wide as the time it took, and what it has called are the
+bars in the next row. FLTK 2 has nothing like it. It takes the same source as a `TreeMap`, so a program can show the same things in both: there one
+sees the largest ones, and here what they are in.
+
+```zig
+const flames: *flitz.FlameGraph = try .create(&window.group, .{}, "");
+try flames.setSource(.{ .context = &profile, .vtable = &.{ .item = item, .count = count, .child = child } }, root);
+flames.grows_up = true; // The root is at the bottom, as flames are.
+try flames.setSearch("alloc"); // The others fade.
+```
+
+- The bars are in the order of the program. What is left over at the end of a row is what the item above it has taken itself. If items do
+  not have their own colors the same names have the same one.
+- A double click, or the enter key, gives a bar all the width. Those that it is in stay and lead back the same way. Backspace goes to where
+  it was before, and the home key to the root. `enter`, `enterPath` and `leave` do that for the program.
+- The arrow keys go to the bars beside the selected one, to the one that it is in, and to the largest one in it.
+- After a callback `reason` tells what the user did, `current` is the selected item and `top` the one with all the width.
+- Bars that are too narrow to be seen are left out with all that is in them. Call `itemsChanged` when there are other items or sizes.
+
+See examples/flame.zig, which reads what `perf` and others have measured, after a tool has "folded" it into lines such as `main;draw;text 120`.
+
 ## Drawing by hand
 
 A `SketchInput` is a field to draw in with the mouse or a pen, such as for a signature. FLTK 2 has nothing like it:
@@ -2257,8 +2280,8 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup, DockGroup,
   WizardGroup, StepBar, PageBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, IconView, HexView, LogView, ChatView, DiffView, TreeMap, GraphView, Timeline, HeatMap, BoardView, GpuView, ProgressBar, Meter, Rating, ComboBox,
-  PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, TextDisplay (also as an editor), Menu,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, CropView, IconView, HexView, LogView, ChatView, DiffView, TreeMap, FlameGraph, GraphView, Timeline, HeatMap, BoardView, GpuView, ProgressBar, Meter, Rating, ComboBox,
+  PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, SheetView, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, SketchInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
   Planner, AppointmentForm, TaskForm, ZoneInput and RepeatInput.
