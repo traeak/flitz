@@ -56,6 +56,15 @@ is_looking: bool = false,
 /// In watch(), when the user may hold the window.
 is_dragging: bool = false,
 
+const NormalSize = struct {
+    w: i32,
+    h: i32,
+    /// Of the units.
+    scale: f32,
+    /// How much of the width of the monitor it had.
+    share: f32 = 0,
+};
+
 const Shown = struct {
     id: sdl.WindowId,
     sdl_window: *sdl.Window,
@@ -70,8 +79,10 @@ const Shown = struct {
     limits: platform.SizeLimits = .{},
     /// Of the units that the size of rect is in. Zero if not known yet.
     scale: f32 = 0,
-    /// The size it gets again as soon as the user has let go of it, as it came to a monitor with another scale.
-    wanted: ?struct { w: i32, h: i32 } = null,
+    /// It has come to a monitor with another scale, but keeps the old one until the user lets go of it.
+    is_held: bool = false,
+    /// The size it had when it was last neither maximized nor something else.
+    normal: ?NormalSize = null,
     /// Freed with the window.
     mask: platform.Mask = .{ .width = 0, .height = 0, .pixels = &.{} },
 };
@@ -239,7 +250,7 @@ fn surfaceOf(image: @import("image.zig").Image) ?*sdl.WindowSurface {
 fn scaleOf(context: *anyopaque, handle: ?platform.Handle) f32 {
     const b = from(context);
     if (app.forced_scale) |v| return v;
-    if (handle) |h| if (b.get(h)) |s| return usable(sdl.SDL_GetWindowDisplayScale(s.sdl_window));
+    if (handle) |h| if (b.get(h)) |s| return if (s.is_held) s.scale else usable(sdl.SDL_GetWindowDisplayScale(s.sdl_window));
     const display = sdl.SDL_GetPrimaryDisplay();
     return usable(usable(sdl.SDL_GetDisplayContentScale(display)) * densityOf(display));
 }
@@ -265,7 +276,7 @@ fn rescale(context: *anyopaque, to: ?f32) void {
         }
         s.rect = r;
         s.scale = now.scale;
-        s.wanted = null;
+        if (s.window.state == .normal) s.normal = .{ .w = r.w, .h = r.h, .scale = now.scale };
         s.window.systemMoved(r);
     }
 }
@@ -423,6 +434,8 @@ fn createWindow(context: *anyopaque, options: platform.Options) Error!platform.H
         const now = b.unitsOf(s);
         if (now.scale != units.scale) _ = sdl.SDL_SetWindowSize(window, size(now.length(r.w)), size(now.length(r.h)));
         writeLimits(window, now.limits(options.limits));
+        s.scale = now.scale;
+        s.normal = .{ .w = r.w, .h = r.h, .scale = now.scale };
         // Also turns on input methods.
         _ = sdl.SDL_StartTextInput(window);
     }
@@ -550,7 +563,12 @@ fn setRect(context: *anyopaque, handle: platform.Handle, r: Rectangle) void {
     const old = s.rect;
     s.rect = r;
     const units = b.unitsOf(s);
-    if (r.w != old.w or r.h != old.h) _ = sdl.SDL_SetWindowSize(s.sdl_window, size(units.length(r.w)), size(units.length(r.h)));
+    if (r.w != old.w or r.h != old.h) {
+        _ = sdl.SDL_SetWindowSize(s.sdl_window, size(units.length(r.w)), size(units.length(r.h)));
+        if (s.normal) |*n| if (stateOf(s) == .normal) {
+            n.* = .{ .w = r.w, .h = r.h, .scale = units.scale, .share = n.share };
+        };
+    }
     if (r.x == old.x and r.y == old.y) return;
     const origin = b.originOf(s);
     _ = sdl.SDL_SetWindowPosition(s.sdl_window, units.place(r.x - origin.x), units.place(r.y - origin.y));
@@ -562,37 +580,78 @@ fn originOf(b: *Sdl3, s: *const Shown) Rectangle {
     return if (b.find(s.parent)) |parent| parent.rect else .{};
 }
 
-/// The system and SDL leave a window as many pixels as it had when it comes to a monitor with another scale. It has to
-/// have as many units instead.
-fn noticeScale(b: *Sdl3, s: *Shown) void {
+/// Windows and SDL leave a window as many pixels as it had when it comes to a monitor with another scale. It has to have
+/// as many units instead.
+fn followScale(b: *Sdl3, s: *Shown) void {
+    s.is_held = false;
     const old: platform.Units = .{ .scale = s.scale };
     const units = b.unitsOf(s);
-    if (units.scale == old.scale) return;
+    const is_other = old.scale != 0 and units.scale != old.scale;
+    const is_normal = s.kind == .normal and stateOf(s) == .normal;
+    // It would jump back and forth between the monitors while the user drags it.
+    if (is_other and is_normal and b.is_dragging and keeps_pixels) {
+        s.is_held = true;
+        return;
+    }
     s.scale = units.scale;
-    if (old.scale == 0 or s.kind != .normal or s.wanted != null or stateOf(s) != .normal) return;
+    if (s.kind != .normal) return;
     var w: c_int = 0;
     var h: c_int = 0;
-    if (!sdl.SDL_GetWindowSize(s.sdl_window, &w, &h)) return;
-    // Otherwise the system has given it another size, such as half of the monitor.
-    if (2 < @abs(w - old.length(s.rect.w)) or 2 < @abs(h - old.length(s.rect.h))) return;
-    s.wanted = .{ .w = s.rect.w, .h = s.rect.h };
+    const has_size = sdl.SDL_GetWindowSize(s.sdl_window, &w, &h);
+    // The old limits could be in the way.
+    const limits = units.limits(s.limits);
+    if (is_other) writeLimits(s.sdl_window, limits);
+    if (!is_normal or !has_size) return;
+    if (s.normal) |n| if (n.scale != units.scale) {
+        const before: platform.Units = .{ .scale = n.scale };
+        if (isLeft(w, before.length(n.w), limits.min_w) and isLeft(h, before.length(n.h), limits.min_h)) {
+            s.normal = .{ .w = n.w, .h = n.h, .scale = units.scale, .share = n.share };
+            return resizeInPlace(s, size(units.length(n.w)), size(units.length(n.h)));
+        }
+        // Windows wanted to give it a part of the monitor, but the old limits did not allow that.
+        const least = old.length(s.limits.min_w);
+        if (keeps_pixels and is_other and limits.min_w < w and w <= least + 2) {
+            var share = n.share;
+            // It was too wide before, too.
+            if (n.w <= s.limits.min_w + 1) share = for ([_]f32{ 2.0 / 3.0, 0.5, 1.0 / 3.0 }) |v| {
+                if (v < share) break v;
+            } else 0.25;
+            const wide = @max(limits.min_w, std.math.lossyCast(i32, share * widthOfMonitor(s)));
+            if (wide < w) {
+                _ = sdl.SDL_SetWindowSize(s.sdl_window, size(wide), h);
+                w = size(wide);
+            }
+        }
+    };
+    s.normal = .{
+        .w = units.lengthBack(w),
+        .h = units.lengthBack(h),
+        .scale = units.scale,
+        .share = if (keeps_pixels) @as(f32, @floatFromInt(w)) / widthOfMonitor(s) else 0,
+    };
+}
+
+/// Where a window has to be resized when its scale changes. Elsewhere the system does that.
+const keeps_pixels = @import("builtin").os.tag == .windows;
+
+/// If only the new limits have changed this length. Otherwise the system has, such as to half of the monitor.
+fn isLeft(now: c_int, before: i32, least: i32) bool {
+    return @abs(now - before) <= 2 or (before < now and now <= least + 2);
+}
+
+fn widthOfMonitor(s: *const Shown) f32 {
+    var area: sdl.Rect = undefined;
+    if (!sdl.SDL_GetDisplayUsableBounds(sdl.SDL_GetDisplayForWindow(s.sdl_window), &area)) return 1;
+    return @floatFromInt(@max(1, area.w));
 }
 
 /// Its middle stays where it is. If it was the corner, the window could be mostly on the other monitor again.
-fn resizeToWanted(b: *Sdl3, s: *Shown) void {
-    const wanted = s.wanted orelse return;
-    s.wanted = null;
-    if (stateOf(s) != .normal) return;
-    const units = b.unitsOf(s);
+fn resizeInPlace(s: *Shown, w: c_int, h: c_int) void {
     var x: c_int = 0;
     var y: c_int = 0;
     var old_w: c_int = 0;
     var old_h: c_int = 0;
     const has_place = sdl.SDL_GetWindowPosition(s.sdl_window, &x, &y) and sdl.SDL_GetWindowSize(s.sdl_window, &old_w, &old_h);
-    // The old limits could be in the way.
-    writeLimits(s.sdl_window, units.limits(s.limits));
-    const w = size(units.length(wanted.w));
-    const h = size(units.length(wanted.h));
     _ = sdl.SDL_SetWindowSize(s.sdl_window, w, h);
     if (!has_place or (w == old_w and h == old_h)) return;
     x += @divTrunc(old_w - w, 2);
@@ -607,9 +666,7 @@ fn resizeToWanted(b: *Sdl3, s: *Shown) void {
 
 /// Tells the toolkit if the window is not where it thinks.
 fn checkRect(b: *Sdl3, s: *Shown) void {
-    b.noticeScale(s);
-    // It would jump back and forth between the monitors while the user drags it.
-    if (!b.is_dragging) b.resizeToWanted(s);
+    b.followScale(s);
     var r = s.rect;
     const units = b.unitsOf(s);
     var x: c_int = 0;
