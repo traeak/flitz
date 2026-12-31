@@ -1,7 +1,7 @@
 # Trying flitz on a real desktop
 
 `zig build test` needs no display and cannot tell how flitz behaves on a desktop. These steps are for that. Most needed are macOS, where
-nobody has tried it yet, and Wayland with GNOME or KDE, where only a small compositor was used. For Windows see [below](#tried-so-far).
+only some examples were started yet, and Wayland with GNOME or KDE, where only a small compositor was used. For Windows see [below](#tried-so-far).
 
 Do part A everywhere, and then the part for the system. Something is wrong if it differs from "you should see", if a program ends by itself, or if it
 prints an error. If time is short, steps 1 to 5 tell the most.
@@ -19,7 +19,7 @@ All of this needs Zig 0.17.1, and uses the SDL3 backend.
 **Windows**, built on Linux and then copied. Get the SDL3-devel package for MinGW from the releases of SDL and unpack it. In its
 `x86_64-w64-mingw32/lib` copy `libSDL3.dll.a` to `libSDL3.a`. Then:
 
-    zig build -Dbackend=sdl3 -Dtarget=x86_64-windows-gnu -p ../flitz-windows \
+    zig build -Dtarget=x86_64-windows-gnu -p ../flitz-windows \
         --search-prefix path/to/x86_64-w64-mingw32
     cp path/to/x86_64-w64-mingw32/bin/SDL3.dll ../flitz-windows/bin/
 
@@ -28,7 +28,7 @@ Copy `../flitz-windows/bin` to the other computer. Start the programs from a ter
 **macOS**, on the Mac itself, with Homebrew:
 
     brew install sdl3 pkgconf
-    zig build -Dbackend=sdl3
+    zig build
     zig-out/bin/hello
 
 The names below are those of the programs in `bin`.

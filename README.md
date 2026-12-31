@@ -10,7 +10,7 @@ from nine patch images, right-to-left text and more. It is not a part of the FLT
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
 
-    zig build -Dbackend=sdl3  # also for run-... and test
+    zig build -Dbackend=sdl3  # also for run-... and test; not needed on Windows and macOS
 
 Needs Zig 0.17.1, and libX11 or SDL 3.2 or newer. At run time it needs the
 Liberation or DejaVu fonts, see [Fonts](#fonts); `font_dirs` in the options of `flitz.init` adds
@@ -2344,9 +2344,9 @@ pictures. Others can be passed to `flitz.init` without changing the library. One
 files too sets `waits_for_files`, takes them from `app.listFiles` and calls `app.filesReady`.
 
 `zig build -Dbackend=x11|sdl3|none` chooses. The default is x11 on Linux and BSD,
-and none elsewhere. What to know about SDL 3:
+sdl3 on Windows and macOS, and none elsewhere. What to know about SDL 3:
 
-- It was tested on Linux, with X11 and Wayland, and on Windows 11 in a virtual machine, but not yet on macOS.
+- It was tested on Linux, with X11 and Wayland, and on Windows 11 in a virtual machine. The examples run on macOS, too, but not everything was tried there yet.
   [TESTING.md](TESTING.md) says what to try there.
 - With Wayland, menus that are taller than the screen cannot be scrolled, and a
   click on the empty desktop may not close a menu.
@@ -2361,7 +2361,7 @@ and none elsewhere. What to know about SDL 3:
 For Windows, also from another system, get the SDL3-devel package for MinGW and unpack it. In its
 x86_64-w64-mingw32/lib copy libSDL3.dll.a to libSDL3.a, the name that Zig looks for. Then:
 
-    zig build -Dbackend=sdl3 -Dtarget=x86_64-windows-gnu --search-prefix path/to/x86_64-w64-mingw32
+    zig build -Dtarget=x86_64-windows-gnu --search-prefix path/to/x86_64-w64-mingw32
 
 SDL3.dll from its bin has to be next to the programs.
 

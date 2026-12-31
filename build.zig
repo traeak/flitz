@@ -16,9 +16,10 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    const backend = b.option(Backend, "backend", "What shows the windows (default: x11 on Linux and BSD, or else none)") orelse
+    const backend = b.option(Backend, "backend", "What shows the windows (default: x11 on Linux and BSD, sdl3 on Windows and macOS, or else none)") orelse
         switch (target.result.os.tag) {
             .linux, .freebsd, .openbsd, .netbsd, .dragonfly, .illumos => Backend.x11,
+            .windows, .macos => .sdl3,
             else => .none,
         };
     // On Windows it is rarely there, and if this is built elsewhere it tells about the wrong SDL.
