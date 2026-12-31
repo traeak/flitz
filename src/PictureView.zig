@@ -68,6 +68,8 @@ most_zoom: f64 = 32,
 blocks_from: f64 = 3,
 /// The next layout puts this place of the picture there in the view.
 wanted: ?struct { x: f64, y: f64, at: [2]i32 } = null,
+/// Where it has scrolled to by that, as area.x and area.y are rounded. Else what is at the mouse would move away with many steps.
+exact: [2]f64 = .{ 0, 0 },
 dragged: ?struct { x: i32, y: i32, area_x: i32, area_y: i32, cursor: ?platform.Cursor } = null,
 /// Why it called back.
 reason: Reason = .zoomed,
@@ -471,9 +473,15 @@ fn zoomAt(v: *PictureView, zoom: f64, at: [2]i32) Error!bool {
     if (new == v.zoom and !v.fits) return false;
     const p = v.place();
     const view = v.area.view;
+    // What was lost by rounding, if it was not scrolled since then.
+    var rest: [2]f64 = undefined;
+    for (&rest, v.exact, [2]i32{ v.area.x, v.area.y }) |*r, exact, now| {
+        r.* = exact - @as(f64, @floatFromInt(now));
+        if (0.5 < @abs(r.*)) r.* = 0;
+    }
     v.wanted = .{
-        .x = std.math.clamp(@as(f64, @floatFromInt(at[0] - p.x)) / v.zoom, 0, @as(f64, @floatFromInt(i.width))),
-        .y = std.math.clamp(@as(f64, @floatFromInt(at[1] - p.y)) / v.zoom, 0, @as(f64, @floatFromInt(i.height))),
+        .x = std.math.clamp((@as(f64, @floatFromInt(at[0] - p.x)) + rest[0]) / v.zoom, 0, @as(f64, @floatFromInt(i.width))),
+        .y = std.math.clamp((@as(f64, @floatFromInt(at[1] - p.y)) + rest[1]) / v.zoom, 0, @as(f64, @floatFromInt(i.height))),
         .at = .{ at[0] - view.x, at[1] - view.y },
     };
     v.fits = false;
@@ -542,8 +550,12 @@ fn layout(w: *Widget) Error!void {
         a.x = 0;
         a.y = 0;
         const p = v.place();
-        a.x = @intFromFloat(@max(0, @round(t.x * v.zoom) + @as(f64, @floatFromInt(p.x - a.view.x - t.at[0]))));
-        a.y = @intFromFloat(@max(0, @round(t.y * v.zoom) + @as(f64, @floatFromInt(p.y - a.view.y - t.at[1]))));
+        v.exact = .{
+            @max(0, t.x * v.zoom + @as(f64, @floatFromInt(p.x - a.view.x - t.at[0]))),
+            @max(0, t.y * v.zoom + @as(f64, @floatFromInt(p.y - a.view.y - t.at[1]))),
+        };
+        a.x = @intFromFloat(@round(v.exact[0]));
+        a.y = @intFromFloat(@round(v.exact[1]));
         a.arrange(v.inside(), v.shownSize());
     }
     w.redraw();

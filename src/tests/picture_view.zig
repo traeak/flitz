@@ -687,3 +687,33 @@ test "marking past the edge of the view" {
     try expect(!app.hasTimeout(pending));
     try mouse(&s, window, 160, 140, false);
 }
+
+test "zooming a picture with many small steps" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
+    defer window.destroy();
+    const v: *flitz.PictureView = try .create(&window.group, .init(0, 0, 104, 64), "");
+    v.setImage(try placesPicture(1000, 800));
+    try window.show();
+    try app.check();
+    // Large enough to be scrolled both ways.
+    try v.setZoom(0.3);
+    v.area.scrollTo(71, 43);
+    try app.check();
+    const here = placeIn(v, 77, 41);
+    for ([_]f32{ -0.17, 0.17 }) |by| {
+        while (if (by < 0) v.zoom < 12 else 0.32 < v.zoom) {
+            try zoomWheel(&s, window, 77, 41, by);
+            // No more than what is rounded once.
+            for (here, placeIn(v, 77, 41)) |before, now| try expect(@abs(before - now) * v.zoom < 0.501);
+        }
+    }
+    // After scrolling it is another one that stays.
+    v.area.scrollBy(9, 5);
+    try app.check();
+    const other = placeIn(v, 77, 41);
+    try zoomWheel(&s, window, 77, 41, -1);
+    for (other, placeIn(v, 77, 41)) |before, now| try expect(@abs(before - now) * v.zoom < 0.501);
+}
