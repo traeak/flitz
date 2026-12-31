@@ -55,8 +55,9 @@ reset_time: u64 = 0,
 is_looking: bool = false,
 /// In watch(), when the user may hold the window.
 is_dragging: bool = false,
-/// On a Mac, the program has come to the front once.
-was_raised: bool = false,
+/// On a Mac, the window that brings the program to the front when it starts, and how often that is still tried.
+first_window: ?sdl.WindowId = null,
+raises_left: u8 = 20,
 
 const NormalSize = struct {
     w: i32,
@@ -468,12 +469,7 @@ fn show(context: *anyopaque, handle: platform.Handle) void {
     } else {
         s.visible = true;
         _ = sdl.SDL_ShowWindow(s.sdl_window);
-        // Since macOS 14, SDL leaves a program that starts behind the others, such as the terminal it was started from.
-        // Later windows do not get in the way of what the user does elsewhere.
-        if (@import("builtin").os.tag == .macos and s.kind == .normal and !b.was_raised) {
-            b.was_raised = true;
-            _ = sdl.SDL_RaiseWindow(s.sdl_window);
-        }
+        if (is_mac and s.kind == .normal and b.first_window == null) b.first_window = s.id;
     }
 }
 
@@ -892,8 +888,11 @@ fn wait(context: *anyopaque, timeout_ns: ?u64) Error!void {
     if (b.grabbed and !b.is_wayland and (ms < 0 or 25 < ms)) ms = 25;
     // SDL only looks for the answer when it is asked for events, and that is no event, either.
     if (b.question != null and (ms < 0 or 50 < ms)) ms = 50;
+    const comes_to_front = is_mac and b.first_window != null and 0 < b.raises_left;
+    if (comes_to_front and (ms < 0 or 50 < ms)) ms = 50;
     defer if (b.question) |q| q.look();
     defer b.checkButtons();
+    defer if (comes_to_front) b.comeToFront();
     var e: sdl.Event = undefined;
     if (!b.nextEvent(&e, ms)) return;
     b.dispatch(&e);
@@ -901,6 +900,40 @@ fn wait(context: *anyopaque, timeout_ns: ?u64) Error!void {
     // ends when those are done that were there, so that drawing gets its turn.
     while (b.nextEvent(&e, 0)) b.dispatch(&e);
     if (b.pens.takeHeld()) |held| b.dispatchFrom(&held.event, held.pen);
+}
+
+const is_mac = @import("builtin").os.tag == .macos;
+
+/// Since macOS 14, SDL leaves a program that starts behind the others, such as the terminal it was started from. The system
+/// ignores it if this is asked for before the program has looked for events, and maybe for a moment after that. Later windows
+/// do not get in the way of what the user does elsewhere.
+fn comeToFront(b: *Sdl3) void {
+    const id = b.first_window orelse return;
+    if (b.raises_left == 0) return;
+    b.raises_left -= 1;
+    const s = b.find(id) orelse {
+        b.raises_left = 0;
+        return;
+    };
+    const objc = sdl.SDL_LoadObject("/usr/lib/libobjc.A.dylib") orelse return;
+    defer sdl.SDL_UnloadObject(objc);
+    const classOf: *const fn ([*:0]const u8) callconv(.c) ?*anyopaque = @ptrCast(sdl.SDL_LoadFunction(objc, "objc_getClass") orelse return);
+    const nameOf: *const fn ([*:0]const u8) callconv(.c) ?*anyopaque = @ptrCast(sdl.SDL_LoadFunction(objc, "sel_registerName") orelse return);
+    const send = sdl.SDL_LoadFunction(objc, "objc_msgSend") orelse return;
+    // It has to be called as what the method is.
+    const fetch: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) ?*anyopaque = @ptrCast(send);
+    const ask: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) bool = @ptrCast(send);
+    const call: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) void = @ptrCast(send);
+
+    const program = fetch(classOf("NSApplication"), nameOf("sharedApplication"));
+    if (ask(program, nameOf("isActive"))) {
+        b.raises_left = 0;
+        return;
+    }
+    _ = sdl.SDL_RaiseWindow(s.sdl_window);
+    // In front of the windows of others even if the system does not let the program have the keyboard.
+    const window = sdl.SDL_GetPointerProperty(sdl.SDL_GetWindowProperties(s.sdl_window), "SDL.window.cocoa.window", null) orelse return;
+    call(window, nameOf("orderFrontRegardless"));
 }
 
 fn nextEvent(b: *Sdl3, e: *sdl.Event, ms: i32) bool {
@@ -1925,6 +1958,10 @@ const sdl = struct {
     extern fn SDL_HideCursor() bool;
     extern fn SDL_CaptureMouse(bool) bool;
     extern fn SDL_GetTicks() u64;
+    extern fn SDL_LoadObject([*:0]const u8) ?*anyopaque;
+    extern fn SDL_UnloadObject(*anyopaque) void;
+    extern fn SDL_LoadFunction(*anyopaque, [*:0]const u8) ?*const fn () callconv(.c) void;
+    extern fn SDL_GetPointerProperty(PropertiesId, [*:0]const u8, ?*anyopaque) ?*anyopaque;
 
     extern fn SDL_RegisterEvents(c_int) u32;
     extern fn SDL_PushEvent(*Event) bool;
