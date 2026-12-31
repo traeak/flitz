@@ -262,6 +262,8 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     numbers_of_pages.setValue(9);
     const sizes: *flitz.TreeMap = try .create(g, .{}, "");
     try sizes.setSource(.{ .context = g, .vtable = &.{ .item = halfOf, .count = twoIn, .child = childOf } }, 1);
+    const wave: *flitz.WaveView = try .create(g, .{}, "");
+    wave.setSource(.{ .context = g, .vtable = &.{ .peaks = peaksOf }, .count = 500, .channels = 2, .rate = 100 });
     const flames: *flitz.FlameGraph = try .create(g, .{}, "");
     try flames.setSource(sizes.source, 1);
     flames.wanted_rows = 4;
@@ -323,6 +325,7 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(numbers_of_pages),
         fixed(sizes),
         fixed(flames),
+        fixed(wave),
         fixed(shades),
         fixed(spot),
         fixed(graph),
@@ -398,6 +401,10 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
 
 fn sheetCell(_: *anyopaque, p: flitz.SheetView.Place) flitz.Widget.Error!flitz.SheetView.Cell {
     return .{ .text = if (p.row == 0) "Some text" else "12.5" };
+}
+
+fn peaksOf(_: *anyopaque, _: u8, _: flitz.WaveView.Range) flitz.Widget.Error!flitz.WaveView.Peaks {
+    return .{ .low = -0.5, .high = 0.7 };
 }
 
 /// For a TreeMap and a FlameGraph: every item is half as large as the one that it is in, and has two others down to number 15.

@@ -20,6 +20,7 @@ const Widget = @import("Widget.zig");
 const boxes = @import("boxes.zig");
 const label_text = @import("label.zig");
 const platform = @import("platform.zig");
+const time_scale = @import("time_scale.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const Timeline = @This();
 
@@ -77,12 +78,8 @@ pub const Reason = enum {
     marked,
 };
 
-/// What the numbers are.
-pub const Unit = enum {
-    plain,
-    /// Shown as 1:05 or 1:00:00.
-    seconds,
-};
+pub const Unit = time_scale.Unit;
+pub const write = time_scale.write;
 
 const Part = enum { start, whole, end };
 
@@ -250,7 +247,7 @@ fn lineHeight(w: *const Widget) Error!i32 {
 }
 
 pub fn rowHeight(w: *const Widget) Error!i32 {
-    return try lineHeight(w) + w.scaled(10);
+    return time_scale.height(w);
 }
 
 fn textWidth(w: *const Widget, text: []const u8) Error!i32 {
@@ -292,19 +289,23 @@ fn layout(w: *Widget) Error!void {
     try t.group.layoutChildren();
 }
 
+fn scale(t: *const Timeline) time_scale.Scale {
+    return .{ .unit = t.unit, .first = t.first, .last = t.last, .zoom = t.zoom, .view = t.area.view, .hidden = t.area.x };
+}
+
 /// From the start of the content.
 fn pixels(t: *const Timeline, value: f64) i32 {
-    return @intFromFloat(@round(std.math.clamp((value - t.first) * t.zoom, -(1 << 29), 1 << 29)));
+    return t.scale().pixels(value);
 }
 
 /// Where a time is in the widget.
 pub fn xOf(t: *const Timeline, value: f64) i32 {
-    return t.area.view.x - t.area.x + t.pixels(value);
+    return t.scale().xOf(value);
 }
 
 /// The time at a place in the widget.
 pub fn valueAt(t: *const Timeline, x: i32) f64 {
-    return t.first + @as(f64, @floatFromInt(x - t.area.view.x + t.area.x)) / t.zoom;
+    return t.scale().valueAt(x);
 }
 
 /// The nearest that the user may choose.
@@ -721,55 +722,6 @@ fn pointed(t: *Timeline) Error!void {
     Tooltip.enter(w, area, name);
 }
 
-// The times
-
-/// How far the times that are written are from each other. There is room for "least" pixels.
-fn tickStep(unit: Unit, zoom: f64, room: f64) f64 {
-    const wanted = room / zoom;
-    if (unit == .seconds and 1 < wanted) {
-        for ([_]f64{ 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400 }) |s| if (wanted <= s) return s;
-    }
-    const power = std.math.pow(f64, 10, @floor(@log10(wanted)));
-    for ([_]f64{ 1, 2, 5 }) |k| if (wanted <= k * power * (1 + 1e-9)) return k * power;
-    return 10 * power;
-}
-
-/// With as many digits as the step needs.
-pub fn write(buffer: *[48]u8, unit: Unit, value: f64, step: f64) []const u8 {
-    const digits: usize = @intFromFloat(std.math.clamp(@ceil(-@log10(step) - 1e-9), 0, 12));
-    // Not more than fit there.
-    const v = std.math.clamp(value, -1e15, 1e15);
-    if (unit == .plain) return std.fmt.bufPrint(buffer, "{d:.[1]}", .{ if (@abs(v) < step / 1000) 0 else v, digits }) catch unreachable;
-    const power = std.math.pow(f64, 10, @floatFromInt(digits));
-    const all: u64 = @intFromFloat(@round(@abs(v) * power));
-    const whole: u64 = @intFromFloat(power);
-    const seconds = all / whole;
-    const sign = if (v < 0 and all != 0) "-" else "";
-    var out: std.Io.Writer = .fixed(buffer);
-    (if (seconds < 3600)
-        out.print("{s}{d}:{d:0>2}", .{ sign, seconds / 60, seconds % 60 })
-    else
-        out.print("{s}{d}:{d:0>2}:{d:0>2}", .{ sign, seconds / 3600, seconds / 60 % 60, seconds % 60 })) catch unreachable;
-    if (0 < digits) out.print(".{d:0>[1]}", .{ all % whole, digits }) catch unreachable;
-    return out.buffered();
-}
-
-/// Room for the widest one, and a gap.
-fn stepNow(t: *const Timeline) Error!f64 {
-    const w = &t.group.widget;
-    var wide: i32 = 0;
-    var step = tickStep(t.unit, t.zoom, @floatFromInt(w.scaled(20)));
-    // More digits need more room, but then there are less.
-    for (0..3) |_| {
-        for ([_]f64{ t.first, t.last }) |v| {
-            var buffer: [48]u8 = undefined;
-            wide = @max(wide, try textWidth(w, write(&buffer, t.unit, v, step)));
-        }
-        step = tickStep(t.unit, t.zoom, @floatFromInt(wide + w.scaled(16)));
-    }
-    return step;
-}
-
 // Drawing
 
 fn draw(w: *Widget, c: *Canvas) Error!void {
@@ -796,7 +748,6 @@ fn drawAll(t: *Timeline, c: *Canvas) Error!void {
     const line = try lineHeight(w);
     const h = try rowHeight(w);
     const pad = w.scaled(6);
-    const ascent = @ceil((try app.fonts.metrics(c.font, c.size)).ascent);
 
     // Around the bars: the times, the names and the corner.
     const all = w.style.get(.box).inset(w.flags, .sized(w.rect.w, w.rect.h));
@@ -823,26 +774,8 @@ fn drawAll(t: *Timeline, c: *Canvas) Error!void {
         }
     };
 
-    // The times, and lines below them.
-    const step = try t.stepNow();
     const head = t.header();
-    var n = @ceil(@max(t.first, t.valueAt(r.x) - step) / step - 1e-9);
-    const until = @min(t.last, t.valueAt(r.right()) + step);
-    while (n * step <= until + step * 1e-9) : (n += 1) {
-        const x = t.xOf(n * step);
-        {
-            try c.pushClip(r);
-            defer c.popClip();
-            c.color = ink.lerp(back, 0.85);
-            c.fillRect(.init(x, r.y, 1, r.h));
-        }
-        try c.pushClip(head);
-        defer c.popClip();
-        c.color = w.style.get(.label_color).lerp(button, fades);
-        c.fillRect(.init(x, head.bottom() - w.scaled(4), 1, w.scaled(4)));
-        var buffer: [48]u8 = undefined;
-        try c.drawText(write(&buffer, t.unit, n * step, step), @floatFromInt(x + w.scaled(3)), @as(f32, @floatFromInt(head.y + w.scaled(2))) + ascent);
-    }
+    try t.scale().draw(w, c, head);
 
     if (s) |k| {
         try c.pushClip(r);
@@ -864,23 +797,7 @@ fn drawAll(t: *Timeline, c: *Canvas) Error!void {
         };
     }
 
-    if (t.marker) |v| {
-        const x = t.xOf(v);
-        const half = w.scaled(5);
-        try c.pushClip(.init(r.x, head.y, r.w, r.bottom() - head.y));
-        defer c.popClip();
-        c.color = w.style.get(.selection_color).lerp(back, fades);
-        c.fillRect(.init(x, head.y, 1, r.bottom() - head.y));
-        const middle = @as(f32, @floatFromInt(x)) + 0.5;
-        const low: f32 = @floatFromInt(head.bottom());
-        const size: f32 = @floatFromInt(half);
-        try c.addVertex(middle - size, low - 2 * size);
-        try c.addVertex(middle + size, low - 2 * size);
-        try c.addVertex(middle + size, low - size);
-        try c.addVertex(middle, low);
-        try c.addVertex(middle - size, low - size);
-        try c.fillPath();
-    }
+    if (t.marker) |v| try t.scale().drawMarker(w, c, head, v);
 }
 
 fn drawBar(t: *const Timeline, c: *Canvas, bar: Bar, r: Rectangle, frame: ?Color, fades: f32) Error!void {
@@ -907,42 +824,4 @@ fn drawBar(t: *const Timeline, c: *Canvas, bar: Bar, r: Rectangle, frame: ?Color
     if (room.w < line) return;
     c.color = Color.black.contrast(color).lerp(color, fades);
     try label_text.drawCut(c, bar.name, room, .{ .align_left = true });
-}
-
-test tickStep {
-    const same = std.testing.expectApproxEqRel;
-    for ([_]struct { Unit, f64, f64 }{
-        // Zoom, for 50 pixels.
-        .{ .plain, 50, 1 },
-        .{ .plain, 49, 2 },
-        .{ .plain, 10, 5 },
-        .{ .plain, 9, 10 },
-        .{ .plain, 5000, 0.01 },
-        .{ .plain, 0.01, 5000 },
-        .{ .seconds, 60, 1 },
-        .{ .seconds, 40, 2 },
-        .{ .seconds, 4, 15 },
-        .{ .seconds, 1, 60 },
-        .{ .seconds, 0.01, 7200 },
-        .{ .seconds, 300, 0.2 },
-        .{ .seconds, 0.0001, 500000 },
-    }) |case| try same(case[2], tickStep(case[0], case[1], 50), 1e-9);
-}
-
-test write {
-    var buffer: [48]u8 = undefined;
-    for ([_]struct { Unit, f64, f64, []const u8 }{
-        .{ .plain, 3, 1, "3" },
-        .{ .plain, 0.30000000000000004, 0.1, "0.3" },
-        .{ .plain, -0.25, 0.05, "-0.25" },
-        .{ .plain, -1e-17, 0.1, "0.0" },
-        .{ .plain, 2000, 1000, "2000" },
-        .{ .seconds, 5, 1, "0:05" },
-        .{ .seconds, 65, 5, "1:05" },
-        .{ .seconds, 3725, 5, "1:02:05" },
-        .{ .seconds, 59.96, 0.1, "1:00.0" },
-        .{ .seconds, -61.5, 0.5, "-1:01.5" },
-        .{ .seconds, -1e-9, 0.5, "0:00.0" },
-        .{ .seconds, 1e300, 1, "277777777777:46:40" },
-    }) |case| try std.testing.expectEqualStrings(case[3], write(&buffer, case[0], case[1], case[2]));
 }

@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat, run-crop, run-sheet, run-flame
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat, run-crop, run-sheet, run-flame, run-wave
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -1638,6 +1638,34 @@ fn allows(context: *anyopaque, id: flitz.Timeline.Id, to: flitz.Timeline.Place) 
 
 See examples/timeline.zig.
 
+## Sound recordings
+
+A `WaveView` shows a recording as a wave, of which the user selects a part. FLTK 2 has nothing like it. flitz has no sound itself, so
+reading, playing and changing the recording is up to the program:
+
+```zig
+var samples: flitz.WaveView.Samples = try .init(gpa, data, 2); // From -1 to 1, left and right after each other.
+const wave: *flitz.WaveView = try .create(&window.group, .{}, "");
+wave.setSource(samples.source(44100));
+wave.setMarker(0); // What is played now. The user moves it at the top.
+
+const part = wave.selected(); // The numbers of the first sample, and of the one after the last.
+```
+
+- `Samples` is for recordings that are in memory, and also draws long ones at once. For others, such as those in a file, write a `Source`: its
+  `peaks` tells the lowest and the highest sample in a range. It is only asked for what is in view.
+- Dragging selects a part, and its ends can be moved. A click is a place between two samples. Shift goes on from what is selected, and the
+  escape key undoes it until the button is released.
+- The wheel scrolls, and with ctrl it zooms, down to single samples. So do the plus and minus keys and `setZoom`. `show` zooms to a part
+  and `showAll` to all of it. The middle button moves everything.
+- The arrow keys go one pixel or sample further, with ctrl a tenth of what is seen. Home and end go to the ends, all with shift to select. Ctrl+A
+  selects everything. The marker needs the mouse.
+- After a callback `reason` tells if another part is selected or the marker was moved.
+- `setCount` is for a recording that goes on, and `reveal` scrolls to what is played. `gain` makes quiet ones larger.
+- Time goes from left to right also in programs that are read from right to left.
+
+See examples/wave.zig, which reads .wav files.
+
 ## Boxes with lines between them
 
 A `GraphView` has boxes with inputs and outputs that the user connects, such as filters that work on a picture one after the other.
@@ -2280,7 +2308,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup, DockGroup,
   WizardGroup, StepBar, PageBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, CropView, IconView, HexView, LogView, ChatView, DiffView, TreeMap, FlameGraph, GraphView, Timeline, HeatMap, BoardView, GpuView, ProgressBar, Meter, Rating, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, CropView, IconView, HexView, LogView, ChatView, DiffView, TreeMap, FlameGraph, GraphView, Timeline, WaveView, HeatMap, BoardView, GpuView, ProgressBar, Meter, Rating, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, SheetView, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, SketchInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
