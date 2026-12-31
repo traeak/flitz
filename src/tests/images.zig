@@ -453,7 +453,13 @@ test "a symbol that moves, wherever it is shown" {
         }
         /// Everything looks as if it was all drawn just now.
         fn compare(w: *flitz.Window, picture: *flitz.MovingImage) !void {
-            const at = picture.content.moving.frames.index;
+            var at = picture.content.moving.frames.index;
+            // It may have gone on when another window was drawn. Then this one follows now.
+            for (0..100) |_| {
+                for (0..2) |_| try app.check();
+                if (picture.content.moving.frames.index == at) break;
+                at = picture.content.moving.frames.index;
+            } else return;
             const pixels = try testing.allocator.dupe(u32, w.surface.pixels);
             defer testing.allocator.free(pixels);
             w.widget().redraw();
