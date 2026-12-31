@@ -81,7 +81,9 @@ pub const LayoutDamage = packed struct(u8) {
     w: bool = false,
     h: bool = false,
     child: bool = false,
-    _: u2 = 0,
+    /// It was put into another group.
+    parent: bool = false,
+    _: u1 = 0,
     contents: bool = false,
 
     pub fn any(d: LayoutDamage) bool {

@@ -1127,3 +1127,105 @@ test "rows of a browser that are as high as their widgets" {
     try expect(sum < larger);
     try expectEqual(larger, b.extent.h);
 }
+
+test "a browser only measures the items that changed" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
+    defer window.destroy();
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 300, 200), "");
+    const other: *flitz.Browser = try .create(&window.group, .init(0, 0, 10, 10), "");
+    try other.group.widget.setStyle(.text_size, 30);
+    for ([_][]const u8{ "One", "Fruit/Apple", "Fruit/Pear", "Two" }) |path| _ = try b.add(path);
+    try window.show();
+    try app.check();
+    const two = b.items.children.items[2];
+    two.setLabel("Two");
+    try app.check();
+    const line = two.rect.h;
+    const width = b.extent.w;
+    try expect(0 < line);
+    try expectEqual(3 * line, b.extent.h);
+    // It would be found out if this was measured again.
+    two.label = "A label that is much longer than before";
+    const more = try b.add("3");
+    try app.check();
+    try expectEqual(4 * line, b.extent.h);
+    try expectEqual(width, b.extent.w);
+    // This one tells it.
+    more.setLabel("Two\nlines that are wide");
+    try app.check();
+    try expect(4 * line < b.extent.h and width < b.extent.w);
+    const wider = b.extent.w;
+    more.setLabel("3");
+    try app.check();
+    try expectEqual([2]i32{ width, 4 * line }, [2]i32{ b.extent.w, b.extent.h });
+    b.rowsChanged();
+    try app.check();
+    try expect(wider < b.extent.w);
+    two.setLabel("Two");
+    try app.check();
+    try expectEqual(width, b.extent.w);
+
+    // Styles do not tell it, but they are used when something else does.
+    try b.items.children.items[0].setStyle(.text_size, 24);
+    try b.group.widget.setStyle(.text_size, 15);
+    b.items.widget.relayout();
+    try app.check();
+    const large = b.items.children.items[2].rect.h;
+    try expect(line < large and large < b.items.children.items[0].rect.h);
+
+    // With what is inside, from a browser with larger text and back.
+    const fruit = b.items.children.items[1];
+    try expect(try b.setOpen(.init(&.{1}), true));
+    try app.check();
+    const pear = fruit.asGroup().?.children.items[1];
+    try expectEqual(large, pear.rect.h);
+    try other.items.add(fruit);
+    try app.check();
+    try expect(large < fruit.rect.h and large < pear.rect.h);
+    try b.items.insert(fruit, 0);
+    try app.check();
+    try expectEqual([2]i32{ large, large }, [2]i32{ fruit.rect.h, pear.rect.h });
+}
+
+test "items that come, go and change have the sizes that all would have" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
+    defer window.destroy();
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 300, 200), "");
+    try window.show();
+    var prng: std.Random.DefaultPrng = .init(7);
+    const random = prng.random();
+    const labels = [_][]const u8{ "a", "Some words", "Two\nlines", "Much longer than all of the others here", "" };
+    for (0..400) |step| {
+        // Outermost rows are parents, some with items inside.
+        const outer = b.items.children.items;
+        const parent = if (outer.len == 0 or random.boolean()) b.items else outer[random.uintLessThan(usize, outer.len)].asGroup() orelse b.items;
+        const all = parent.children.items;
+        const one = if (all.len == 0) null else all[random.uintLessThan(usize, all.len)];
+        const label = labels[random.uintLessThan(usize, labels.len)];
+        switch (random.uintLessThan(u8, 9)) {
+            0, 1, 2 => _ = try flitz.Item.create(parent, label, null),
+            3 => _ = try flitz.Submenu.create(b.items, label),
+            4 => if (one) |w| w.destroy(),
+            5 => if (one) |w| w.setLabel(label),
+            6 => if (one) |w| if (w.visible()) w.hide() else w.show(),
+            7 => if (one) |w| {
+                const m = b.find(w).?;
+                _ = try b.setOpen(m, !w.flags.state);
+            },
+            else => if (one) |w| if (w.asGroup() == null) try b.items.insert(w, 0),
+        }
+        // Several changes before it looks.
+        if (step % 3 == 0) continue;
+        try app.check();
+        const found = b.extent;
+        b.rowsChanged();
+        try app.check();
+        try expectEqual(b.extent, found);
+    }
+}

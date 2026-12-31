@@ -153,6 +153,8 @@ pool_source: ?Source = null,
 sizes: std.HashMapUnmanaged(Mark, Widget.Size, MarkContext, 80) = .empty,
 must_measure_each: bool = true,
 restyled: u32 = 0,
+/// What the sizes of the items are for.
+measured_for: ?Look = null,
 /// What the first of them measures.
 pooled_size: Widget.Size = .{ .w = 0, .h = 0 },
 /// The one with the focus. If only one can be selected, it is this.
@@ -171,6 +173,13 @@ moved_count: usize = 0,
 /// If there is a timeout for scrolling.
 scrolls: bool = false,
 pushed_box: Mark = .{},
+
+/// All that items measure themselves with, but for their own styles.
+const Look = struct {
+    font: Style.Value(.text_font),
+    size: Style.Value(.text_size),
+    leading: Style.Value(.leading),
+};
 
 const Pooled = struct {
     widget: *Widget,
@@ -289,7 +298,8 @@ pub fn add(b: *Browser, path: []const u8) Error!*Widget {
 }
 
 /// Call this when the source has other rows than before, or their looks are
-/// different. Widgets in "items" do it on their own.
+/// different. Widgets in "items" do it on their own, unless their fields are
+/// set directly.
 pub fn rowsChanged(b: *Browser) void {
     for (b.pool.items) |*p| p.is_filled = false;
     b.must_measure_each = true;
@@ -399,6 +409,7 @@ fn rowHeight(b: *const Browser, m: *const Mark, w: *Widget) Error!i32 {
     if (b.measuresEach() and b.isPooled(m)) return b.ownHeight(m);
     if (b.row_height) |h| return h;
     if (b.isPooled(m)) return b.pooledHeight();
+    if (b.isItem(w)) return (try b.sizeOfItem(w)).h;
     // From measureRows().
     if (b.source == null and 0 < w.rect.h) return w.rect.h;
     return @max(1, (try b.measureRow(w)).h);
@@ -406,6 +417,21 @@ fn rowHeight(b: *const Browser, m: *const Mark, w: *Widget) Error!i32 {
 
 fn measureRow(b: *const Browser, w: *Widget) Error!Widget.Size {
     return if (b.isLive(w)) w.measure() else item_widgets.measure(w, b.group.widget.style);
+}
+
+/// One in "items" that only draws itself. The others are live.
+fn isItem(b: *const Browser, w: *const Widget) bool {
+    return b.source == null and item_widgets.isPlain(w);
+}
+
+/// Items keep what they measured in "rect", as nothing else needs that. The height is 0 if it is not known.
+fn sizeOfItem(b: *const Browser, w: *Widget) Error!Widget.Size {
+    if (w.rect.h == 0) {
+        const size = try b.measureRow(w);
+        w.rect.w = size.w;
+        w.rect.h = @max(1, size.h);
+    }
+    return .{ .w = w.rect.w, .h = w.rect.h };
 }
 
 // Widgets that take events
@@ -1004,6 +1030,9 @@ fn measureRows(b: *Browser) Error!void {
     b.has_boxes = if (rows.uniform() != null) false else for (0..rows.children(&.{}) orelse 0) |i| {
         if (rows.children(&.{@intCast(i)}) != null) break true;
     } else false;
+    const look: Look = .{ .font = style.get(.text_font), .size = style.get(.text_size), .leading = style.get(.leading) };
+    const measures_all = b.must_measure_each or !std.meta.eql(b.measured_for, look);
+    b.measured_for = look;
     if (b.must_measure_each) b.sizes.clearRetainingCapacity();
     b.must_measure_each = false;
     b.first_visible = null;
@@ -1011,7 +1040,7 @@ fn measureRows(b: *Browser) Error!void {
     if (b.current) |*m| if (!b.exists(m)) {
         b.current = null;
     };
-    if (b.source == null) b.forgetHeights(b.items);
+    if (b.source == null) b.forgetHeights(b.items, measures_all);
     b.area.setLine(b.row_height orelse @intFromFloat(style.get(.text_size) + style.get(.leading) + 0.5));
     b.pooled_size = .{ .w = 0, .h = 0 };
     var has_pooled_size = !measures or !b.hasWidgets();
@@ -1035,8 +1064,8 @@ fn measureRows(b: *Browser) Error!void {
             has_pooled_size = true;
             b.extent.w = @max(b.extent.w, b.pooled_size.w + b.indent(&m));
         } else if (measures) {
-            const size = try b.measureRow(w);
-            if (b.source == null) {
+            const size = if (b.isItem(w)) try b.sizeOfItem(w) else try b.measureRow(w);
+            if (b.isLive(w)) {
                 if (w.rect.h != size.h) w.layout_damage.h = true;
                 w.rect.h = @max(1, size.h);
             }
@@ -1051,13 +1080,22 @@ fn measureRows(b: *Browser) Error!void {
     }
 }
 
-fn forgetHeights(b: *const Browser, g: *Group) void {
+/// Of all, or else of those that may have changed. There can be very many, and measuring text takes long.
+fn forgetHeights(b: *const Browser, g: *Group, all: bool) void {
     for (g.children.items) |w| {
-        // What is in a live one still has to be laid out.
         const change = w.layout_damage;
-        w.layout_damage = if (b.isLive(w)) change.with(.{ .h = true }) else .{};
-        w.rect.h = 0;
-        if (item_widgets.rowsIn(w)) |sub| b.forgetHeights(sub);
+        if (b.isLive(w)) {
+            // What is in there still has to be laid out.
+            w.layout_damage = change.with(.{ .h = true });
+            w.rect.h = 0;
+            continue;
+        }
+        w.layout_damage = .{};
+        // It may come from another browser, and then what is inside of it, too.
+        const is_new = all or change.parent;
+        // A style of its own may change at any time.
+        if (is_new or change.contents or w.own_style != null) w.rect.h = 0;
+        if (item_widgets.rowsIn(w)) |sub| b.forgetHeights(sub, is_new);
     }
 }
 

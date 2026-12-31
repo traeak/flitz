@@ -174,6 +174,7 @@ pub fn add(g: *Group, w: *Widget) Error!void {
 pub fn insert(g: *Group, w: *Widget, index: usize) Error!void {
     try g.children.ensureUnusedCapacity(app.gpa, 1);
     var at = index;
+    if (w.parent != g) w.layout_damage.parent = true;
     if (w.parent) |old| {
         if (old == g and g.find(w).? < index) at -= 1;
         old.remove(w);
