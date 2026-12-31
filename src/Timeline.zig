@@ -114,6 +114,8 @@ selected: ?Id = null,
 /// Why it called back.
 reason: Reason = .selected,
 area: ScrollArea,
+/// Where it has scrolled to by zooming, as area.x is rounded. Else what is at the mouse would move away with many steps.
+exact_x: f64 = 0,
 /// The width of the names, and what they were measured with. Null if that has to be done again.
 names: ?struct { width: i32, font: Font, size: f32 } = null,
 /// While the mouse button is down.
@@ -217,9 +219,13 @@ fn zoomAt(t: *Timeline, to: f64, at: i32) void {
     if (std.math.isNan(to)) return;
     t.fits = false;
     if (new == t.zoom) return;
-    const value = @as(f64, @floatFromInt(t.area.x + at)) / t.zoom;
+    const x: f64 = @floatFromInt(t.area.x);
+    const start = if (@abs(t.exact_x - x) <= 0.5) t.exact_x else x;
+    const aside: f64 = @floatFromInt(at);
+    const value = (start + aside) / t.zoom;
     t.zoom = new;
-    t.area.x = @intFromFloat(std.math.clamp(@round(value * new) - @as(f64, @floatFromInt(at)), 0, 1 << 29));
+    t.exact_x = std.math.clamp(value * new - aside, 0, 1 << 29);
+    t.area.x = @intFromFloat(@round(t.exact_x));
     t.group.widget.relayout();
     t.group.widget.redraw();
 }

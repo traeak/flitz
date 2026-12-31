@@ -513,6 +513,24 @@ test "zooming and scrolling" {
     try expectEqual(5, t.zoom);
     try expectEqual(p[0], (try x.at(2, 25))[0]);
     try expectEqual(500, a.content.w);
+    // Also with many small steps, there and back.
+    for ([_]f32{ -0.17, 0.17 }) |by| {
+        for (0..100) |_| {
+            try x.s.headless.post(x.window, .{ .wheel = .{ .at = .{ .x = p[0], .y = p[1], .modifiers = .{ .ctrl = true } }, .dx = 0, .dy = by } });
+            try app.check();
+        }
+        try expect(if (by < 0) 200 < t.zoom else t.zoom < 5.01);
+        try expect(@abs(p[0] - (try x.at(2, 25))[0]) <= 1);
+    }
+    // After scrolling it is another one that stays.
+    t.setZoom(40);
+    try app.check();
+    a.scrollTo(a.x + 100, a.y);
+    try app.check();
+    const there = t.valueAt(p[0] - 30);
+    try x.s.headless.post(x.window, .{ .wheel = .{ .at = .{ .x = p[0], .y = p[1], .modifiers = .{ .ctrl = true } }, .dx = 0, .dy = -1 } });
+    try app.check();
+    try testing.expectApproxEqAbs(there, t.valueAt(p[0] - 30), 0.02);
     // In the middle for the program.
     t.setZoom(40);
     try app.check();
