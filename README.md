@@ -2380,7 +2380,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, SketchInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
   Planner, AppointmentForm, TaskForm, ZoneInput and RepeatInput.
 - Images in other formats, such as WebP, TIFF and SVG.
-- The choosers of the system for colors and fonts. The one for files is there, but on Windows only opening a file was tried, and nothing on macOS.
+- The choosers of the system for colors and fonts. The one for files is there, but it was not tried on macOS yet.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,
   often 16 MB) to other programs. Pasting and dropping has no such limit.
 - Dragging pictures out that are not files, and dragging to windows
