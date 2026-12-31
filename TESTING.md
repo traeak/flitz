@@ -1,7 +1,7 @@
 # Trying flitz on a real desktop
 
-`zig build test` needs no display and cannot tell how flitz behaves on a desktop. These steps are for that. Most needed are Windows and macOS, where
-nobody has tried it yet (only in Wine), and Wayland with GNOME or KDE, where only a small compositor was used.
+`zig build test` needs no display and cannot tell how flitz behaves on a desktop. These steps are for that. Most needed are macOS, where
+nobody has tried it yet, and Wayland with GNOME or KDE, where only a small compositor was used. For Windows see [below](#tried-so-far).
 
 Do part A everywhere, and then the part for the system. Something is wrong if it differs from "you should see", if a program ends by itself, or if it
 prints an error. If time is short, steps 1 to 5 tell the most.
@@ -81,6 +81,18 @@ Say which desktop it is, and its version.
 | D4 | `window` | The green button, and "Full screen". | It fills the screen and comes back. |
 | D5 | `editor` | Drag the edge of the window for some seconds. | The contents follow while you drag, not only at the end. |
 | D6 | `settings` | Type a name, close it, and start it again. | The name is still there. |
+
+## Tried so far
+
+**Windows 11 Enterprise 26H2** in a virtual machine (QEMU, without a real graphics card), with SDL 3.4.22 and flitz 8e9491f, on 2026-12-31. Nothing
+was wrong in what was tried. Still to do there:
+
+- C6, and input methods in C2.
+- Touchpads in step 8, and how evenly the picture in step 6 moves.
+- In step 5, saving, and to cancel the dialog of the system.
+- In step 9, more than F5, Ctrl+Shift+Left and the 7 of the keypad.
+- In step 2, accents typed with the keyboard. They were only pasted.
+- Everything with a real graphics card.
 
 ## Already known
 

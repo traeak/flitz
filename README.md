@@ -2345,7 +2345,7 @@ files too sets `waits_for_files`, takes them from `app.listFiles` and calls `app
 `zig build -Dbackend=x11|sdl3|none` chooses. The default is x11 on Linux and BSD,
 and none elsewhere. What to know about SDL 3:
 
-- It was tested on Linux, with X11 and Wayland, and as a Windows program in Wine, but not yet on Windows itself and on macOS.
+- It was tested on Linux, with X11 and Wayland, and on Windows 11 in a virtual machine, but not yet on macOS.
   [TESTING.md](TESTING.md) says what to try there.
 - With Wayland, menus that are taller than the screen cannot be scrolled, and a
   click on the empty desktop may not close a menu.
@@ -2379,7 +2379,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, SketchInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
   Planner, AppointmentForm, TaskForm, ZoneInput and RepeatInput.
 - Images in other formats, such as WebP, TIFF and SVG.
-- The choosers of the system for colors and fonts. The one for files is there, but on Windows it was only tried in Wine, and not at all on macOS.
+- The choosers of the system for colors and fonts. The one for files is there, but on Windows only opening a file was tried, and nothing on macOS.
 - With the X11 backend, copying or dragging more than the X server takes in one request (it depends on the server,
   often 16 MB) to other programs. Pasting and dropping has no such limit.
 - Dragging pictures out that are not files, and dragging to windows
