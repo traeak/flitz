@@ -1051,7 +1051,8 @@ pub fn ask(title: []const u8, options: Options) app.Error!?Result {
     defer window.destroy();
     const f: *FileChooser = try .create(&window.group, .{}, options);
     f.group.widget.setCallback(closeWindow, null);
-    try window.group.setLayout(column(&.{grow(f)}), .{ .border = 0 });
+    // The chooser has a border of 5 itself.
+    try window.group.setLayout(column(&.{grow(f)}), .{ .border = @max(0, app.backend.vtable.window_border - 5) });
     try window.exec();
     if (f.outcome == .canceled) return null;
     var arena: std.heap.ArenaAllocator = .init(app.gpa);

@@ -143,7 +143,7 @@ pub const Dialog = struct {
         const bottom = fixed(row(cells[0 .. d.count + 1]));
         const both = [_]layouts.Cell{ top, bottom };
         const all = if (d.field) |f| [_]layouts.Cell{ top, fixed(f), bottom } else null;
-        try g.setLayout(column(if (all) |*three| three else &both), .{ .spacing = 10, .border = 10 });
+        try g.setLayout(column(if (all) |*three| three else &both), .{ .spacing = 10, .border = @max(10, app.backend.vtable.window_border) });
     }
 
     pub fn deinit(d: *Dialog) void {

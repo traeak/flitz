@@ -27,6 +27,48 @@ const grow = layout.grow;
 const expectText = std.testing.expectEqualStrings;
 const expectEqualSlices = std.testing.expectEqualSlices;
 
+/// The least room between the buttons of the dialog and the edge of its window.
+var edge: i32 = 0;
+fn measureEdge(_: ?*anyopaque) void {
+    const window = app.modal().?.topWindow().?;
+    edge = 1000;
+    leastEdge(&window.group.widget, 0, 0, window.group.widget.rect);
+    window.hide();
+}
+fn leastEdge(w: *flitz.Widget, x: i32, y: i32, all: flitz.Rectangle) void {
+    const g = w.asGroup() orelse return;
+    for (g.children.items) |c| {
+        const r = c.rect;
+        const left = x + r.x;
+        const top = y + r.y;
+        if (c.asGroup() == null and !c.flags.invisible and 0 < r.w) edge = @min(edge, left, all.w - left - r.w, all.h - top - r.h);
+        if (c.asGroup() != null and !c.flags.invisible) leastEdge(c, left, top, all);
+    }
+}
+
+test "dialogs keep clear of round corners" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const old = app.backend.vtable;
+    defer app.backend.vtable = old;
+    var other = old.*;
+    app.backend.vtable = &other;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const here = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(here);
+    for ([_]i32{ 5, 12 }) |border| {
+        other.window_border = border;
+        try app.addTimeout(0, .{ .function = measureEdge });
+        try expectEqual(null, try flitz.FileChooser.ask("Files", .{ .directory = here }));
+        try expectEqual(border, edge);
+        try app.addTimeout(0, .{ .function = measureEdge });
+        try flitz.dialog.message("{s}", .{"Hello"});
+        try expectEqual(@max(10, border), edge);
+    }
+}
+
 test "messages and questions" {
     var s: Setup = undefined;
     try s.start();
