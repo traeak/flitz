@@ -53,6 +53,8 @@ gpu_device: ?*anyopaque = null,
 reset_time: u64 = 0,
 /// SDL is looking for events right now, and nothing of flitz is running.
 is_looking: bool = false,
+/// In watch(), when the user may hold the window.
+is_dragging: bool = false,
 
 const Shown = struct {
     id: sdl.WindowId,
@@ -66,6 +68,10 @@ const Shown = struct {
     visible: bool = false,
     is_shaped: bool = false,
     limits: platform.SizeLimits = .{},
+    /// Of the units that the size of rect is in. Zero if not known yet.
+    scale: f32 = 0,
+    /// The size it gets again as soon as the user has let go of it, as it came to a monitor with another scale.
+    wanted: ?struct { w: i32, h: i32 } = null,
     /// Freed with the window.
     mask: platform.Mask = .{ .width = 0, .height = 0, .pixels = &.{} },
 };
@@ -258,6 +264,8 @@ fn rescale(context: *anyopaque, to: ?f32) void {
             r.h = now.lengthBack(old.length(r.h));
         }
         s.rect = r;
+        s.scale = now.scale;
+        s.wanted = null;
         s.window.systemMoved(r);
     }
 }
@@ -554,8 +562,54 @@ fn originOf(b: *Sdl3, s: *const Shown) Rectangle {
     return if (b.find(s.parent)) |parent| parent.rect else .{};
 }
 
+/// The system and SDL leave a window as many pixels as it had when it comes to a monitor with another scale. It has to
+/// have as many units instead.
+fn noticeScale(b: *Sdl3, s: *Shown) void {
+    const old: platform.Units = .{ .scale = s.scale };
+    const units = b.unitsOf(s);
+    if (units.scale == old.scale) return;
+    s.scale = units.scale;
+    if (old.scale == 0 or s.kind != .normal or s.wanted != null or stateOf(s) != .normal) return;
+    var w: c_int = 0;
+    var h: c_int = 0;
+    if (!sdl.SDL_GetWindowSize(s.sdl_window, &w, &h)) return;
+    // Otherwise the system has given it another size, such as half of the monitor.
+    if (2 < @abs(w - old.length(s.rect.w)) or 2 < @abs(h - old.length(s.rect.h))) return;
+    s.wanted = .{ .w = s.rect.w, .h = s.rect.h };
+}
+
+/// Its middle stays where it is. If it was the corner, the window could be mostly on the other monitor again.
+fn resizeToWanted(b: *Sdl3, s: *Shown) void {
+    const wanted = s.wanted orelse return;
+    s.wanted = null;
+    if (stateOf(s) != .normal) return;
+    const units = b.unitsOf(s);
+    var x: c_int = 0;
+    var y: c_int = 0;
+    var old_w: c_int = 0;
+    var old_h: c_int = 0;
+    const has_place = sdl.SDL_GetWindowPosition(s.sdl_window, &x, &y) and sdl.SDL_GetWindowSize(s.sdl_window, &old_w, &old_h);
+    // The old limits could be in the way.
+    writeLimits(s.sdl_window, units.limits(s.limits));
+    const w = size(units.length(wanted.w));
+    const h = size(units.length(wanted.h));
+    _ = sdl.SDL_SetWindowSize(s.sdl_window, w, h);
+    if (!has_place or (w == old_w and h == old_h)) return;
+    x += @divTrunc(old_w - w, 2);
+    y += @divTrunc(old_h - h, 2);
+    // The title bar has to stay in reach.
+    var area: sdl.Rect = undefined;
+    var top: c_int = 0;
+    _ = sdl.SDL_GetWindowBordersSize(s.sdl_window, &top, null, null, null);
+    if (sdl.SDL_GetDisplayUsableBounds(sdl.SDL_GetDisplayForWindow(s.sdl_window), &area)) y = @max(y, area.y + top);
+    _ = sdl.SDL_SetWindowPosition(s.sdl_window, x, y);
+}
+
 /// Tells the toolkit if the window is not where it thinks.
 fn checkRect(b: *Sdl3, s: *Shown) void {
+    b.noticeScale(s);
+    // It would jump back and forth between the monitors while the user drags it.
+    if (!b.is_dragging) b.resizeToWanted(s);
     var r = s.rect;
     const units = b.unitsOf(s);
     var x: c_int = 0;
@@ -804,7 +858,11 @@ fn watch(context: ?*anyopaque, e: *sdl.Event) callconv(.c) bool {
     // It is also sent while flitz changes a window itself, and then it may just be drawing.
     if (!b.is_looking) return true;
     b.is_looking = false;
-    defer b.is_looking = true;
+    b.is_dragging = true;
+    defer {
+        b.is_looking = true;
+        b.is_dragging = false;
+    }
     b.checkRect(b.find(e.window.window_id) orelse return true);
     const s = b.find(e.window.window_id) orelse return true;
     app.dispatch(s.window, .{ .expose = .sized(s.rect.w, s.rect.h) });
@@ -1804,6 +1862,7 @@ const sdl = struct {
     extern fn SDL_RegisterEvents(c_int) u32;
     extern fn SDL_PushEvent(*Event) bool;
     const EventFilter = fn (?*anyopaque, *Event) callconv(.c) bool;
+    extern fn SDL_GetWindowBordersSize(*sdl.Window, ?*c_int, ?*c_int, ?*c_int, ?*c_int) bool;
     extern fn SDL_AddEventWatch(*const EventFilter, ?*anyopaque) bool;
     extern fn SDL_RemoveEventWatch(*const EventFilter, ?*anyopaque) void;
     extern fn SDL_PumpEvents() void;
