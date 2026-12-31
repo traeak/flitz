@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat, run-crop
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -1062,6 +1062,29 @@ const bytes = try flitz.png.encodeImage(gpa, part); // The contents of a PNG fil
   delete key nothing.
 - `marked` is in pixels of the picture. `mark` sets it, also without `marking`; then the user only sees it.
 - It calls back when the mouse button goes up, or with `when.changed` for each change.
+
+If the result must have a certain shape, such as a picture of a person, there is `CropView`. Its frame stays where it is, and the user
+moves the picture behind it, makes it larger and puts it straight:
+
+```zig
+const view: *flitz.CropView = try .create(&window.group, .{}, "");
+try view.setBytes(photo);
+view.setProportion(16.0 / 9.0); // It is a square without this.
+...
+const cover = try view.cropped(gpa, .{ .width = 1280, .height = 720 }) orelse return;
+defer cover.deinit(gpa);
+```
+
+- Dragging moves the picture, and the mouse wheel makes it larger around the mouse. Dragging beside the frame turns it up to 45 degrees
+  to each side, if `can_tilt` is not turned off. The escape key puts back what was there before.
+- The frame is always full: the picture stops at its edge, and gets larger if it is turned.
+- The keys are the arrow keys, with shift for larger steps, `+` and `-`, ctrl with the left and right keys to turn it a little, `R` for
+  quarters, and `0` for the beginning.
+- `place` has what is in the middle, the zoom and the tilt. It does not depend on the size of the picture, so a program can keep it
+  with the whole picture and give it to `setPlace` later. `turned` tells the quarters, for `turn`, which comes before that.
+- `cropped` without a size gives as many pixels as the picture has there, which `pixelSize` tells before.
+- `is_round` shows a round frame. The result has its corners all the same, as most that show round pictures cut them themselves.
+- A slider for the size or the tilt can call `setZoom` and `setTilt`. See examples/crop.zig.
 
 `SharedImage` has pictures by name, so that a file is read once however many widgets show it:
 

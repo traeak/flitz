@@ -49,6 +49,52 @@ pub const Image = struct {
         return .{ .width = size.width, .height = size.height, .rgba = out };
     }
 
+    /// A new picture, each pixel of which is what this one has at a place that goes from the start by so much for each step across and
+    /// down. So it can be of another size and turned by any angle. Places are in pixels that have edges: the first one is from 0 to 1.
+    /// It mixes four pixels, so use reduced() first if the steps are longer than two. It is transparent outside of this one.
+    pub fn sampled(i: Image, gpa: std.mem.Allocator, size: Size, start: [2]f64, across: [2]f64, down: [2]f64) error{OutOfMemory}!Image {
+        const out = try gpa.alloc(u8, 4 * @as(usize, size.width) * size.height);
+        const ends = [2]f64{ @floatFromInt(i.width), @floatFromInt(i.height) };
+        // How much of each a pixel of the result covers.
+        const covers = [2]f64{ @max(1e-9, @abs(across[0]) + @abs(down[0])), @max(1e-9, @abs(across[1]) + @abs(down[1])) };
+        for (0..size.height) |y| for (0..size.width) |x| {
+            const to = out[4 * (y * size.width + x) ..][0..4];
+            const right = @as(f64, @floatFromInt(x)) + 0.5;
+            const below = @as(f64, @floatFromInt(y)) + 0.5;
+            var low: [2]usize = undefined;
+            var high: [2]usize = undefined;
+            var part: [2]f32 = undefined;
+            // Its edges are smooth.
+            var seen: f64 = 1;
+            for (0..2) |k| {
+                const at = start[k] + right * across[k] + below * down[k];
+                seen = @min(seen, @min(at, ends[k] - at) / covers[k] + 0.5);
+                const from = std.math.clamp(at - 0.5, 0, ends[k] - 1);
+                low[k] = @intFromFloat(@floor(from));
+                high[k] = @min(low[k] + 1, @as(usize, @intFromFloat(ends[k])) - 1);
+                part[k] = @floatCast(from - @floor(from));
+            }
+            if (seen <= 0) {
+                to.* = @splat(0);
+                continue;
+            }
+            var color: [3]f32 = @splat(0);
+            var alpha: f32 = 0;
+            for ([_]usize{ low[1], low[1], high[1], high[1] }, [_]usize{ low[0], high[0], low[0], high[0] }, [_]f32{
+                (1 - part[0]) * (1 - part[1]), part[0] * (1 - part[1]), (1 - part[0]) * part[1], part[0] * part[1],
+            }) |j, n, weight| {
+                const s = i.rgba[4 * (j * i.width + n) ..][0..4];
+                // The color of what is transparent does not count.
+                const own = weight * @as(f32, @floatFromInt(s[3]));
+                for (&color, s[0..3]) |*sum, v| sum.* += own * @as(f32, @floatFromInt(v));
+                alpha += own;
+            }
+            for (to[0..3], color) |*v, sum| v.* = if (alpha <= 0) 0 else @intFromFloat(@min(255, @round(sum / alpha)));
+            to[3] = @intFromFloat(@min(255, @round(alpha * @as(f32, @floatCast(@min(1, seen))))));
+        };
+        return .{ .width = size.width, .height = size.height, .rgba = out };
+    }
+
     /// A copy whose sides are half as long for each level, and at least 1. Each pixel is the average of all that were
     /// there. For drawing it smaller than it is.
     pub fn reduced(i: Image, gpa: std.mem.Allocator, level: u5) error{OutOfMemory}!Image {
@@ -81,6 +127,28 @@ pub const Image = struct {
     }
 };
 
+/// Keeps the last copy that Image.reduced has made of a picture, so that it can be drawn often.
+pub const Reduced = struct {
+    image: ?Image = null,
+    level: u5 = 0,
+
+    /// Only valid until the next call. At level 0 it is the picture itself.
+    pub fn get(r: *Reduced, gpa: std.mem.Allocator, from: Image, level: u5) error{OutOfMemory}!Image {
+        if (level == 0) return from;
+        if (r.image) |i| if (r.level == level) return i;
+        const new = try from.reduced(gpa, level);
+        r.forget(gpa);
+        r.* = .{ .image = new, .level = level };
+        return new;
+    }
+
+    /// Call this if the picture is another one, and at the end.
+    pub fn forget(r: *Reduced, gpa: std.mem.Allocator) void {
+        if (r.image) |i| i.deinit(gpa);
+        r.image = null;
+    }
+};
+
 /// By quarters, with or without a mirror. These are the numbers that Exif has for them.
 pub const Turn = enum(u8) {
     none = 1,
@@ -101,6 +169,14 @@ pub const Turn = enum(u8) {
         return switch (t) {
             .none, .mirror, .half, .flip => s,
             .transpose, .right, .transverse, .left => .{ .width = s.height, .height = s.width },
+        };
+    }
+
+    /// If it is seen as in a mirror.
+    pub fn isMirrored(t: Turn) bool {
+        return switch (t) {
+            .none, .half, .right, .left => false,
+            .mirror, .flip, .transpose, .transverse => true,
         };
     }
 

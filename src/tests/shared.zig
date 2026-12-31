@@ -223,6 +223,8 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     periods.choose(1);
     const viewer: *flitz.PictureView = try .create(g, .{}, "");
     viewer.setImage(.{ .width = 3, .height = 2, .rgba = try testing.allocator.dupe(u8, &@as([24]u8, @splat(200))) });
+    const crop: *flitz.CropView = try .create(g, .{}, "");
+    crop.setImage(.{ .width = 3, .height = 2, .rgba = try testing.allocator.dupe(u8, &@as([24]u8, @splat(200))) });
     const icons: *flitz.IconView = try .create(g, .{}, "");
     icons.wanted_rows = 1;
     var things: Things = .{ .count = 9 };
@@ -280,6 +282,7 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     const belongs: *flitz.Label = try .create(g, "Belongs to it", &check.widget);
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
     const cells = [_]flitz.layout.Cell{
+        fixed(crop),
         fixed(colors),
         fixed(calendar),
         fixed(dates),

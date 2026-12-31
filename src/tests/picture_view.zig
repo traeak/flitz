@@ -241,14 +241,14 @@ test "a picture much smaller than it is, and one that moves" {
     try app.check();
     try expectEqual(0.125, v.zoom);
     for ([_]u32{ 2, 50, 101 }) |y| for ([_]u32{ 2, 50, 101 }) |x| try expectEqual(0x202020, window.surface.at(x, y) & 0xffffff);
-    try expectEqual(3, v.reduced.?.level);
+    try expectEqual(3, v.reduced.level);
     // Scrolling does not do that again.
     try v.setZoom(0.25);
     try app.check();
-    const kept = v.reduced.?.image.rgba.ptr;
+    const kept = v.reduced.image.?.rgba.ptr;
     v.area.scrollBy(20, 20);
     try app.check();
-    try expectEqual(kept, v.reduced.?.image.rgba.ptr);
+    try expectEqual(kept, v.reduced.image.?.rgba.ptr);
     // What is transparent has no color.
     const glass = try app.gpa.alloc(u8, 4 * side * side);
     for (0..side * side) |i| glass[4 * i ..][0..4].* = if (i % 2 == 0) .{ 255, 255, 255, 255 } else .{ 0, 0, 0, 0 };
@@ -264,7 +264,7 @@ test "a picture much smaller than it is, and one that moves" {
     for ([_]f64{ 1, 0.5 }) |zoom| {
         try v.setZoom(zoom);
         try app.check();
-        try expectEqual(zoom != 1, v.reduced != null);
+        try expectEqual(zoom != 1, v.reduced.image != null);
         const first = try testing.allocator.dupe(u32, window.surface.pixels);
         defer testing.allocator.free(first);
         var left: usize = 200;
@@ -392,7 +392,7 @@ test "turning what a view shows" {
         const at = [2]i32{ v.area.view.centerX(), v.area.view.centerY() };
         const before = placeIn(v, at[0], at[1]);
         // It keeps one with less pixels then.
-        try expectEqual(zoom < 0.5, v.reduced != null);
+        try expectEqual(zoom < 0.5, v.reduced.image != null);
         try v.turn(t);
         try app.check();
         try expectEqual(zoom, v.zoom);

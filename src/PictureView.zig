@@ -85,7 +85,7 @@ proportion: ?f64 = null,
 hold: ?struct { grip: ?Grip, from: [2]i32, size: Widget.Size, old: ?Rectangle, has_moved: bool = false } = null,
 sets_cursor: bool = false,
 /// The picture with less pixels, for when it is shown smaller.
-reduced: ?struct { image: images.Image, level: u5 } = null,
+reduced: images.Reduced = .{},
 
 const vtable: Widget.VTable = .{ .draw = draw, .handle = handle, .measure = measure, .layout = layout, .destroy = destroy };
 
@@ -148,8 +148,7 @@ fn replace(v: *PictureView, new: MovingImage) void {
 }
 
 fn forgetReduced(v: *PictureView) void {
-    if (v.reduced) |r| r.image.deinit(app.gpa);
-    v.reduced = null;
+    v.reduced.forget(app.gpa);
 }
 
 fn forgetFrame(v: *PictureView) void {
@@ -586,8 +585,7 @@ fn drawPicture(v: *PictureView, c: *Canvas) Error!void {
     const across = @as(f64, @floatFromInt(d.w)) / @as(f64, @floatFromInt(i.width));
     const down = @as(f64, @floatFromInt(d.h)) / @as(f64, @floatFromInt(i.height));
     if (v.blocks_from <= v.zoom and 1 < @min(across, down)) return v.drawBlocks(c, i, p, d);
-    const level = images.levelFor(@max(across, down));
-    const shown = if (level == 0) i else try v.reducedTo(i, level);
+    const shown = try v.reduced.get(app.gpa, i, images.levelFor(@max(across, down)));
     c.drawImageIn(shown.rgba, shown.width, p);
 }
 
@@ -657,15 +655,6 @@ fn drawBlocks(v: *const PictureView, c: *Canvas, i: images.Image, p: Rectangle, 
 fn pixelAt(start: i32, n: usize, size: i32, count: u32) usize {
     const at = @as(i64, start) + @as(i64, @intCast(n));
     return @intCast(std.math.clamp(@divFloor(at * count, size), 0, count - 1));
-}
-
-/// Keeps it, so that scrolling is fast.
-fn reducedTo(v: *PictureView, i: images.Image, level: u5) Error!images.Image {
-    if (v.reduced) |r| if (r.level == level) return r.image;
-    const new = try i.reduced(app.gpa, level);
-    v.forgetReduced();
-    v.reduced = .{ .image = new, .level = level };
-    return new;
 }
 
 /// Only drawing starts this, so nothing happens while it cannot be seen.

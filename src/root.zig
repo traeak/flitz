@@ -28,6 +28,7 @@ pub const ScrollArea = @import("ScrollArea.zig");
 pub const TabGroup = @import("TabGroup.zig");
 /// What people write to each other.
 pub const ChatView = @import("ChatView.zig");
+pub const CropView = @import("CropView.zig");
 /// Panels that the user arranges.
 pub const DockGroup = @import("DockGroup.zig");
 pub const TiledGroup = @import("TiledGroup.zig");

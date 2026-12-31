@@ -59,6 +59,11 @@ pub fn setBytes(p: *Picture, bytes: []const u8) images.Error!void {
     p.replace(try .init(bytes));
 }
 
+/// One that the program has made with app.gpa. It belongs to the widget then.
+pub fn setImage(p: *Picture, picture: images.Image) void {
+    p.replace(.{ .content = .{ .still = picture } });
+}
+
 /// Shows nothing.
 pub fn clear(p: *Picture) void {
     p.replace(.{});

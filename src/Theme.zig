@@ -389,6 +389,7 @@ const kinds = [_]Kind{
     .{ "Timeline", @import("Timeline.zig") },           .{ "HeatMap", @import("HeatMap.zig") },
     .{ "BoardView", @import("BoardView.zig") },         .{ "SketchInput", @import("SketchInput.zig") },
     .{ "DockGroup", @import("DockGroup.zig") },         .{ "ChatView", @import("ChatView.zig") },
+    .{ "CropView", @import("CropView.zig") },
 };
 
 /// The declarations of a type that are styles.
