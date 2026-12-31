@@ -66,7 +66,7 @@ Say which desktop it is, and its version.
 |---|---|---|---|
 | C1 | `widgets` | Set the scale of the screen to 150 % and start it again. | Sharp text, and not a stretched picture. |
 | C2 | `widgets` | Press the Windows key with the period and choose an emoji. Type with an input method, if there is one. | The emoji in color, and the text where the cursor is. |
-| C3 | `editor` | Drag the edge of the window for some seconds. | This probably fails: the contents should follow while you drag, but may only appear at the end. Say which it is. |
+| C3 | `editor` | Drag the edge of the window for some seconds. | The contents follow while you drag, not only at the end. |
 | C4 | `window` | Press the Windows key with the arrows. | The window goes to the sides, and the contents fit. |
 | C5 | `settings` | Type a name, close it, and start it again. | The name is still there. |
 | C6 | `monitors` | With two monitors of different scales: move the window to the other one. | It gets the right size there. |
@@ -79,7 +79,7 @@ Say which desktop it is, and its version.
 | D2 | `editor` | Cmd+C, Cmd+V, Cmd+X, Cmd+A. Characters with Option, such as Option+e and then e. | They work as in other programs, and give é. |
 | D3 | `widgets` | Press Ctrl+Cmd+Space and choose an emoji. | The emoji in color. |
 | D4 | `window` | The green button, and "Full screen". | It fills the screen and comes back. |
-| D5 | `editor` | Drag the edge of the window for some seconds. | As in C3: this probably fails. Say which it is. |
+| D5 | `editor` | Drag the edge of the window for some seconds. | The contents follow while you drag, not only at the end. |
 | D6 | `settings` | Type a name, close it, and start it again. | The name is still there. |
 
 ## Already known
@@ -91,6 +91,7 @@ These do not have to be reported:
   decides where that is.
 - With Wayland the place of the mouse is not known, and "To the middle" in `pointer` does nothing.
 - With Wayland a click on the empty desktop may leave a menu open, and menus that are taller than the screen cannot be scrolled.
+- On Windows and macOS, clocks and moving pictures stand still while a window is dragged or its size is changed.
 - There is no menu bar at the top of the screen on macOS. Menus are in the window.
 - flitz has no sound.
 

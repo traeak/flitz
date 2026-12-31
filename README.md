@@ -2289,6 +2289,8 @@ and none elsewhere. What to know about SDL 3:
   click on the empty desktop may not close a menu.
 - With SDL on X11, a window with a shape needs a compositor. Without one the rest of
   its rectangle is black. The X11 backend does not need one.
+- While a window is dragged or its size is changed on Windows and macOS, its contents follow, but timeouts and
+  everything else wait until the mouse is released.
 - A key that is held while the program starts counts as pressed.
 - On X11 this turns off SDL's use of XInput2, which reported some clicks twice.
   Set SDL_VIDEO_X11_XINPUT2=1 in the environment to get it back.

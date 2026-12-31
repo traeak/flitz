@@ -51,6 +51,8 @@ portal: ?*Portal = null,
 gpu_device: ?*anyopaque = null,
 /// When SDL last said that all keys were released, in nanoseconds.
 reset_time: u64 = 0,
+/// SDL is looking for events right now, and nothing of flitz is running.
+is_looking: bool = false,
 
 const Shown = struct {
     id: sdl.WindowId,
@@ -98,6 +100,8 @@ pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
         .wake_type = wake_type,
         .is_wayland = if (driver) |name| std.mem.orderZ(u8, name, "wayland") == .eq else false,
     };
+    // Without it the contents only follow when the mouse is released.
+    if (stops_while_resizing) _ = sdl.SDL_AddEventWatch(watch, b);
     return .{ .context = b, .vtable = &.{
         .deinit = deinit,
         .create = createWindow,
@@ -136,6 +140,7 @@ fn from(context: *anyopaque) *Sdl3 {
 
 fn deinit(context: *anyopaque) void {
     const b = from(context);
+    if (stops_while_resizing) sdl.SDL_RemoveEventWatch(watch, b);
     for (b.shown.items) |s| b.gpa.free(s.mask.pixels);
     b.shown.deinit(b.gpa);
     b.forgetDropped();
@@ -769,12 +774,42 @@ fn wait(context: *anyopaque, timeout_ns: ?u64) Error!void {
     defer if (b.question) |q| q.look();
     defer b.checkButtons();
     var e: sdl.Event = undefined;
-    if (!sdl.SDL_WaitEventTimeout(&e, ms)) return;
+    if (!b.nextEvent(&e, ms)) return;
     b.dispatch(&e);
     // One at a time, as a menu or dialog has its own loop that takes some. It
     // ends when those are done that were there, so that drawing gets its turn.
-    while (sdl.SDL_PollEvent(&e)) b.dispatch(&e);
+    while (b.nextEvent(&e, 0)) b.dispatch(&e);
     if (b.pens.takeHeld()) |held| b.dispatchFrom(&held.event, held.pen);
+}
+
+fn nextEvent(b: *Sdl3, e: *sdl.Event, ms: i32) bool {
+    b.is_looking = true;
+    defer b.is_looking = false;
+    return if (ms == 0) sdl.SDL_PollEvent(e) else sdl.SDL_WaitEventTimeout(e, ms);
+}
+
+/// While the user drags the edge or the title bar of a window, these systems keep the program inside of
+/// the call that looks for events until the mouse is released.
+const stops_while_resizing = switch (@import("builtin").os.tag) {
+    .windows, .macos => true,
+    else => false,
+};
+
+/// Called for each event before it gets into the queue. During such a drag SDL sends this one again and
+/// again so that the window can be drawn. Nothing else is done here: the other events wait for their turn.
+fn watch(context: ?*anyopaque, e: *sdl.Event) callconv(.c) bool {
+    // Others may come from another thread, such as the one from wake().
+    if (e.type != sdl.EVENT_WINDOW_EXPOSED) return true;
+    const b = from(context.?);
+    // It is also sent while flitz changes a window itself, and then it may just be drawing.
+    if (!b.is_looking) return true;
+    b.is_looking = false;
+    defer b.is_looking = true;
+    b.checkRect(b.find(e.window.window_id) orelse return true);
+    const s = b.find(e.window.window_id) orelse return true;
+    app.dispatch(s.window, .{ .expose = .sized(s.rect.w, s.rect.h) });
+    app.flush() catch |err| app.fail(err);
+    return true;
 }
 
 // The dialog for files
@@ -1372,6 +1407,55 @@ test Pens {
     try expectEqual(event.Pen{ .pressure = 0.75, .tilt_x = 20, .tilt_y = -90 }, p.takeHeld().?.pen.?);
 }
 
+test watch {
+    // Only then the library is there.
+    if (@import("build_options").backend != .sdl3) return error.SkipZigTest;
+    const expectEqual = std.testing.expectEqual;
+    // Also if the environment wants another one: no window should show up.
+    _ = sdl.SDL_SetHintWithPriority("SDL_VIDEO_DRIVER", "dummy", sdl.HINT_OVERRIDE);
+    defer _ = sdl.SDL_ResetHint("SDL_VIDEO_DRIVER");
+    const backend = create(std.testing.allocator) catch |err| switch (err) {
+        error.NoDisplay => return error.SkipZigTest,
+        else => return err,
+    };
+    app.init(std.testing.allocator, std.testing.io, .{ .backend = backend, .scale = 1 }) catch |err| {
+        backend.vtable.deinit(backend.context);
+        return if (err == error.NoFontFound) error.SkipZigTest else err;
+    };
+    defer app.deinit();
+    const b = from(backend.context);
+    const window: *Window = try .create(200, 100, "test");
+    defer window.destroy();
+    window.group.resizable = .all;
+    try window.show();
+    for (0..3) |_| try app.check();
+    try expectEqual(200, window.surface.width);
+
+    // As if the user drags the edge.
+    const s = b.shown.items[0];
+    try std.testing.expect(sdl.SDL_SetWindowSize(s.sdl_window, 260, 140));
+    var e: sdl.Event = .{ .padding = @splat(0) };
+    e.window.type = sdl.EVENT_WINDOW_EXPOSED;
+    e.window.window_id = s.id;
+    // Flitz changes the window itself.
+    _ = watch(b, &e);
+    try expectEqual(200, window.surface.width);
+    b.is_looking = true;
+    defer b.is_looking = false;
+    // This one waits for its turn.
+    e.type = sdl.EVENT_WINDOW_RESIZED;
+    _ = watch(b, &e);
+    try expectEqual(200, window.surface.width);
+    e.type = sdl.EVENT_WINDOW_EXPOSED;
+    _ = watch(b, &e);
+    try expectEqual(260, window.surface.width);
+    try expectEqual(140, window.surface.height);
+    try std.testing.expect(b.is_looking);
+    // A window that is gone.
+    e.window.window_id = s.id + 100;
+    _ = watch(b, &e);
+}
+
 test translate {
     const expectEqual = std.testing.expectEqual;
     try expectEqual(event.Key.char('a'), translate('a', false, "A"));
@@ -1622,6 +1706,9 @@ const sdl = struct {
     extern fn SDL_UnmapGPUTransferBuffer(*anyopaque, *anyopaque) void;
 
     extern fn SDL_SetHint([*:0]const u8, [*:0]const u8) bool;
+    const HINT_OVERRIDE: c_uint = 2;
+    extern fn SDL_SetHintWithPriority([*:0]const u8, [*:0]const u8, c_uint) bool;
+    extern fn SDL_ResetHint([*:0]const u8) bool;
     extern fn SDL_SetMainReady() void;
     extern fn SDL_InitSubSystem(u32) bool;
     extern fn SDL_QuitSubSystem(u32) void;
@@ -1709,6 +1796,9 @@ const sdl = struct {
 
     extern fn SDL_RegisterEvents(c_int) u32;
     extern fn SDL_PushEvent(*Event) bool;
+    const EventFilter = fn (?*anyopaque, *Event) callconv(.c) bool;
+    extern fn SDL_AddEventWatch(*const EventFilter, ?*anyopaque) bool;
+    extern fn SDL_RemoveEventWatch(*const EventFilter, ?*anyopaque) void;
     extern fn SDL_PumpEvents() void;
     extern fn SDL_PollEvent(*Event) bool;
     extern fn SDL_WaitEventTimeout(*Event, i32) bool;
