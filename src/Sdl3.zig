@@ -55,6 +55,8 @@ reset_time: u64 = 0,
 is_looking: bool = false,
 /// In watch(), when the user may hold the window.
 is_dragging: bool = false,
+/// On a Mac, the program has come to the front once.
+was_raised: bool = false,
 
 const NormalSize = struct {
     w: i32,
@@ -457,13 +459,20 @@ fn destroyWindow(context: *anyopaque, handle: platform.Handle) void {
 }
 
 fn show(context: *anyopaque, handle: platform.Handle) void {
-    const s = from(context).get(handle) orelse return;
+    const b = from(context);
+    const s = b.get(handle) orelse return;
     if (s.visible) {
         if (sdl.SDL_GetWindowFlags(s.sdl_window) & sdl.WINDOW_MINIMIZED != 0) _ = sdl.SDL_RestoreWindow(s.sdl_window);
         _ = sdl.SDL_RaiseWindow(s.sdl_window);
     } else {
         s.visible = true;
         _ = sdl.SDL_ShowWindow(s.sdl_window);
+        // Since macOS 14, SDL leaves a program that starts behind the others, such as the terminal it was started from.
+        // Later windows do not get in the way of what the user does elsewhere.
+        if (@import("builtin").os.tag == .macos and s.kind == .normal and !b.was_raised) {
+            b.was_raised = true;
+            _ = sdl.SDL_RaiseWindow(s.sdl_window);
+        }
     }
 }
 

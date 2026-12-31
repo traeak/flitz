@@ -75,7 +75,7 @@ Say which desktop it is, and its version.
 
 | | Start | Do | You should see |
 |---|---|---|---|
-| D1 | `hello`, `widgets` | Look at them on a Retina screen. | Sharp text. |
+| D1 | `hello`, `widgets` | Start them from a terminal, and look at them on a Retina screen. | They are in front of the terminal. Sharp text. |
 | D2 | `editor` | Cmd+C, Cmd+V, Cmd+X, Cmd+A. Characters with Option, such as Option+e and then e. | They work as in other programs, and give é. |
 | D3 | `widgets` | Press Ctrl+Cmd+Space and choose an emoji. | The emoji in color. |
 | D4 | `window` | The green button, and "Full screen". | It fills the screen and comes back. |
