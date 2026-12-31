@@ -2284,6 +2284,7 @@ files too sets `waits_for_files`, takes them from `app.listFiles` and calls `app
 and none elsewhere. What to know about SDL 3:
 
 - It was tested on Linux, with X11 and Wayland, and as a Windows program in Wine, but not yet on Windows itself and on macOS.
+  [TESTING.md](TESTING.md) says what to try there.
 - With Wayland, menus that are taller than the screen cannot be scrolled, and a
   click on the empty desktop may not close a menu.
 - With SDL on X11, a window with a shape needs a compositor. Without one the rest of
