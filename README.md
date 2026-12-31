@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat, run-crop, run-sheet, run-flame, run-wave
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat, run-crop, run-sheet, run-flame, run-wave, run-map
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -1666,6 +1666,39 @@ const part = wave.selected(); // The numbers of the first sample, and of the one
 
 See examples/wave.zig, which reads .wav files.
 
+## Maps
+
+A `MapView` shows a map that the user moves and zooms, with markers and lines on it. FLTK 2 has nothing like it. Such maps are made of
+tiles, small pictures of which there are more at each level. The view only asks for those that are in view, and gets them from the program:
+
+```zig
+const map: *flitz.MapView = try .create(&window.group, .{}, "");
+map.setSource(.{ .context = &server, .vtable = &.{ .load = load }, .last_level = 17, .credit = "\u{a9} who has made it" });
+map.setView(.{ .latitude = 48.8584, .longitude = 2.2945 }, 15);
+try map.addMarker(.{ .place = .{ .latitude = 48.8584, .longitude = 2.2945 }, .name = "Eiffel Tower" });
+try map.addLine(&way, .{ .color = .rgb(60, 90, 200) }); // Such as a track of places.
+
+fn load(context: *anyopaque, map: *flitz.MapView, tile: flitz.MapView.Tile) error{OutOfMemory}!void {
+    // Begin to get tile.level, tile.x and tile.y, and call this when it is there:
+    try map.setTile(tile, try flitz.image.decode(flitz.app.gpa, bytes));
+}
+```
+
+- flitz loads nothing from the network. Tiles may come from a server, from files or from a function, at once or later. They are numbered as
+  usual for maps on web pages, with y going down. Look at the rules of a server before you use it, and name who has made the map in `credit`.
+- Only call `setTile` from the thread that has the widgets. Others can wake it with `app.awake`. What is not `isWanted` anymore can be left
+  out. With null there is no such tile, and `reload` asks for all of them again.
+- Until a tile is there the same part of a larger or smaller one is shown. `most_tiles` says how many are kept.
+- Dragging moves the map, and the wheel zooms, without ctrl as there is nothing to scroll. So does a double click, and with the keyboard the arrow
+  keys and plus and minus. Page up and page down go from one marker to the next.
+- After a callback `reason` tells if the map was moved, a marker is selected or activated, or the user has clicked beside the markers. Then
+  `clicked` is where. The first click of a double click counts, too.
+- `show` zooms such that some places are seen, and `showAll` does that for all markers and lines. `placeAt` and `onScreen` translate between the
+  widget and the earth, and `metersTo` tells how far two places are from each other.
+- The map goes on to the east and west, but not nearer to the poles than 85 degrees, and is not mirrored in programs that are read from right to left.
+
+See examples/map.zig, which has a made up world and also shows folders with tiles.
+
 ## Boxes with lines between them
 
 A `GraphView` has boxes with inputs and outputs that the user connects, such as filters that work on a picture one after the other.
@@ -2311,7 +2344,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup, DockGroup,
   WizardGroup, StepBar, PageBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, CropView, IconView, HexView, LogView, ChatView, DiffView, TreeMap, FlameGraph, GraphView, Timeline, WaveView, HeatMap, BoardView, GpuView, ProgressBar, Meter, Rating, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, CropView, IconView, HexView, LogView, ChatView, DiffView, TreeMap, FlameGraph, GraphView, Timeline, WaveView, MapView, HeatMap, BoardView, GpuView, ProgressBar, Meter, Rating, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, SheetView, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, SketchInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are

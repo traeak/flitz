@@ -264,6 +264,11 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     try sizes.setSource(.{ .context = g, .vtable = &.{ .item = halfOf, .count = twoIn, .child = childOf } }, 1);
     const wave: *flitz.WaveView = try .create(g, .{}, "");
     wave.setSource(.{ .context = g, .vtable = &.{ .peaks = peaksOf }, .count = 500, .channels = 2, .rate = 100 });
+    const map: *flitz.MapView = try .create(g, .{}, "");
+    map.setSource(.{ .context = g, .vtable = &.{ .load = tileOf }, .credit = "Nobody" });
+    try map.addMarker(.{ .place = .{ .latitude = 10, .longitude = 20 }, .name = "Here" });
+    try map.addLine(&.{ .{ .latitude = 10, .longitude = 20 }, .{ .latitude = -40, .longitude = 60 } }, .{});
+    map.select(0);
     const flames: *flitz.FlameGraph = try .create(g, .{}, "");
     try flames.setSource(sizes.source, 1);
     flames.wanted_rows = 4;
@@ -326,6 +331,7 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(sizes),
         fixed(flames),
         fixed(wave),
+        fixed(map),
         fixed(shades),
         fixed(spot),
         fixed(graph),
@@ -401,6 +407,11 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
 
 fn sheetCell(_: *anyopaque, p: flitz.SheetView.Place) flitz.Widget.Error!flitz.SheetView.Cell {
     return .{ .text = if (p.row == 0) "Some text" else "12.5" };
+}
+
+fn tileOf(_: *anyopaque, v: *flitz.MapView, tile: flitz.MapView.Tile) flitz.Widget.Error!void {
+    const rgba = try flitz.app.gpa.dupe(u8, &.{ 180, @truncate(tile.x * 40), 220, 255, 90, 160, 90, 255 });
+    try v.setTile(tile, .{ .width = 2, .height = 1, .rgba = rgba });
 }
 
 fn peaksOf(_: *anyopaque, _: u8, _: flitz.WaveView.Range) flitz.Widget.Error!flitz.WaveView.Peaks {

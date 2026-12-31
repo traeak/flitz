@@ -28,6 +28,7 @@ test {
     _ = @import("tests/sheet_view.zig");
     _ = @import("tests/flame_graph.zig");
     _ = @import("tests/wave_view.zig");
+    _ = @import("tests/map_view.zig");
     _ = @import("tests/heat_map.zig");
     _ = @import("tests/hex_view.zig");
     _ = @import("tests/icon_view.zig");
