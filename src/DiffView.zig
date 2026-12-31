@@ -18,6 +18,7 @@ const ScrollArea = @import("ScrollArea.zig");
 const Scrollbar = @import("Scrollbar.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
+const line_views = @import("line_views.zig");
 const bidi = @import("bidi.zig");
 const diff = @import("diff.zig");
 const plain_text = @import("plain_text.zig");
@@ -516,16 +517,15 @@ fn handleKey(v: *DiffView) app.Error!bool {
     const w = &v.group.widget;
     const a = &v.area;
     const m = app.current.modifiers;
-    if (m.alt or m.meta) return false;
     const all = v.rows.items.len;
     const side = v.selection.side;
     const key = app.current.key;
-    if (!m.shift and (m.ctrl and (key == .down or key == .up) or !m.ctrl and (key.character() == 'n' or key.character() == 'p'))) {
+    if (!m.alt and !m.meta and !m.shift and (m.ctrl and (key == .down or key == .up) or !m.ctrl and (key.character() == 'n' or key.character() == 'p'))) {
         const found = if (key == .down or key.character() == 'n') v.next() else v.previous();
         if (found) w.tellChange();
         return true;
     }
-    if (m.ctrl) if (app.current.letter()) |c| switch (std.ascii.toLower(c)) {
+    if (app.current.commandLetter()) |c| switch (c) {
         'a' => {
             if (all == 0) return true;
             const old = v.selection;
@@ -540,6 +540,7 @@ fn handleKey(v: *DiffView) app.Error!bool {
         },
         else => return false,
     };
+    if (m.alt or m.meta) return false;
     switch (key) {
         .left, .right => {
             if (a.content.w <= a.view.w) return false;
@@ -561,17 +562,7 @@ fn handleKey(v: *DiffView) app.Error!bool {
     }
     const last = all -| 1;
     const page: usize = @intCast(@max(1, @divTrunc(a.view.h, v.line) - 1));
-    const start, const end = v.inView();
-    const to = switch (key) {
-        // Without a cursor it begins at what can be seen.
-        .up => if (v.selection.cursor) |at| at -| 1 else end -| 1,
-        .down => if (v.selection.cursor) |at| at + 1 else start,
-        .page_up => (v.selection.cursor orelse end) -| page,
-        .page_down => (v.selection.cursor orelse start) + page,
-        .home => 0,
-        .end => last,
-        else => return false,
-    };
+    const to = line_views.lineFor(key, v.selection.cursor, v.inView(), page, last) orelse return false;
     if (all == 0) return true;
     const here = @min(to, last);
     a.reveal(.init(a.x, @as(i32, @intCast(here)) * v.line, 0, v.line));

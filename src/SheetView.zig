@@ -1067,9 +1067,8 @@ fn handleKey(s: *SheetView) app.Error!bool {
         return s.editor.?.widget.send(.key);
     }
     const key = app.readingKey();
-    const command = if (@import("builtin").os.tag.isDarwin()) m.meta else m.ctrl;
     if (key.character()) |c| {
-        if (!command or m.alt) return false;
+        if (!m.onlyCommand()) return false;
         switch (c) {
             'c' => try s.copy(.clipboard),
             'x' => {

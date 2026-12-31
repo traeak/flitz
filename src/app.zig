@@ -268,7 +268,7 @@ fn nextStep(steps: []const f32, now_: f32, larger: bool) f32 {
 
 fn scaleByKey() void {
     const m = current.modifiers;
-    if (scale_keys == .none or grabbed or !m.ctrl or m.alt or m.meta) return;
+    if (scale_keys == .none or grabbed or !m.onlyCommand()) return;
     const larger = switch (current.key) {
         // Without shift, where it is needed for the plus.
         .char('+'), .char('='), .keypad_add => true,

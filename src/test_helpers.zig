@@ -23,6 +23,8 @@ pub const Setup = struct {
         };
         // Not what the environment says.
         app.forced_scale = null;
+        // Nor what the system uses.
+        flitz.event.uses_cmd = false;
     }
 };
 

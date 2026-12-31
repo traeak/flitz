@@ -956,7 +956,7 @@ fn showTooltip(v: *IconView) Error!void {
 /// This may call back, so do nothing after it.
 fn pushed(v: *IconView) app.Error!void {
     const m = app.current.modifiers;
-    const adds = v.multiple and (m.ctrl or m.shift);
+    const adds = v.multiple and (m.command() or m.shift);
     v.push = .nothing;
     v.pushed_at = v.mousePlace();
     var changed = false;
@@ -964,7 +964,7 @@ fn pushed(v: *IconView) app.Error!void {
         app.current.is_click = false;
         app.current.clicks = 0;
         if (!adds) changed = v.selectOnly(null);
-        if (v.multiple) try v.startBand(m.ctrl);
+        if (v.multiple) try v.startBand(m.command());
         if (changed) v.tell(.selected);
         return;
     };
@@ -1234,15 +1234,15 @@ fn handleKey(v: *IconView) app.Error!bool {
     const key = app.current.key;
     try v.layoutNow();
     if (try row_lists.handleKey(.{ .icons = v })) return true;
-    if (m.ctrl and !m.alt and !m.meta) {
-        if (key.character() == 'c') {
+    if (app.current.commandLetter()) |c| {
+        if (c == 'c') {
             const text = try v.selectedText(app.gpa);
             defer app.gpa.free(text);
             if (text.len == 0) return false;
             try app.copy(text, .clipboard);
             return true;
         }
-        if (v.multiple and key.character() == 'a') {
+        if (v.multiple and c == 'a') {
             // All, or none with shift.
             if (0 < v.count and v.selectRange(0, v.count - 1, !m.shift)) v.tellAndFinish();
             return true;

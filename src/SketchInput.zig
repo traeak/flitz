@@ -346,10 +346,10 @@ fn handleEvent(s: *SketchInput, e: Event) Error!bool {
 /// This may call back, so do nothing after it.
 fn handleKey(s: *SketchInput) bool {
     const m = app.current.modifiers;
-    if (m.alt or m.meta) return false;
+    if (m.alt or (m.meta and !m.command())) return false;
     if (s.hold != null) return true;
-    if (m.ctrl) {
-        const has_changed = switch (std.ascii.toLower(app.current.letter() orelse return false)) {
+    if (m.command()) {
+        const has_changed = switch (app.current.commandLetter() orelse return false) {
             'z' => if (m.shift) s.redo() else s.undo(),
             'y' => s.redo(),
             else => return false,
@@ -357,7 +357,7 @@ fn handleKey(s: *SketchInput) bool {
         if (has_changed) s.widget.tellChange();
         return true;
     }
-    if (m.shift or (app.current.key != .delete and app.current.key != .backspace)) return false;
+    if (m.shift or m.ctrl or (app.current.key != .delete and app.current.key != .backspace)) return false;
     if (s.isEmpty()) return true;
     s.clear();
     s.widget.tellChange();

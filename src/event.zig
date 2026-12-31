@@ -286,7 +286,20 @@ pub const Modifiers = packed struct(u8) {
     num_lock: bool = false,
     meta: bool = false,
     _: u2 = 0,
+
+    /// The one for shortcuts such as copying, which is Cmd on a Mac and else ctrl. Others may be held, too.
+    pub fn command(m: Modifiers) bool {
+        return if (uses_cmd) m.meta else m.ctrl;
+    }
+
+    /// The same, but of the others only shift may be held.
+    pub fn onlyCommand(m: Modifiers) bool {
+        return m.command() and !m.alt and m.ctrl != m.meta;
+    }
 };
+
+/// If shortcuts such as copying are with Cmd, the meta key, instead of ctrl. Only tests change this.
+pub var uses_cmd: bool = builtin.os.tag.isDarwin();
 
 /// A key together with the modifiers that must be held.
 pub const Shortcut = struct {
@@ -419,5 +432,11 @@ pub const State = struct {
         if (!m.ctrl and !m.alt and !m.meta) return null;
         const c = s.key.character() orelse return null;
         return if (c < 127) @intCast(c) else null;
+    }
+
+    /// In lower case for a shortcut such as ctrl+C, which is Cmd+C on a Mac. Null for all other keys. Shift may be held.
+    pub fn commandLetter(s: *const State) ?u8 {
+        if (!s.modifiers.onlyCommand()) return null;
+        return std.ascii.toLower(s.letter() orelse return null);
     }
 };

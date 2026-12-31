@@ -46,6 +46,7 @@ test {
     _ = @import("tests/right_to_left.zig");
     _ = @import("tests/scale.zig");
     _ = @import("tests/scripts.zig");
+    _ = @import("tests/shortcuts.zig");
     _ = @import("tests/step_bar.zig");
     _ = @import("tests/tables.zig");
     _ = @import("tests/tabs.zig");

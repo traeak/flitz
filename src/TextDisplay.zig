@@ -1575,9 +1575,9 @@ fn handleKey(d: *TextDisplay) app.Error!bool {
         if (d.editable) try d.typeText(typed);
         return d.editable;
     }
-    const command = if (@import("builtin").os.tag.isDarwin()) m.meta else m.ctrl;
+    const command = m.command();
     if (app.current.key.character()) |c| {
-        if (!command or m.alt or 128 <= c) return false;
+        if (!m.onlyCommand() or 128 <= c) return false;
         switch (c) {
             'a' => d.select(b.len(), 0),
             'c' => try d.copy(.clipboard),

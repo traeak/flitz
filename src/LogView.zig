@@ -21,6 +21,7 @@ const ScrollArea = @import("ScrollArea.zig");
 const Scrollbar = @import("Scrollbar.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
+const line_views = @import("line_views.zig");
 const plain_text = @import("plain_text.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
 const LogView = @This();
@@ -244,8 +245,7 @@ pub fn lineAt(v: *const LogView, i: usize) Error!Line {
 
 /// The first line that is selected and the one after the last, which are the same if there is none.
 pub fn selected(v: *const LogView) [2]usize {
-    const at = v.cursor orelse return .{ 0, 0 };
-    return .{ @min(at, v.mark), @max(at, v.mark) + 1 };
+    return line_views.selected(v);
 }
 
 /// Selects the lines from `start` up to the one before `end` and shows them, or selects nothing if there are none. Does not call
@@ -446,13 +446,13 @@ fn handleEvent(v: *LogView, e: Event) app.Error!bool {
             const here = v.lineAtMouse();
             // Two clicks on different lines are no double click.
             if (extends or v.cursor != here) app.current.clicks = 0;
-            if (v.moveTo(here, extends)) v.tell(.selected);
+            if (line_views.moveTo(v, here, extends)) v.tell(.selected);
             return true;
         },
         .drag => {
             if (v.before == null or app.current.is_click or v.count == 0) return true;
             if (a.edgeAtMouse() != 0 and !w.hasTimeout()) try w.addTimeout(0.05);
-            if (v.moveTo(v.lineAtMouse(), v.cursor != null)) v.tell(.selected);
+            if (line_views.moveTo(v, v.lineAtMouse(), v.cursor != null)) v.tell(.selected);
             return true;
         },
         // Goes on at the top or bottom.
@@ -496,31 +496,15 @@ fn stopSelecting(v: *LogView) void {
     v.group.widget.relayout();
 }
 
-/// True if something else is selected now.
-fn moveTo(v: *LogView, to: usize, extends: bool) bool {
-    const mark = if (extends and v.cursor != null) v.mark else to;
-    if (v.cursor == to and v.mark == mark) return false;
-    v.cursor = to;
-    v.mark = mark;
-    v.group.widget.redraw();
-    return true;
-}
-
 /// This may call back, so do nothing after it.
 fn handleKey(v: *LogView) app.Error!bool {
     const w = &v.group.widget;
     const a = &v.area;
     const m = app.current.modifiers;
-    if (m.alt or m.meta) return false;
     const all = v.reachable();
-    if (m.ctrl) if (app.current.letter()) |c| switch (std.ascii.toLower(c)) {
+    if (app.current.commandLetter()) |c| switch (c) {
         'a' => {
-            if (all == 0) return true;
-            const old = .{ v.cursor, v.mark };
-            v.cursor = 0;
-            v.mark = v.count - 1;
-            w.redraw();
-            if (old[0] != v.cursor or old[1] != v.mark) v.tell(.selected);
+            if (all != 0 and line_views.selectAll(v, v.count)) v.tell(.selected);
             return true;
         },
         'c' => {
@@ -529,6 +513,7 @@ fn handleKey(v: *LogView) app.Error!bool {
         },
         else => return false,
     };
+    if (m.alt or m.meta) return false;
     const key = app.current.key;
     switch (key) {
         .left, .right => {
@@ -545,21 +530,11 @@ fn handleKey(v: *LogView) app.Error!bool {
     }
     const last = all -| 1;
     const page: usize = @intCast(@max(1, @divTrunc(a.view.h, v.line) - 1));
-    const start, const end = v.inView();
-    const to = switch (key) {
-        // Without a cursor it begins at what can be seen.
-        .up => if (v.cursor) |at| at -| 1 else end -| 1,
-        .down => if (v.cursor) |at| at + 1 else start,
-        .page_up => (v.cursor orelse end) -| page,
-        .page_down => (v.cursor orelse start) + page,
-        .home => 0,
-        .end => last,
-        else => return false,
-    };
+    const to = line_views.lineFor(key, v.cursor, v.inView(), page, last) orelse return false;
     if (all == 0) return true;
     const here = @min(to, last);
     v.show(here);
-    if (v.moveTo(here, m.shift)) v.tell(.selected);
+    if (line_views.moveTo(v, here, m.shift)) v.tell(.selected);
     return true;
 }
 

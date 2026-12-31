@@ -465,7 +465,8 @@ fn handleKey(v: *WaveView) Error!bool {
     const a = &v.area;
     const m = app.current.modifiers;
     const count = v.countOf();
-    if (m.alt or m.meta or count == 0) return false;
+    const command = app.current.commandLetter();
+    if (m.alt or (m.meta and command == null) or count == 0) return false;
     if (v.hold != null) return true;
     try v.ready();
     // One pixel, or a sample if that is more.
@@ -489,12 +490,13 @@ fn handleKey(v: *WaveView) Error!bool {
             v.tell(.selected);
             return true;
         },
-        else => |key| {
-            if (m.ctrl) {
-                if (key.character() != 'a') return false;
+        else => {
+            if (command) |c| {
+                if (c != 'a') return false;
                 if (v.setEnds(0, count)) v.tell(.selected);
                 return true;
             }
+            if (m.ctrl) return false;
             const larger = std.mem.eql(u8, app.current.text, "+");
             if (!larger and !std.mem.eql(u8, app.current.text, "-")) return false;
             const by: f64 = if (larger) 1.25 else 0.8;

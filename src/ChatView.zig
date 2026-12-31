@@ -23,6 +23,7 @@ const ScrollArea = @import("ScrollArea.zig");
 const Scrollbar = @import("Scrollbar.zig");
 const Style = @import("Style.zig");
 const Widget = @import("Widget.zig");
+const line_views = @import("line_views.zig");
 const boxes = @import("boxes.zig");
 const label_text = @import("label_text.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
@@ -239,8 +240,7 @@ fn askCount(v: *const ChatView) usize {
 
 /// The first message that is selected and the one after the last, which are the same if there is none.
 pub fn selected(v: *const ChatView) [2]usize {
-    const at = v.cursor orelse return .{ 0, 0 };
-    return .{ @min(at, v.mark), @max(at, v.mark) + 1 };
+    return line_views.selected(v);
 }
 
 /// Selects the messages from `start` up to the one before `end` and shows them, or selects nothing if there are none. Does not
@@ -603,14 +603,14 @@ fn handleEvent(v: *ChatView, e: Event) app.Error!bool {
             const extends = app.current.modifiers.shift;
             // Two clicks on different messages are no double click.
             if (extends or v.cursor != here) app.current.clicks = 0;
-            if (v.moveTo(here, extends)) v.tell(.selected);
+            if (line_views.moveTo(v, here, extends)) v.tell(.selected);
             return true;
         },
         .drag => {
             if (v.before == null or app.current.is_click) return true;
             if (a.edgeAtMouse() != 0 and !w.hasTimeout()) try w.addTimeout(0.05);
             const here = try v.messageAtMouse() orelse return true;
-            if (v.moveTo(here, v.cursor != null)) v.tell(.selected);
+            if (line_views.moveTo(v, here, v.cursor != null)) v.tell(.selected);
             return true;
         },
         // Goes on at the top or bottom.
@@ -663,31 +663,15 @@ fn stopSelecting(v: *ChatView) void {
     v.group.widget.removeTimeout();
 }
 
-/// True if something else is selected now.
-fn moveTo(v: *ChatView, to: usize, extends: bool) bool {
-    const mark = if (extends and v.cursor != null) v.mark else to;
-    if (v.cursor == to and v.mark == mark) return false;
-    v.cursor = to;
-    v.mark = mark;
-    v.group.widget.redraw();
-    return true;
-}
-
 /// This may call back, so do nothing after it.
 fn handleKey(v: *ChatView) app.Error!bool {
     const w = &v.group.widget;
     const a = &v.area;
     const m = app.current.modifiers;
-    if (m.alt or m.meta) return false;
     const n = v.heights.items.len;
-    if (m.ctrl) if (app.current.letter()) |c| switch (std.ascii.toLower(c)) {
+    if (app.current.commandLetter()) |c| switch (c) {
         'a' => {
-            if (n == 0) return true;
-            const old = .{ v.cursor, v.mark };
-            v.cursor = 0;
-            v.mark = n - 1;
-            w.redraw();
-            if (old[0] != v.cursor or old[1] != v.mark) v.tell(.selected);
+            if (line_views.selectAll(v, n)) v.tell(.selected);
             return true;
         },
         'c' => {
@@ -696,6 +680,7 @@ fn handleKey(v: *ChatView) app.Error!bool {
         },
         else => return false,
     };
+    if (m.alt or m.meta) return false;
     const key = app.current.key;
     const page: f64 = @floatFromInt(@max(1, a.view.h - w.scaled(32)));
     const to = switch (key) {
@@ -705,7 +690,7 @@ fn handleKey(v: *ChatView) app.Error!bool {
         .home => 0,
         .end => {
             v.showEnd();
-            if (n != 0 and v.moveTo(n - 1, m.shift)) v.tell(.selected);
+            if (n != 0 and line_views.moveTo(v, n - 1, m.shift)) v.tell(.selected);
             return true;
         },
         .page_up, .page_down => {
@@ -722,7 +707,7 @@ fn handleKey(v: *ChatView) app.Error!bool {
     if (n == 0) return true;
     const here = @min(to, n - 1);
     v.show(here);
-    if (v.moveTo(here, m.shift)) v.tell(.selected);
+    if (line_views.moveTo(v, here, m.shift)) v.tell(.selected);
     return true;
 }
 

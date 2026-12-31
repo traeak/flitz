@@ -1558,7 +1558,7 @@ fn handleEvent(t: *Table, e: Event) app.Error!bool {
 
 fn pushed(t: *Table) void {
     const m = app.current.modifiers;
-    const adds = t.multiple and (m.ctrl or m.shift);
+    const adds = t.multiple and (m.command() or m.shift);
     t.push = .select;
     if (adds) app.current.is_click = false;
     const there = t.rowAtMouse() orelse {
@@ -1582,7 +1582,7 @@ fn pushed(t: *Table) void {
         changed = t.selectOnly(here);
     } else {
         app.current.clicks = 0;
-        if (m.ctrl and t.isSelected(here)) t.push = .deselect;
+        if (m.command() and t.isSelected(here)) t.push = .deselect;
         const start = if (m.shift) t.current orelse here else here;
         changed = t.selectRange(start, here, t.push == .select);
         t.setCurrent(here);
@@ -1778,7 +1778,7 @@ fn handleKey(t: *Table) app.Error!bool {
         if (c == ' ' and !m.ctrl and !m.alt and !m.meta) if (t.current) |row| if (try t.focusRow(row)) {
             return if (app.focus()) |f| f.send(.key) else true;
         };
-        if (c == 'c' and m.ctrl) {
+        if (c == 'c' and m.onlyCommand()) {
             if (t.nextSelected(0) == null) return false;
             try t.copy(.clipboard);
             return true;
@@ -1787,7 +1787,7 @@ fn handleKey(t: *Table) app.Error!bool {
         if (c == ' ') {
             const here = t.current orelse return false;
             _ = t.setSelected(here, !t.isSelected(here));
-        } else if (c == 'a' and m.ctrl) {
+        } else if (c == 'a' and m.onlyCommand()) {
             // All, or none with shift.
             if (t.count == 0 or !t.selectRange(t.rowAt(0), t.rowAt(t.count - 1), !m.shift)) return true;
         } else return false;

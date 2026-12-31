@@ -546,8 +546,7 @@ fn handleEvent(v: *HexView, e: Event) app.Error!bool {
 /// This may call back, so do nothing after it.
 fn handleKey(v: *HexView) app.Error!bool {
     const m = app.current.modifiers;
-    if (m.alt or m.meta) return false;
-    if (m.ctrl) if (app.current.letter()) |c| switch (std.ascii.toLower(c)) {
+    if (app.current.commandLetter()) |c| switch (c) {
         'a' => {
             const old = .{ v.cursor, v.mark };
             v.mark = v.size() -| 1;
@@ -568,6 +567,7 @@ fn handleKey(v: *HexView) app.Error!bool {
         },
         else => return false,
     };
+    if (m.alt or m.meta) return false;
     const at = v.cursor;
     const last = v.size() -| 1;
     const row = at - at % v.columns;

@@ -1203,7 +1203,7 @@ fn handleEvent(b: *Browser, e: Event) Error!bool {
 
 fn pushed(b: *Browser) Error!void {
     const m = app.current.modifiers;
-    const adds = b.multiple and (m.ctrl or m.shift);
+    const adds = b.multiple and (m.command() or m.shift);
     b.push = .select;
     if (adds) app.current.is_click = false;
     const here = try b.rowAtMouse() orelse {
@@ -1232,7 +1232,7 @@ fn pushed(b: *Browser) Error!void {
         changed = try b.selectOnly(here);
     } else {
         app.current.clicks = 0;
-        if (m.ctrl and try b.isSelected(here)) b.push = .deselect;
+        if (m.command() and try b.isSelected(here)) b.push = .deselect;
         const start = if (m.shift) b.current orelse here else here;
         changed = try b.selectRange(start, here, b.push == .select);
         b.setCurrent(here);
@@ -1562,7 +1562,7 @@ fn handleKey(b: *Browser) Error!bool {
         if (c == ' ') {
             const here = b.current orelse return false;
             _ = try b.setSelected(here, !try b.isSelected(here));
-        } else if (c == 'a' and m.ctrl) {
+        } else if (c == 'a' and m.onlyCommand()) {
             // All, or none with shift.
             var changed = false;
             if (m.shift) {

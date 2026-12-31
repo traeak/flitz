@@ -2081,6 +2081,8 @@ if (s.value) |shortcut| ...; // Null for none.
 - With a keyboard layout that has no Latin letters, such as the Russian one, X11 gives the letter of the key, such as
   "Ctrl+Ф". SDL on X11 gives the Latin letter in that place, "Ctrl+A".
 - "Cmd+S" is ctrl where there is no such key. On macOS the meta key is written as "Cmd".
+- What widgets do with ctrl and a letter, such as ctrl+A, ctrl+C and ctrl+Z, is with Cmd on macOS. So are the keys for the scale, and clicks that
+  select one more row. Widgets of a program ask `app.current.commandLetter()`, which is 'c' for ctrl+C or Cmd+C, or `modifiers.command()`.
 
 See examples/keys.zig.
 

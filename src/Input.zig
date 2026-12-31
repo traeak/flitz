@@ -1063,7 +1063,7 @@ fn handleKey(i: *Input) app.Error!bool {
         try i.insert(typed);
         return true;
     }
-    const command = if (@import("builtin").os.tag.isDarwin()) m.meta else m.ctrl;
+    const command = m.command();
     const len = i.buffer.items.len;
     const low = @min(i.cursor, i.mark);
     const high = @max(i.cursor, i.mark);

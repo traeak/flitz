@@ -418,20 +418,20 @@ fn markByKey(v: *PictureView) bool {
         .up => .{ 0, -1 },
         .down => .{ 0, 1 },
         .delete, .backspace => {
-            if (old == null or m.ctrl or m.shift) return false;
+            if (old == null or m.ctrl or m.meta or m.shift) return false;
             v.setMarked(null);
             v.tell(.marked);
             return true;
         },
         else => {
-            if (!m.ctrl or m.shift or app.current.key.character() != 'a') return false;
+            if (m.shift or app.current.commandLetter() != 'a') return false;
             const all: Rectangle = .sized(@intCast(i.width), @intCast(i.height));
             v.setMarked(if (v.proportion == null) all else v.between(i, .{ 0, 0 }, .{ all.w, all.h }, null, .{ .x = .end, .y = .end }));
             if (!std.meta.eql(old, v.marked)) v.tell(.marked);
             return true;
         },
     };
-    if (!m.ctrl or old == null) return false;
+    if (!m.ctrl or m.meta or old == null) return false;
     const grip: Grip = if (!m.shift) .{} else if (by[0] != 0) .{ .x = .end } else .{ .y = .end };
     // An edge does not go past the other one.
     if (m.shift and (if (by[0] != 0) old.?.w + by[0] else old.?.h + by[1]) < 1) return true;
@@ -778,8 +778,9 @@ fn changeToFit(v: *PictureView) void {
 
 fn handleKey(v: *PictureView) bool {
     const m = app.current.modifiers;
-    if (m.alt or m.meta) return false;
+    if (m.alt or (m.meta and !m.command())) return false;
     if (v.markByKey()) return true;
+    if (m.meta) return false;
     const a = &v.area;
     const middle = [2]i32{ a.view.centerX(), a.view.centerY() };
     switch (app.current.key) {

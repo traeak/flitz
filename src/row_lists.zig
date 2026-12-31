@@ -68,19 +68,18 @@ pub const RowList = union(enum) {
 /// While the mouse is over another list than that of the rows. These are cleared if one of them goes away.
 var source: ?RowList = null;
 var target: ?RowList = null;
-/// Its selected rows wait for ctrl+V.
+/// Its selected rows wait for ctrl+V, or Cmd+V.
 var taken: ?RowList = null;
 
 /// If the list has the focus. If this is true it may be gone, as both lists may have called back.
 pub fn handleKey(l: RowList) Error!bool {
     const m = app.current.modifiers;
-    if (m.alt or m.meta or !l.widget().isFocused()) return false;
-    if (app.current.key == .escape and !m.ctrl and !m.shift and takenNear(l) != null) {
+    if (!l.widget().isFocused()) return false;
+    if (app.current.key == .escape and !m.alt and !m.meta and !m.ctrl and !m.shift and takenNear(l) != null) {
         putBack();
         return true;
     }
-    const c = app.current.key.character() orelse return false;
-    if (!m.ctrl) return false;
+    const c = app.current.commandLetter() orelse return false;
     if (c == 'x' and !m.shift) {
         if (!l.moves() or !hasOther(l.widget()) or !try l.hasSelected()) return false;
         putBack();
