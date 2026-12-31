@@ -84,15 +84,20 @@ Say which desktop it is, and its version.
 
 ## Tried so far
 
-**Windows 11 Enterprise 26H2** in a virtual machine (QEMU, without a real graphics card), with SDL 3.4.22 and flitz 8e9491f, on 2026-12-31. Nothing
-was wrong in what was tried. Still to do there:
+**Windows 11 Enterprise 26H2** in a virtual machine (QEMU, without a real graphics card), with SDL 3.4.22, on 2026-12-31. All steps of parts A and C
+were done, with two monitors at 100 % and 150 %, a Japanese input method and the US international keyboard. What was wrong is corrected: characters of
+AltGr were not typed, and windows did not get the right size on a monitor with another scale. Still to do there:
 
-- C6, and input methods in C2.
-- Touchpads in step 8, and how evenly the picture in step 6 moves.
-- In step 5, saving, and to cancel the dialog of the system.
-- In step 9, more than F5, Ctrl+Shift+Left and the 7 of the keypad.
-- In step 2, accents typed with the keyboard. They were only pasted.
+- Touchpads in step 8, and pens.
+- How evenly the picture in step 6 moves. In the virtual machine it had the right speed, but was not quite even.
 - Everything with a real graphics card.
+
+Small things that were seen:
+
+- While a window is dragged to a monitor with another scale, its contents do not fit until the mouse is released.
+- A window that is at one side of the monitor may stay too wide when it is sent to one with a smaller scale, and one that was maximized there may be
+  smaller than before when it is restored.
+- Japanese text looks bold next to other text.
 
 ## Already known
 
