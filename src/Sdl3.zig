@@ -130,6 +130,7 @@ pub fn create(gpa: std.mem.Allocator) app.InitError!platform.Backend {
         .setLimits = setLimits,
         .setRect = setRect,
         .scale = scaleOf,
+        .window_border = if (@import("builtin").os.tag == .macos) 12 else 5,
         .rescale = rescale,
         .present = present,
         .setClipboard = setClipboard,

@@ -259,6 +259,8 @@ pub const VTable = struct {
     /// If wait() also ends when something happens to the files of app.addFile(), and calls
     /// app.filesReady() then. Otherwise app looks for that itself, every 10 ms.
     waits_for_files: bool = false,
+    /// The room around what is in a window, if the program does not say. The corners of the window must not touch it.
+    window_border: i32 = 5,
     deinit: *const fn (*anyopaque) void,
     /// The window starts out hidden.
     create: *const fn (*anyopaque, Options) Error!Handle,

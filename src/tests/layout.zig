@@ -120,6 +120,31 @@ test "layout: odd pixels, and nothing that grows" {
     try layout.sameWidth(&.{ &b[0].widget, &b[1].widget });
 }
 
+test "layout: the border of a window is that of the system if none is given" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const old = app.backend.vtable;
+    defer app.backend.vtable = old;
+    var other = old.*;
+    other.window_border = 12;
+    app.backend.vtable = &other;
+    const window: *flitz.Window = try .create(100, 100, "test");
+    defer window.destroy();
+    const inner: *flitz.Group = try .create(&window.group, .{}, "");
+    const b: *flitz.Button = try .create(inner, .{}, "");
+    try inner.setLayout(layout.column(&.{grow(b)}), .{});
+    try window.group.setLayout(layout.column(&.{grow(inner)}), .{});
+    try window.show();
+    try app.check();
+    try expect(inner.widget.rect.eql(.init(12, 12, 76, 76)));
+    // Only the window has the corners.
+    try expect(b.widget.rect.eql(.init(5, 5, 66, 66)));
+    try window.group.setLayout(layout.column(&.{grow(inner)}), .{ .border = 3 });
+    try app.check();
+    try expect(inner.widget.rect.eql(.init(3, 3, 94, 94)));
+}
+
 test "layout: labels to the left line up, nested groups are measured" {
     var s: Setup = undefined;
     try s.start();

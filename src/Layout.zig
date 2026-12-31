@@ -48,8 +48,8 @@ pub const Cell = struct { layout: Layout, grows: bool };
 pub const Options = struct {
     /// Between things.
     spacing: i32 = 5,
-    /// Around everything.
-    border: i32 = 5,
+    /// Around everything. If null it is 5, or more in windows whose corners are very round, as on macOS.
+    border: ?i32 = null,
 };
 
 pub const space: Layout = .{ .gap = .{ .w = 0, .h = 0 } };
@@ -151,15 +151,21 @@ pub const Kept = struct {
         }
     }
 
+    fn borderIn(k: *const Kept, group: *const Widget) i32 {
+        const window = @constCast(group).asWindow();
+        const is_whole = if (window) |w| group.parent == null and w.kind == .normal else false;
+        return group.scaled(k.options.border orelse if (is_whole) app.backend.vtable.window_border else 5);
+    }
+
     /// For the group that has it.
     pub fn measure(k: *const Kept, group: *const Widget) Error!Size {
         const size = try measureLayout(k.root, group.scaled(k.options.spacing));
-        const border = group.scaled(k.options.border);
+        const border = k.borderIn(group);
         return .{ .w = size.w + 2 * border, .h = size.h + 2 * border };
     }
 
     pub fn arrange(k: *const Kept, group: *const Widget, area: Rectangle) Error!void {
-        try arrangeLayout(k.root, area.inset(group.scaled(k.options.border)), group.scaled(k.options.spacing), null);
+        try arrangeLayout(k.root, area.inset(k.borderIn(group)), group.scaled(k.options.spacing), null);
     }
 
     pub fn forget(k: *Kept, w: *const Widget) void {
