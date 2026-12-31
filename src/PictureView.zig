@@ -308,19 +308,12 @@ fn holdOn(v: *PictureView) Error!void {
     }
     const before = v.marked;
     v.setMarked(v.markedNow(i, p));
-    const a = &v.area;
-    if (scrollsBy(app.current.x, a.view.x, a.view.w, a.x, a.content.w) != 0 or scrollsBy(app.current.y, a.view.y, a.view.h, a.y, a.content.h) != 0) {
+    const past = v.area.pastMouse();
+    if (past[0] != 0 or past[1] != 0) {
         const callback: app.Callback = .{ .function = scrollOn, .data = v };
         if (!app.hasTimeout(callback)) try app.addTimeout(0.05, callback);
     }
     if (w.when.changed and !std.meta.eql(before, v.marked)) v.tell(.marked);
-}
-
-/// If the mouse is past the edge. Faster if it is farther away.
-fn scrollsBy(at: i32, start: i32, size: i32, scrolled: i32, content: i32) i32 {
-    const past = at - start - std.math.clamp(at - start, 0, @max(0, size - 1));
-    if (past < 0) return @max(past, -40, -scrolled);
-    return @max(0, @min(past, 40, content - size - scrolled));
 }
 
 /// Not with the timeout of the widget, as moving pictures have that.
@@ -334,8 +327,8 @@ pub fn scrollOn(data: ?*anyopaque) void {
         app.current.y = y;
     }
     w.placeMouse();
-    const a = &v.area;
-    a.scrollBy(@floatFromInt(scrollsBy(app.current.x, a.view.x, a.view.w, a.x, a.content.w)), @floatFromInt(scrollsBy(app.current.y, a.view.y, a.view.h, a.y, a.content.h)));
+    const past = v.area.pastMouse();
+    v.area.scrollBy(@floatFromInt(past[0]), @floatFromInt(past[1]));
     v.holdOn() catch |err| app.fail(err);
 }
 

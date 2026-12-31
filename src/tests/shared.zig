@@ -223,6 +223,10 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     periods.choose(1);
     const viewer: *flitz.PictureView = try .create(g, .{}, "");
     viewer.setImage(.{ .width = 3, .height = 2, .rgba = try testing.allocator.dupe(u8, &@as([24]u8, @splat(200))) });
+    const sheet: *flitz.SheetView = try .create(g, .{}, "");
+    sheet.setSource(.{ .context = g, .vtable = &.{ .cell = sheetCell } }, 3, 3);
+    sheet.wanted_columns = 2;
+    sheet.wanted_rows = 2;
     const crop: *flitz.CropView = try .create(g, .{}, "");
     crop.setImage(.{ .width = 3, .height = 2, .rgba = try testing.allocator.dupe(u8, &@as([24]u8, @splat(200))) });
     const icons: *flitz.IconView = try .create(g, .{}, "");
@@ -283,6 +287,7 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     const leads: *flitz.Label = try .createLeading(g, "In front:", &check.widget);
     const cells = [_]flitz.layout.Cell{
         fixed(crop),
+        fixed(sheet),
         fixed(colors),
         fixed(calendar),
         fixed(dates),
@@ -385,6 +390,10 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     errdefer testing.allocator.free(pixels);
     try expectNoneCancels(window.widget());
     return pixels;
+}
+
+fn sheetCell(_: *anyopaque, p: flitz.SheetView.Place) flitz.Widget.Error!flitz.SheetView.Cell {
+    return .{ .text = if (p.row == 0) "Some text" else "12.5" };
 }
 
 /// For a TreeMap: every item is half as large as the one that it is in, and has two others down to number 15.

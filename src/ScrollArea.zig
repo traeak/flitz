@@ -117,6 +117,21 @@ pub fn edgeAtMouse(a: *const ScrollArea) i32 {
     return if (a.view.h - near <= y and a.y < a.content.h - a.view.h) 1 else 0;
 }
 
+/// While something is marked with the mouse and that is outside of the view: how far to scroll now to follow it. Faster if it is
+/// farther away, and 0 if there is nothing more that way.
+pub fn pastMouse(a: *const ScrollArea) [2]i32 {
+    return .{
+        scrollsBy(app.current.x, a.view.x, a.view.w, a.x, a.content.w),
+        scrollsBy(app.current.y, a.view.y, a.view.h, a.y, a.content.h),
+    };
+}
+
+fn scrollsBy(at: i32, start: i32, size: i32, scrolled: i32, content: i32) i32 {
+    const past = at - start - std.math.clamp(at - start, 0, @max(0, size - 1));
+    if (past < 0) return @max(past, -40, -scrolled);
+    return @max(0, @min(past, 40, content - size - scrolled));
+}
+
 /// For the mouse wheel. False at the end, then it is for what is around this.
 pub fn turn(a: *ScrollArea, dx: f64, dy: f64) bool {
     const lines = Scrollbar.wheel_lines * a.vertical_bar.slider.number.line();

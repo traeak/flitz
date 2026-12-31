@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat, run-crop
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat, run-crop, run-sheet
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -1293,6 +1293,41 @@ fn fill(_: *anyopaque, row: usize, column: usize, w: *flitz.Widget) error{OutOfM
   something else.
 
 See examples/table.zig.
+
+### Sheets of cells
+
+A `SheetView` is for cells that do not belong to rows of a list, as in a spreadsheet. It has any number of columns, too, and only asks for
+the cells in view. The user selects blocks of them, types into them at once, and copies and pastes blocks:
+
+```zig
+fn cell(context: *anyopaque, p: flitz.SheetView.Place) error{OutOfMemory}!flitz.SheetView.Cell {
+    return .{ .text = ..., .edit_text = formula }; // p.column and p.row
+}
+fn edit(context: *anyopaque, p: flitz.SheetView.Place, text: []const u8) error{OutOfMemory}!bool { ... }
+...
+const sheet: *flitz.SheetView = try .create(&window.group, .{}, "");
+sheet.setSource(.{ .context = &data, .vtable = &.{ .cell = cell, .edit = edit } }, 100, 1000);
+sheet.frozen = .{ .column = 1, .row = 1 }; // These stay in view.
+```
+
+- What is in the cells is up to the program, also formulas. `edit_text` is what the user edits, and `copy_text` what is copied, if these are
+  not the text. Numbers are at the right if `alignment` does not say anything else.
+- Typing replaces a cell, and F2 or a double click changes it. Enter goes down and tab to the next column, around in the block if one is
+  selected; with shift they go back. After typing the arrow keys go on, too, but after F2 they move the cursor.
+- Tab leaves the sheet in the last column, and with shift in the first one. With `tab_moves = false` it always does.
+- Dragging and shift select a block, a click on a heading a column or row, and the corner between the headings all, as ctrl+A does. Ctrl+space is
+  for the columns and ctrl+shift+space for the rows of the block. Ctrl with the arrow keys goes to the end of what `filled` tells, and then
+  to that of the sheet.
+- Ctrl+C, ctrl+X, ctrl+V and delete work with blocks. The text for that has tabs and lines, as other spreadsheets take and give it. A block is
+  repeated if the selected one is so many times larger. `textOf` and `insertText` do the same from the program.
+- `begin` and `end` in the source are called around all changes that belong together. With that a program can undo them, as the example does.
+- The edges between the headings can be dragged, and a double click there makes a column as wide as what is seen of it. `setColumnWidth` does
+  it from the program. All rows have one height.
+- `selected` is the block, `selection.current` the cell for typing, and `select` sets them. It calls back when the user has selected
+  something else, but not for changes, which the source knows already.
+- There are at most a million columns and 16 million rows.
+
+See examples/sheet.zig.
 
 ## Pictures with names
 
