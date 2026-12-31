@@ -269,6 +269,9 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
     try map.addMarker(.{ .place = .{ .latitude = 10, .longitude = 20 }, .name = "Here" });
     try map.addLine(&.{ .{ .latitude = 10, .longitude = 20 }, .{ .latitude = -40, .longitude = 60 } }, .{});
     map.select(0);
+    const piano: *flitz.KeyboardView = try .create(g, .{}, "");
+    piano.shows_letters = true;
+    piano.setMark(64, .rgb(200, 60, 50));
     const flames: *flitz.FlameGraph = try .create(g, .{}, "");
     try flames.setSource(sizes.source, 1);
     flames.wanted_rows = 4;
@@ -332,6 +335,7 @@ pub fn checkEveryWidget(change: ?helpers.Change) anyerror![]u32 {
         fixed(flames),
         fixed(wave),
         fixed(map),
+        fixed(piano),
         fixed(shades),
         fixed(spot),
         fixed(graph),

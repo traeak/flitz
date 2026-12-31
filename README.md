@@ -5,7 +5,7 @@ A Zig library for graphical user interfaces, with the widget model and the look 
 from nine patch images, right-to-left text and more. It is not a part of the FLTK project.
 
     zig build                 # examples, in zig-out/bin
-    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat, run-crop, run-sheet, run-flame, run-wave, run-map
+    zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat, run-crop, run-sheet, run-flame, run-wave, run-map, run-piano
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -1700,6 +1700,34 @@ fn load(context: *anyopaque, map: *flitz.MapView, tile: flitz.MapView.Tile) erro
 
 See examples/map.zig, which has a made up world and also shows folders with tiles.
 
+## Piano keys
+
+A `KeyboardView` has the keys of a piano. FLTK 2 has nothing like it. It has no sound, but tells the program what is played:
+
+```zig
+const piano: *flitz.KeyboardView = try .create(&window.group, .{}, "");
+piano.setRange(21, 108); // Counted as in MIDI, where 60 is the C in the middle. These are all keys of a large piano.
+piano.widget.setCallback(played, piano);
+piano.setMark(64, .rgb(230, 140, 40)); // Such as what the program plays, or a chord to learn.
+
+fn played(_: *flitz.Widget, data: ?*anyopaque) void {
+    const piano: *flitz.KeyboardView = @ptrCast(@alignCast(data.?));
+    for (piano.released()) |note| synthesizer.stop(note);
+    if (piano.pressed) |note| synthesizer.start(note, piano.loudness);
+}
+```
+
+- With the mouse the user can slide over the keys. Farther down on a key is louder, and with a pen it is how hard that is pressed.
+- The letters of the computer's keyboard play, too, several at once: A is the C at `letters_from`, and W the black key after it. Page up and page down
+  go to another octave. `letters` is for keyboards on which other letters are there, and `shows_letters` writes them on the keys. How many
+  can be held at once depends on the keyboard.
+- The arrow keys go from one key to the next, and space or enter plays it.
+- When the piano loses the focus all keys are released, and the program is told.
+- `names` says which keys have their names on them. `KeyboardView.write` makes names such as C#4, and `frequency` tells how high a note is.
+- With `read_only` it only shows the marks. The lowest key is at the left also in programs that are read from right to left.
+
+See examples/piano.zig, which tells which chord is played.
+
 ## Boxes with lines between them
 
 A `GraphView` has boxes with inputs and outputs that the user connects, such as filters that work on a picture one after the other.
@@ -2345,7 +2373,7 @@ other programs go away. Set your own handler after `flitz.init` to see them.
 - There are Widget, Group, ScrollGroup, TabGroup, TiledGroup, DockGroup,
   WizardGroup, StepBar, PageBar, FlowGroup, Window, Button (also as a check, radio, switch, light, highlight, arrow, repeat or
   return button), SplitButton, ChoiceBar, Input (also as an output field or for digits), TagInput, ValueInput, ValueOutput,
-  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, CropView, IconView, HexView, LogView, ChatView, DiffView, TreeMap, FlameGraph, GraphView, Timeline, WaveView, MapView, HeatMap, BoardView, GpuView, ProgressBar, Meter, Rating, ComboBox,
+  ValueSlider, Slider, RangeSlider, Scrollbar, Dial, ThumbWheel, Clock, Picture, PictureView, CropView, IconView, HexView, LogView, ChatView, DiffView, TreeMap, FlameGraph, GraphView, Timeline, WaveView, MapView, KeyboardView, HeatMap, BoardView, GpuView, ProgressBar, Meter, Rating, ComboBox,
   PackedGroup, BarGroup, SectionGroup, PropertyList, Chart, Popover, CommandFinder, ToolBar, MessageBar, StatusBar, Browser, Table, SheetView, TextDisplay (also as an editor), Menu,
   which is a menu bar, a choice, a menu button, a cycle button or a context menu,
   HelpView, FileInput, AnsiWidget, ColorMap, ColorInput, GradientInput, PointInput, CurveInput, SketchInput, FontChooser, Calendar, DateInput, TimeInput, ShortcutInput, FindBar, Suggestions, Label, and the choosers above. In `flitz_calendar` there are
