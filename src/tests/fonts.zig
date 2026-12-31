@@ -323,6 +323,7 @@ test "fonts for characters that others lack" {
         try expectEqual(width, one.face.advance(one.glyph));
     }
     try expect(rank("/a/Unknown.ttf", .other) < rank("/a/NotoSansCJK-Bold.ttc", .other));
+    for ([_][]const u8{ "YuGothB.ttc", "YuGothL.ttc", "YuGothM.ttc" }) |name| try expect(rank("YuGothR.ttc", .other) < rank(name, .other));
 }
 
 test "characters that only change others" {

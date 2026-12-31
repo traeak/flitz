@@ -89,6 +89,8 @@ const preferred = [_]struct { []const u8, Language }{
     .{ "NotoSansKR", .korean },
     .{ "NotoSansSC", .simplified },
     .{ "NotoSansTC", .traditional },
+    // Then come B for bold, L for light and M for medium.
+    .{ "YuGothR", .japanese },
     .{ "YuGoth", .japanese },
     .{ "meiryo", .japanese },
     .{ "msgothic", .japanese },
