@@ -471,3 +471,350 @@ test "panels that go away" {
     try e.drop(text.centerX(), e.d.group.widget.rect.bottom() - 3);
     try expectEqual(0, e.window.group.children.items.len);
 }
+
+/// Drops the tab this far from the window, and returns the new one.
+fn dropOutside(e: *Example, card: *flitz.Widget) !*flitz.Window {
+    const at = [2]i32{ e.window.widget().rect.w + 80, 60 };
+    try e.dragTo(card, at[0], at[1]);
+    try expect(e.d.landing == null);
+    try expect(flitz.TabGroup.fromWidget(card.parentWidget().?).?.is_out);
+    try e.drop(at[0], at[1]);
+    try app.check();
+    return e.d.windowOf(card).?;
+}
+
+/// The middle of a tab in another window, and drags it to a place in the window of the group.
+fn dragBack(e: *Example, window: *flitz.Window, card: *flitz.Widget, x: i32, y: i32) !void {
+    const start = try e.tab(card);
+    const a = window.widget().rect;
+    const b = e.window.widget().rect;
+    try holdTo(&e.s, window, start, .{ b.x + x - a.x, b.y + y - a.y });
+}
+
+test "panels in windows of their own" {
+    var e: Example = undefined;
+    try e.start();
+    defer e.stop();
+    const own = e.window.widget().rect;
+    const window = try dropOutside(&e, e.files);
+    try expect(window.isShown() and e.files.visible() and e.d.isOpen(e.files));
+    try testing.expectEqualStrings("Files", window.widget().label);
+    try expectEqual(.moved, e.d.reason);
+    try expectEqual(1, shared.calls);
+    // As large as it measures, and the tab is below the mouse.
+    const r = window.widget().rect;
+    try expect(100 <= r.w and r.w <= 120 and 200 <= r.h);
+    try expect(own.x + own.w < r.right() and own.right() + 80 - 30 < r.x and r.y < own.y + 60 and own.y + 60 < r.y + 40);
+    try expectEqual(own, e.window.widget().rect);
+    // The main one never leaves, and one that is alone in a window has it already.
+    // Its other window is not there.
+    try e.dragTo(e.text, own.w + 80, own.h + 300);
+    try expect(!flitz.TabGroup.fromWidget(e.text.parentWidget().?).?.is_out);
+    try press(&e.s, e.window, .escape, "");
+    try e.drop(own.w + 80, own.h + 300);
+    try holdTo(&e.s, window, try e.tab(e.files), .{ 700, 500 });
+    try expect(!flitz.TabGroup.fromWidget(e.files.parentWidget().?).?.is_out);
+    try mouse(&e.s, window, 700, 500, false);
+    try expectEqual(1, shared.calls);
+    // Nor does the main one go to the others there, with the mouse or the keyboard.
+    const strip = try e.tab(e.files);
+    try e.dragTo(e.text, r.x + strip[0] - own.x, r.y + strip[1] - own.y);
+    try expect(flitz.TabGroup.fromWidget(e.files.parentWidget().?).?.landing == null);
+    try e.drop(r.x + strip[0] - own.x, r.y + strip[1] - own.y);
+    const main = flitz.TabGroup.fromWidget(e.text.parentWidget().?).?;
+    app.setFocus(&main.group.widget);
+    main.setCurrent(e.text);
+    for (0..4) |_| {
+        try hold(&e.s, e.window, .right, .{ .alt = true, .shift = true });
+        try expect(e.d.windowOf(e.text) == null);
+        app.setFocus(e.text.parentWidget().?);
+    }
+    try e.d.takeOut(e.text, null);
+    try expect(e.d.windowOf(e.text) == null);
+    shared.calls = 1;
+    // Another one goes there, too, with the keyboard.
+    const messages = flitz.TabGroup.fromWidget(e.messages.parentWidget().?).?;
+    app.setFocus(&messages.group.widget);
+    try e.s.headless.post(e.window, .focus_in);
+    while (e.d.windowOf(e.messages) == null) try hold(&e.s, e.window, .right, .{ .alt = true, .shift = true });
+    try app.check();
+    try expectEqual(window, e.d.windowOf(e.messages).?);
+    try testing.expectEqualStrings("Messages", window.widget().label);
+    // Back to a side of a panel, where a frame shows it in the other window.
+    const text = e.place(e.text);
+    try dragBack(&e, window, e.messages, text.centerX(), text.bottom() - 20);
+    try expectEqual(.below, e.d.landing.?.side);
+    try press(&e.s, window, .escape, "");
+    try expect(e.d.landing == null);
+    try mouse(&e.s, window, 0, 0, false);
+    try dragBack(&e, window, e.messages, text.centerX(), text.bottom() - 20);
+    const landing = e.d.landing.?;
+    const back = window.widget().rect;
+    try mouse(&e.s, window, own.x + text.centerX() - back.x, own.y + text.bottom() - 20 - back.y, false);
+    try app.check();
+    try expectEqual(landing.rect, e.place(e.messages));
+    try testing.expectEqualStrings("Files", window.widget().label);
+    // Into the tabs of the others. The window has none then, and is gone.
+    const n = app.windows.items.len;
+    const now = e.place(e.text);
+    try dragBack(&e, window, e.files, now.centerX(), now.centerY());
+    try expect(e.d.landing == null);
+    const at = window.widget().rect;
+    try mouse(&e.s, window, own.x + now.centerX() - at.x, own.y + now.centerY() - at.y, false);
+    try app.check();
+    try app.check();
+    try expectEqual(n - 1, app.windows.items.len);
+    try expectEqual(0, e.d.floats.items.len);
+    try expect(e.files.parent == e.text.parent);
+    try expectEqual(own, e.window.widget().rect);
+}
+
+test "a window of panels above the group" {
+    var e: Example = undefined;
+    try e.start();
+    defer e.stop();
+    const own = e.window.widget().rect;
+    try e.d.takeOut(e.files, .init(own.x + 20, own.y + 40, 200, 220));
+    try app.check();
+    const window = e.d.windowOf(e.files).?;
+    const r = window.widget().rect;
+    // It is in the way, also where a side of a panel is below it.
+    const text = e.place(e.text);
+    try expect(r.contains(own.x + text.x + 20, own.y + text.centerY()));
+    try dragBack(&e, window, e.files, text.x + 20, text.centerY());
+    try expect(e.d.landing == null);
+    try dragBack(&e, window, e.files, text.right() - 20, text.centerY());
+    try expect(e.d.landing != null);
+    try press(&e.s, window, .escape, "");
+    try mouse(&e.s, window, 5, 5, false);
+}
+
+test "a panel back from its window with the keyboard" {
+    var e: Example = undefined;
+    try e.start();
+    defer e.stop();
+    const window = try dropOutside(&e, e.files);
+    const t = flitz.TabGroup.fromWidget(e.files.parentWidget().?).?;
+    try e.s.headless.post(e.window, .focus_out);
+    try e.s.headless.post(window, .focus_in);
+    try app.check();
+    app.setFocus(&t.group.widget);
+    try hold(&e.s, window, .left, .{ .ctrl = true, .shift = true });
+    try app.check();
+    try app.check();
+    try e.expectSaved(begin);
+    try expectEqual(1, app.windows.items.len);
+    // Not if the program does not want that.
+    e.d.has_windows = false;
+    try e.dragTo(e.files, e.window.widget().rect.w + 80, 60);
+    try expect(!flitz.TabGroup.fromWidget(e.files.parentWidget().?).?.is_out);
+    try e.drop(e.window.widget().rect.w + 80, 60);
+    try expectEqual(1, app.windows.items.len);
+}
+
+test "windows of panels that are closed" {
+    var e: Example = undefined;
+    try e.start();
+    defer e.stop();
+    const window = try dropOutside(&e, e.files);
+    try e.d.takeOut(e.messages, null);
+    try e.d.add(e.messages, .{ .near = e.files, .side = .inside });
+    try app.check();
+    // It was put into the first place of the group, as add() knows nothing of windows.
+    try expect(e.d.windowOf(e.messages) == null);
+    try e.d.takeOut(e.messages, .init(300, 200, 250, 150));
+    try app.check();
+    try app.check();
+    try expectEqual(3, app.windows.items.len);
+    const other = e.d.windowOf(e.messages).?;
+    try expectEqual(flitz.Rectangle.init(300, 200, 250, 150).x, other.widget().rect.x);
+    // The user closes the first one, and it opens where it was.
+    const place = window.widget().rect;
+    shared.calls = 0;
+    try e.s.headless.post(window, .close);
+    try app.check();
+    try app.check();
+    try expectEqual(2, app.windows.items.len);
+    try expectEqual(1, shared.calls);
+    try expectEqual(.closed, e.d.reason);
+    try expectEqual(e.files, e.d.current.?);
+    try expect(!e.d.isOpen(e.files));
+    try e.d.open(e.files);
+    try app.check();
+    try expectEqual(place, e.d.windowOf(e.files).?.widget().rect);
+    // The windows go away and come back with that of the group.
+    e.window.hide();
+    try app.check();
+    try expectEqual(0, app.windows.items.len);
+    try expect(e.d.isOpen(e.files) and e.d.isOpen(e.messages));
+    try e.window.show();
+    try app.check();
+    try app.check();
+    try expectEqual(3, app.windows.items.len);
+    try expectEqual(place, e.d.windowOf(e.files).?.widget().rect);
+    // One that is destroyed takes its window along.
+    e.files.destroy();
+    try app.check();
+    try app.check();
+    try expectEqual(2, app.windows.items.len);
+}
+
+test "a window with several panels is closed" {
+    var e: Example = undefined;
+    try e.start();
+    defer e.stop();
+    e.d.main = null;
+    try e.d.takeOut(e.files, null);
+    const t = flitz.TabGroup.fromWidget(e.files.parentWidget().?).?;
+    for ([_]*flitz.Widget{ e.messages, e.text }) |card| {
+        const old = flitz.TabGroup.fromWidget(card.parentWidget().?).?;
+        try old.give(card, t, 9, null);
+    }
+    try app.check();
+    const window = e.d.windowOf(e.text).?;
+    try expectEqual(3, t.group.children.items.len);
+    shared.calls = 0;
+    try e.s.headless.post(window, .close);
+    try app.check();
+    try app.check();
+    try expectEqual(1, shared.calls);
+    // "Text" cannot be closed, so it goes back.
+    try expect(e.d.isOpen(e.text) and e.d.windowOf(e.text) == null and e.text.reallyVisible());
+    try expect(!e.d.isOpen(e.files) and !e.d.isOpen(e.messages));
+    // The others open together again.
+    try e.d.close(e.text);
+    try e.d.open(e.messages);
+    try e.d.open(e.files);
+    try app.check();
+    try expect(e.d.windowOf(e.files).? == e.d.windowOf(e.messages).?);
+    try expect(e.files.reallyVisible() and !e.messages.reallyVisible());
+}
+
+test "the group is empty while all panels are in windows" {
+    var e: Example = undefined;
+    try e.start();
+    defer e.stop();
+    const own = e.window.widget().rect;
+    e.d.main = null;
+    for ([_]*flitz.Widget{ e.files, e.text, e.other, e.messages }) |card| try e.d.takeOut(card, null);
+    try app.check();
+    try expect(e.d.root == null);
+    try expectEqual(5, app.windows.items.len);
+    try expectEqual(own, e.window.widget().rect);
+    const window = e.d.windowOf(e.text).?;
+    // The others would be in the way.
+    for ([_]*flitz.Widget{ e.files, e.other, e.messages }) |card| try e.d.close(card);
+    try e.s.headless.post(window, .{ .rect = .init(own.x + own.w + 100, own.y, 320, 240) });
+    try app.check();
+    try dragBack(&e, window, e.text, 100, 100);
+    const landing = e.d.landing orelse return error.NoLanding;
+    try expectEqual(own.w, landing.rect.w);
+    const r = window.widget().rect;
+    try mouse(&e.s, window, own.x + 100 - r.x, own.y + 100 - r.y, false);
+    try app.check();
+    try expectEqual(own.w, e.place(e.text).w);
+    try expect(e.d.windowOf(e.text) == null);
+}
+
+test "letters in the names of panels do not close windows" {
+    var e: Example = undefined;
+    try e.start();
+    defer e.stop();
+    e.files.setLabel("&Files");
+    const window = try dropOutside(&e, e.files);
+    try testing.expectEqualStrings("Files", window.widget().label);
+    e.files.setLabel("R&D");
+    e.files.flags.raw_label = true;
+    try app.check();
+    try testing.expectEqualStrings("R&D", window.widget().label);
+    try e.s.headless.post(e.window, .focus_out);
+    try e.s.headless.post(window, .focus_in);
+    for ([_]flitz.event.Key{ .char('d'), .escape }) |key| {
+        try press(&e.s, window, key, "");
+        try hold(&e.s, window, key, .{ .alt = true });
+        try expect(window.isShown());
+    }
+}
+
+test "windows of a group that is hidden, and with one panel left in it" {
+    var e: Example = undefined;
+    try e.start();
+    defer e.stop();
+    const window = try dropOutside(&e, e.files);
+    e.d.group.widget.hide();
+    try app.check();
+    try expect(!window.isShown() and e.window.isShown());
+    e.d.group.widget.show();
+    try app.check();
+    try app.check();
+    try expect(window.isShown());
+    for ([_]*flitz.Widget{ e.other, e.messages }) |card| try e.d.close(card);
+    try app.check();
+    try e.s.headless.post(e.window, .focus_out);
+    try e.s.headless.post(window, .focus_in);
+    try app.check();
+    app.setFocus(e.files.parentWidget().?);
+    try hold(&e.s, window, .right, .{ .ctrl = true, .shift = true });
+    try app.check();
+    try expect(e.d.windowOf(e.files) == null);
+    try expect(e.place(e.text).right() < e.place(e.files).x);
+}
+
+test "windows of panels as text" {
+    var e: Example = undefined;
+    try e.start();
+    defer e.stop();
+    try e.d.takeOut(e.files, .init(300, 200, 250, 260));
+    const t = flitz.TabGroup.fromWidget(e.files.parentWidget().?).?;
+    const old = flitz.TabGroup.fromWidget(e.other.parentWidget().?).?;
+    try old.give(e.other, t, 9, null);
+    try e.d.takeOut(e.messages, .init(20, 400, 320, 130));
+    try app.check();
+    try e.d.close(e.messages);
+    try app.check();
+    const text = try e.d.save(testing.allocator);
+    defer testing.allocator.free(text);
+    try expect(std.mem.indexOf(u8, text, " window 300 200 ") != null);
+    try expect(std.mem.indexOf(u8, text, " at 20 400 ") != null);
+    const place = e.d.windowOf(e.files).?.widget().rect;
+    for ([_]*flitz.Widget{ e.files, e.other, e.messages }) |card| try e.d.add(card, .{});
+    try app.check();
+    try app.check();
+    try expectEqual(1, app.windows.items.len);
+    for (0..2) |_| {
+        try expect(try e.d.restore(text));
+        try app.check();
+        try app.check();
+        try expectEqual(2, app.windows.items.len);
+        try expectEqual(place, e.d.windowOf(e.files).?.widget().rect);
+        try expect(e.other.reallyVisible() and !e.files.reallyVisible());
+        const again = try e.d.save(testing.allocator);
+        defer testing.allocator.free(again);
+        try testing.expectEqualStrings(text, again);
+    }
+    try e.d.open(e.messages);
+    try expectEqual(20, e.d.windowOf(e.messages).?.widget().rect.x);
+    for ([_][]const u8{ "none window 1 2 3 0 1 Files", "none window 1 2 -3 4 0 1 Files", "none window 1 2 999999999999 4 0 1 Files", "none closed Files after 0 0 at 1 2 3" }) |wrong| try expect(!try e.d.restore(wrong));
+    try expect(try e.d.restore("tabs 0 0 1 Other window 300 200 200 200 0 2 Files Text"));
+    try app.check();
+    try expect(e.d.windowOf(e.files) != null and e.d.windowOf(e.text) == null and e.text.reallyVisible());
+    // Far away, such as on a monitor that is not there any more.
+    try expect(try e.d.restore("tabs 0 0 1 Text window 90000 -90000 200 200 0 1 Files window 5 5 9 9 0 1 Gone"));
+    try app.check();
+    try app.check();
+    const r = e.d.windowOf(e.files).?.widget().rect;
+    try expect(0 <= r.x and r.right() <= 1920 and 0 < r.y and r.bottom() <= 1080);
+}
+
+test "the group goes away while panels are in windows" {
+    var e: Example = undefined;
+    try e.start();
+    defer e.stop();
+    // While one is dropped outside.
+    e.d.group.widget.setCallback(destroyIt, null);
+    try e.dragTo(e.files, e.window.widget().rect.w + 80, 60);
+    try e.drop(e.window.widget().rect.w + 80, 60);
+    try app.check();
+    try expectEqual(1, app.windows.items.len);
+    try expectEqual(0, e.window.group.children.items.len);
+}

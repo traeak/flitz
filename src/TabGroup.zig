@@ -553,7 +553,7 @@ fn below(t: *TabGroup, card: *Widget) ?*TabGroup {
 
 fn takes(to: *TabGroup, t: *TabGroup, card: *Widget) bool {
     if (to.dock != t.dock) return false;
-    if (to.dock != null) return true;
+    if (to.dock) |d| return d.accepts(to, card);
     const r = to.receiving orelse return false;
     return if (r.accepts) |accepts| accepts(r.context, to, t, card) else true;
 }
@@ -848,6 +848,7 @@ fn layout(w: *Widget) Error!void {
         try card.layout();
         card.layout_damage = .{};
     }
+    if (t.dock) |d| try d.wasLaidOut(t);
 }
 
 // Events

@@ -554,7 +554,8 @@ See examples/documents.zig.
 ### Panels that the user arranges
 
 A `DockGroup` has panels around the main part of a window, such as those of an editor. FLTK 2 has nothing like it. The user puts them
-beside each other or together, with a tab for each, drags the edges between them, and closes those that are not needed:
+beside each other or together, with a tab for each, drags the edges between them, takes some out into windows
+of their own, and closes those that are not needed:
 
 ```zig
 const dock: *flitz.DockGroup = try .create(&window.group, .{});
@@ -571,14 +572,21 @@ dock.main = &text.group.widget; // Gets the room that is left over.
   does not grow.
 - A tab that is dragged to a side of a panel gets a place of its own there, and one in the middle or on the tabs goes with the
   others. At the edges of the whole group it gets all of that side. A frame shows where it would go, and the escape key ends it.
+- A tab that is dropped outside of all windows of the program gets a window of its own, which can take others, too. From there it can be
+  dragged back. Closing the window closes its panels, and they open together again. It goes away with the window of the group, and
+  stays above that. The main panel always stays in the group, and with `has_windows = false` all do.
 - With the keyboard, while the tabs have the focus: ctrl and shift with an arrow key takes a panel away from the others at its place, or to a
-  side of the whole group if it is alone. Alt and shift with the left and right keys sends it to the next place.
+  side of the whole group if it is alone. Alt and shift with the left and right keys sends it to the next place, and with
+  the up key to a window of its own. There ctrl and shift with an arrow key brings it back.
+- `takeOut` puts a panel into a window from the program, and `windowOf` tells which one it has.
 - `close` and `open` do what the cross on a tab does, and the opposite, such as for a menu. A panel is only hidden meanwhile, and goes to
   where it was, with the size that it had. `isOpen` tells which it is.
 - `save` describes the arrangement as text, such as for [Preferences](#preferences), and `restore` reads that. Give the panels names in
   `add` that stay the same in all languages. If the text is something else `restore` returns false and changes nothing.
 - After a callback `reason` is `.chosen`, `.moved`, `.closed` or `.resized`, and `current` the panel.
-- Panels cannot leave their group, so there are none in windows of their own yet, and the edges can only be moved with the mouse.
+- Panels cannot go to another `DockGroup`. The edges can only be moved with the mouse, and there are none in the windows, where all panels
+  are tabs beside each other.
+- With Wayland dragging works as with [other tabs](#tabs-for-documents): not between windows, but the keys do that.
 
 See examples/dock.zig.
 

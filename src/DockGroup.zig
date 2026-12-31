@@ -5,7 +5,7 @@
 
 //! Panels around the main part of a window, such as those of an editor. The user arranges them: a panel can be put beside
 //! another one or together with it, with a tab for each, and the edges between them can be dragged. A panel that was closed
-//! can be opened again where it was.
+//! can be opened again where it was. One that is dropped outside of all windows gets a window of its own, which can take others, too.
 //!
 //! Each place is a TabGroup, and these are the children, so do not add others. See add().
 
@@ -17,7 +17,11 @@ const Group = @import("Group.zig");
 const Style = @import("Style.zig");
 const TabGroup = @import("TabGroup.zig");
 const Widget = @import("Widget.zig");
+const Window = @import("Window.zig");
+const Monitor = @import("Monitor.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
+const label_text = @import("label.zig");
+const layouts = @import("Layout.zig");
 const DockGroup = @This();
 
 const Error = Widget.Error;
@@ -77,7 +81,12 @@ const Place = struct {
     near: []*Widget = &.{},
     side: Side = .after,
     size: ?f32 = null,
+    /// If it was in a window of its own, or with others there: on the screen.
+    window: ?Rectangle = null,
 };
+
+/// A window with panels. It belongs to that of the group.
+const Float = struct { window: *Window, tabs: *TabGroup };
 
 /// The places are the leaves of a tree.
 const Node = struct {
@@ -142,11 +151,14 @@ const Grip = struct { split: *Node, index: usize, from: i32 = 0, sizes: [2]f32 =
 group: Group,
 /// The panel that gets the room that is left over, and loses it first. Without it all of them grow and shrink together.
 main: ?*Widget = null,
+/// If the user can take panels out into windows of their own. This is never done with the main one.
+has_windows: bool = true,
 /// Why it called back, and for which panel. There is none if an edge was dragged.
 reason: Reason = .chosen,
 current: ?*Widget = null,
 panels: std.ArrayList(Panel) = .empty,
 root: ?*Node = null,
+floats: std.ArrayList(Float) = .empty,
 grip: ?Grip = null,
 landing: ?Landing = null,
 /// What it wants since the user has arranged something, in the same units as Node.size. Else the window would grow each time that
@@ -172,6 +184,9 @@ fn from(w: *Widget) *DockGroup {
 
 fn destroy(w: *Widget) void {
     const d = from(w);
+    app.removeTimeout(d.tidyCallback());
+    while (d.floats.pop()) |f| f.window.destroy();
+    d.floats.deinit(app.gpa);
     d.group.deinit();
     if (d.root) |n| d.freeAll(n);
     for (d.panels.items) |p| freePanel(p);
@@ -220,17 +235,21 @@ pub fn add(d: *DockGroup, card: *Widget, options: Options) Error!void {
 
 /// If it is a panel and not closed.
 pub fn isOpen(d: *DockGroup, card: *const Widget) bool {
-    return d.nodeOf(card) != null;
+    return d.tabsOf(card) != null;
+}
+
+/// The window that the user has made for it, or null if it is in the group or closed.
+pub fn windowOf(d: *DockGroup, card: *const Widget) ?*Window {
+    return if (d.floatOf(d.tabsOf(card) orelse return null)) |f| f.window else null;
 }
 
 /// Hides a panel, as the cross on its tab does. Does not call back.
 pub fn close(d: *DockGroup, card: *Widget) Error!void {
     d.forgetGone();
     const p = d.panelOf(card) orelse return;
-    const n = d.nodeOf(card) orelse return;
-    const t = n.what.tabs;
+    const t = d.tabsOf(card) orelse return;
     try d.keepWanted();
-    const place = try d.placeOf(n, card);
+    const place = try d.placeOf(t, card);
     errdefer app.gpa.free(place.near);
     try d.group.children.ensureUnusedCapacity(app.gpa, 1);
     const had_focus = card.containsOptional(app.focus()) or t.group.widget.isFocused();
@@ -239,7 +258,8 @@ pub fn close(d: *DockGroup, card: *Widget) Error!void {
     p.closed = place;
     d.group.widget.relayout();
     d.group.widget.redraw();
-    if (!had_focus) return;
+    // The system chooses another window if this one goes away.
+    if (!had_focus or (d.floatOf(t) != null and t.group.children.items.len == 0)) return;
     const next = t.current() orelse other: {
         if (d.main) |main| if (d.nodeOf(main) != null) break :other main;
         break :other for (d.panels.items) |other| {
@@ -247,7 +267,7 @@ pub fn close(d: *DockGroup, card: *Widget) Error!void {
         } else return;
     };
     d.toFront(next);
-    if (!next.takeFocus()) _ = d.nodeOf(next).?.what.tabs.group.widget.takeFocus();
+    if (!next.takeFocus()) _ = d.tabsOf(next).?.group.widget.takeFocus();
 }
 
 /// Shows a panel in front of those at the same place. If it was closed it goes to where it was, as far as that is still there. Does
@@ -257,10 +277,34 @@ pub fn open(d: *DockGroup, card: *Widget) Error!void {
     const p = d.panelOf(card) orelse return;
     if (p.closed) |place| {
         try d.keepWanted();
-        try d.put(card, d.around(place.near), place.side, place.size);
+        const others: ?*TabGroup = if (place.side != .inside) null else for (place.near) |near| {
+            if (d.tabsOf(near)) |t| break t;
+        } else null;
+        if (others) |t| {
+            try t.group.add(card);
+        } else if (place.window) |r| {
+            try d.putInWindow(card, r);
+        } else try d.put(card, d.around(place.near), place.side, place.size);
         d.setOpen(p);
     }
     d.toFront(card);
+    try d.showWindows();
+    if (d.windowOf(card)) |window| if (window.isShown()) window.show() catch |err| app.fail(err);
+}
+
+/// Puts a panel into a window of its own, as dropping its tab outside does. Without a place on the screen it is near the window of the
+/// group. If the size is zero it is what the panel measures. The main one stays where it is. Does not call back.
+pub fn takeOut(d: *DockGroup, card: *Widget, place: ?Rectangle) Error!void {
+    d.forgetGone();
+    const p = d.panelOf(card) orelse return;
+    if (card == d.main) return;
+    try d.keepWanted();
+    const near = if (d.group.widget.topWindow()) |window| window.widget().rect else Rectangle{};
+    const by = d.group.widget.scaled(24);
+    try d.putInWindow(card, place orelse .init(near.x + by, near.y + by, 0, 0));
+    d.setOpen(p);
+    d.toFront(card);
+    try d.showWindows();
 }
 
 fn setOpen(_: *DockGroup, p: *Panel) void {
@@ -270,7 +314,21 @@ fn setOpen(_: *DockGroup, p: *Panel) void {
 }
 
 fn toFront(d: *DockGroup, card: *Widget) void {
-    if (d.nodeOf(card)) |n| n.what.tabs.setCurrent(card);
+    if (d.tabsOf(card)) |t| t.setCurrent(card);
+}
+
+/// Those that it is in now, also in a window.
+fn tabsOf(d: *const DockGroup, card: *const Widget) ?*TabGroup {
+    if (d.nodeOf(card)) |n| return n.what.tabs;
+    return for (d.floats.items) |f| {
+        if (f.tabs.indexOf(card) != null) break f.tabs;
+    } else null;
+}
+
+fn floatOf(d: *const DockGroup, t: *const TabGroup) ?Float {
+    return for (d.floats.items) |f| {
+        if (f.tabs == t) break f;
+    } else null;
 }
 
 fn panelOf(d: *DockGroup, card: *const Widget) ?*Panel {
@@ -309,25 +367,27 @@ fn forgetGone(d: *DockGroup) void {
     var i: usize = 0;
     while (i < d.panels.items.len) {
         const card = d.panels.items[i].card;
-        if (d.nodeOf(card) != null or std.mem.indexOfScalar(*Widget, d.group.children.items, card) != null) i += 1 else freePanel(d.panels.orderedRemove(i));
+        if (d.tabsOf(card) != null or std.mem.indexOfScalar(*Widget, d.group.children.items, card) != null) i += 1 else freePanel(d.panels.orderedRemove(i));
     }
 }
 
-fn placeOf(d: *DockGroup, n: *Node, card: *const Widget) Error!Place {
+fn placeOf(d: *DockGroup, t: *TabGroup, card: *const Widget) Error!Place {
     var near: std.ArrayList(*Widget) = .empty;
     defer near.deinit(app.gpa);
     var place: Place = .{};
-    if (1 < n.what.tabs.group.children.items.len) {
-        for (n.what.tabs.group.children.items) |other| if (other != card) try near.append(app.gpa, other);
+    if (d.floatOf(t)) |f| place.window = f.window.widget().rect;
+    const node = if (d.nodeOf(card)) |n| n else null;
+    if (1 < t.group.children.items.len) {
+        for (t.group.children.items) |other| if (other != card) try near.append(app.gpa, other);
         place.side = .inside;
-    } else if (n.parent) |parent| {
+    } else if (node) |n| if (n.parent) |parent| {
         const s = parent.what.split;
         const i = parent.indexOf(n);
         const is_last = i + 1 == s.all.items.len;
         place.side = if (s.across) (if (is_last) .after else .before) else (if (is_last) .below else .above);
         place.size = if (n.length(s.across) == 0) n.size else d.units(n.length(s.across));
         try s.all.items[if (is_last) i - 1 else i + 1].collect(&near);
-    }
+    };
     place.near = try near.toOwnedSlice(app.gpa);
     return place;
 }
@@ -383,14 +443,19 @@ fn split(d: *DockGroup, at: ?*Node, side: Side, size: ?f32) Error!*Node {
 fn newPlace(d: *DockGroup, size: ?f32) Error!*Node {
     const n = try app.gpa.create(Node);
     errdefer app.gpa.destroy(n);
-    const t: *TabGroup = try .create(&d.group, .{});
+    n.* = .{ .what = .{ .tabs = try d.newTabs(&d.group) }, .size = size };
+    return n;
+}
+
+fn newTabs(d: *DockGroup, parent: *Group) Error!*TabGroup {
+    const t: *TabGroup = try .create(parent, .{});
     t.dock = d;
     t.moving = true;
     t.keeps_width = true;
     t.closing = .{ .context = d, .close = closeCalled, .accepts = canClose };
+    t.leaving = .{ .context = d, .open = openWindow, .accepts = canLeave };
     t.group.widget.setCallback(tabsCalled, d);
-    n.* = .{ .what = .{ .tabs = t }, .size = size };
-    return n;
+    return t;
 }
 
 fn freePlace(d: *DockGroup, n: *Node) void {
@@ -472,6 +537,138 @@ fn merge(d: *DockGroup, n: *Node, i: usize) bool {
     for (parts) |part| part.parent = n;
     child.parent = null;
     return true;
+}
+
+// Windows
+
+/// Without panels, and not shown yet. It goes away again soon if it does not get any.
+fn newFloat(d: *DockGroup) Error!Float {
+    try d.floats.ensureUnusedCapacity(app.gpa, 1);
+    try d.tidyLater();
+    const window: *Window = try .create(0, 0, "");
+    errdefer window.destroy();
+    // The panels may need the escape key.
+    window.widget().shortcuts.clearRetainingCapacity();
+    // Nor is a letter in the title one.
+    window.widget().flags.raw_label = true;
+    window.widget().setCallback(windowClosed, d);
+    window.child_of = d.group.widget.topWindow();
+    const f: Float = .{ .window = window, .tabs = try d.newTabs(&window.group) };
+    try window.group.setLayout(layouts.column(&.{layouts.grow(f.tabs)}), .{ .border = 0 });
+    d.floats.appendAssumeCapacity(f);
+    return f;
+}
+
+/// All of it can be seen, if there is room, and its frame above it, too. Not shown yet.
+fn putInWindow(d: *DockGroup, card: *Widget, place: Rectangle) Error!void {
+    const f = try d.newFloat();
+    try f.tabs.group.add(card);
+    const w = f.window.widget();
+    w.rect = place;
+    try f.window.prepare();
+    const room = Monitor.at(place.x, place.y).work;
+    w.rect.x = @max(room.x, @min(w.rect.x, room.right() - w.rect.w));
+    w.rect.y = @max(room.y + w.scaled(24), @min(w.rect.y, room.bottom() - w.rect.h));
+    f.window.placed = true;
+}
+
+/// Those that are not there yet, if the group can be seen.
+fn showWindows(d: *DockGroup) Error!void {
+    const w = &d.group.widget;
+    const own = w.topWindow() orelse return;
+    if (!own.isShown() or !w.reallyVisible()) return;
+    var i: usize = 0;
+    while (i < d.floats.items.len) : (i += 1) {
+        const f = d.floats.items[i];
+        if (f.window.isShown() or f.tabs.group.children.items.len == 0) continue;
+        f.window.child_of = own;
+        f.window.show() catch |err| app.fail(err);
+    }
+}
+
+fn tidyCallback(d: *DockGroup) app.Callback {
+    return .{ .function = tidy, .data = d };
+}
+
+fn tidyLater(d: *DockGroup) Error!void {
+    if (!app.hasTimeout(d.tidyCallback())) try app.addTimeout(0, d.tidyCallback());
+}
+
+/// Removes windows without panels. Not when the last one goes, as with places in the group.
+fn tidy(data: ?*anyopaque) void {
+    const d: *DockGroup = @ptrCast(@alignCast(data.?));
+    var i = d.floats.items.len;
+    while (0 < i) {
+        i -= 1;
+        if (d.floats.items[i].tabs.group.children.items.len == 0) d.floats.orderedRemove(i).window.destroy();
+    }
+    d.showWindows() catch |err| app.fail(err);
+}
+
+/// TabGroup calls this at the end of its layout.
+pub fn wasLaidOut(d: *DockGroup, t: *TabGroup) Error!void {
+    const f = d.floatOf(t) orelse return;
+    const card = t.current() orelse return d.tidyLater();
+    const w = f.window.widget();
+    const title = try label_text.plain(app.gpa, card.label, card.flags);
+    defer app.gpa.free(title);
+    if (!std.mem.eql(u8, w.label, title)) try w.copyLabel(title);
+}
+
+fn openWindow(context: *anyopaque, _: *TabGroup, _: *Widget) app.Error!?*TabGroup {
+    const d: *DockGroup = @ptrCast(@alignCast(context));
+    return (try d.newFloat()).tabs;
+}
+
+/// TabGroup asks this before the user can put a panel there from another place.
+pub fn accepts(d: *const DockGroup, to: *const TabGroup, card: *const Widget) bool {
+    return d.floatOf(to) == null or (d.has_windows and card != d.main);
+}
+
+fn canLeave(context: *anyopaque, t: *TabGroup, card: *Widget) bool {
+    const d: *DockGroup = @ptrCast(@alignCast(context));
+    if (!d.has_windows or card == d.main) return false;
+    return d.floatOf(t) == null or 1 < t.group.children.items.len;
+}
+
+fn windowClosed(w: *Widget, data: ?*anyopaque) void {
+    const d: *DockGroup = @ptrCast(@alignCast(data.?));
+    // The last chance for a text field that was edited.
+    app.callPending();
+    const f = for (d.floats.items) |f| {
+        if (f.window.widget() == w) break f;
+    } else return;
+    d.closeAll(f) catch |err| app.fail(err);
+}
+
+/// Closes all panels in a window. Those that cannot be closed go back into the group. Calls back once.
+fn closeAll(d: *DockGroup, f: Float) Error!void {
+    d.forgetGone();
+    const front = f.tabs.current();
+    const cards = try app.gpa.dupe(*Widget, f.tabs.group.children.items);
+    defer app.gpa.free(cards);
+    try d.group.children.ensureUnusedCapacity(app.gpa, cards.len);
+    // Before any of them is gone, so that they come together again.
+    for (cards) |card| if (d.panelOf(card)) |p| if (p.can_close) {
+        p.closed = try d.placeOf(f.tabs, card);
+    };
+    var any_closed = false;
+    for (cards) |card| {
+        const p = d.panelOf(card) orelse continue;
+        if (p.closed == null) {
+            try d.put(card, d.root, .after, null);
+            card.show();
+            continue;
+        }
+        card.hide();
+        try d.group.add(card);
+        any_closed = true;
+    }
+    f.window.hide();
+    try d.tidyLater();
+    d.group.widget.relayout();
+    d.group.widget.redraw();
+    d.tell(if (any_closed) .closed else .moved, front);
 }
 
 // Sizes
@@ -605,11 +802,19 @@ pub fn save(d: *DockGroup, gpa: std.mem.Allocator) Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
     if (d.root) |n| try d.saveNode(gpa, &out, n) else try out.appendSlice(gpa, "none");
+    for (d.floats.items) |f| {
+        const n = d.countPanels(f.tabs.group.children.items);
+        if (n == 0) continue;
+        const r = f.window.widget().rect;
+        try out.print(gpa, " window {d} {d} {d} {d} {d} {d}", .{ r.x, r.y, r.w, r.h, f.tabs.value() orelse 0, n });
+        for (f.tabs.group.children.items) |card| if (d.panelOf(card)) |p| try writeName(gpa, &out, p.name);
+    }
     for (d.panels.items) |p| if (p.closed) |place| {
         try out.print(gpa, " closed", .{});
         try writeName(gpa, &out, p.name);
         try out.print(gpa, " {t} {d:.1} {d}", .{ place.side, place.size orelse 0, d.countPanels(place.near) });
         for (place.near) |card| if (d.panelOf(card)) |other| try writeName(gpa, &out, other.name);
+        if (place.window) |r| try out.print(gpa, " at {d} {d} {d} {d}", .{ r.x, r.y, r.w, r.h });
     };
     return out.toOwnedSlice(gpa);
 }
@@ -651,7 +856,8 @@ const Saved = struct {
         tabs: struct { front: usize, names: []const []const u8 },
         split: struct { across: bool, all: []const Saved },
     },
-    const Closed = struct { name: []const u8, side: Side, size: f32, near: []const []const u8 };
+    const Closed = struct { name: []const u8, side: Side, size: f32, near: []const []const u8, window: ?Rectangle };
+    const InWindow = struct { rect: Rectangle, front: usize, names: []const []const u8 };
 };
 
 const Reader = struct {
@@ -665,6 +871,14 @@ const Reader = struct {
     }
     fn number(r: *Reader) Failure!usize {
         return std.fmt.parseInt(u32, try r.word(), 10) catch error.Wrong;
+    }
+    fn rectangle(r: *Reader) Failure!Rectangle {
+        var v: [4]i32 = undefined;
+        for (&v) |*n| {
+            n.* = std.fmt.parseInt(i32, try r.word(), 10) catch return error.Wrong;
+            if (100_000 < @abs(n.*)) return error.Wrong;
+        }
+        return if (v[2] < 0 or v[3] < 0) error.Wrong else .init(v[0], v[1], v[2], v[3]);
     }
     fn length(r: *Reader) Failure!f32 {
         const v = std.fmt.parseFloat(f32, try r.word()) catch return error.Wrong;
@@ -714,7 +928,8 @@ pub fn restore(d: *DockGroup, text: []const u8) Error!bool {
     defer arena.deinit();
     var r: Reader = .{ .words = std.mem.tokenizeScalar(u8, text, ' '), .arena = arena.allocator() };
     var closed: std.ArrayList(Saved.Closed) = .empty;
-    const saved = readAll(&r, &closed) catch |err| switch (err) {
+    var windows: std.ArrayList(Saved.InWindow) = .empty;
+    const saved = readAll(&r, &closed, &windows) catch |err| switch (err) {
         error.Wrong => return false,
         error.OutOfMemory => |e| return e,
     };
@@ -732,14 +947,33 @@ pub fn restore(d: *DockGroup, text: []const u8) Error!bool {
     }
     if (d.root) |n| d.freeAll(n);
     d.root = null;
+    // These are empty now.
+    for (d.floats.items) |f| f.window.hide();
     if (saved) |s| try d.build(s, null);
+    for (windows.items) |s| {
+        var t: ?*TabGroup = null;
+        for (s.names, 0..) |name, i| {
+            const p = d.named(name) orelse continue;
+            if (p.card == d.main) {
+                // It was another one when this was saved.
+                try d.put(p.card, d.root, .after, null);
+                d.setOpen(p);
+                continue;
+            }
+            if (t) |tabs| try tabs.group.add(p.card) else try d.putInWindow(p.card, s.rect);
+            t = d.tabsOf(p.card);
+            const front = t.?.current();
+            d.setOpen(p);
+            t.?.setCurrent(if (i == s.front) p.card else front orelse p.card);
+        }
+    }
     for (closed.items) |c| if (d.named(c.name)) |p| {
         var near: std.ArrayList(*Widget) = .empty;
         defer near.deinit(app.gpa);
         for (c.near) |name| if (d.panelNamed(name)) |other| try near.append(app.gpa, other.card);
         const cards = try near.toOwnedSlice(app.gpa);
         app.gpa.free(p.closed.?.near);
-        p.closed = .{ .near = cards, .side = c.side, .size = if (c.size == 0) null else c.size };
+        p.closed = .{ .near = cards, .side = c.side, .size = if (c.size == 0) null else c.size, .window = c.window };
     };
     // Those with nothing in them would be in the way.
     d.prune();
@@ -754,19 +988,32 @@ pub fn restore(d: *DockGroup, text: []const u8) Error!bool {
     }
     d.group.widget.relayout();
     d.group.widget.redraw();
-    if (focused) |w| if (w.reallyVisible()) app.setFocus(w);
+    try d.tidyLater();
+    if (focused) |w| if (w.reallyVisible() and w.topWindow() == d.group.widget.topWindow()) app.setFocus(w);
     return true;
 }
 
-fn readAll(r: *Reader, closed: *std.ArrayList(Saved.Closed)) Reader.Failure!?Saved {
+fn readAll(r: *Reader, closed: *std.ArrayList(Saved.Closed), windows: *std.ArrayList(Saved.InWindow)) Reader.Failure!?Saved {
     const kind = try r.word();
     const saved: ?Saved = if (std.mem.eql(u8, kind, "none")) null else try r.node(kind, 50);
     while (r.words.next()) |word| {
+        if (std.mem.eql(u8, word, "window")) {
+            const rect = try r.rectangle();
+            const front = try r.number();
+            try windows.append(r.arena, .{ .rect = rect, .front = front, .names = try r.names() });
+            continue;
+        }
         if (!std.mem.eql(u8, word, "closed")) return error.Wrong;
         const name = try r.name();
         const side = std.meta.stringToEnum(Side, try r.word()) orelse return error.Wrong;
         const size = try r.length();
-        try closed.append(r.arena, .{ .name = name, .side = side, .size = size, .near = try r.names() });
+        const near = try r.names();
+        var window: ?Rectangle = null;
+        if (r.words.peek()) |next| if (std.mem.eql(u8, next, "at")) {
+            _ = r.words.next();
+            window = try r.rectangle();
+        };
+        try closed.append(r.arena, .{ .name = name, .side = side, .size = size, .near = near, .window = window });
     }
     return saved;
 }
@@ -858,8 +1105,20 @@ fn tell(d: *DockGroup, reason: Reason, card: ?*Widget) void {
 
 /// True if the panel would get a place of its own at the mouse, which is shown then.
 pub fn offer(d: *DockGroup, t: *TabGroup, card: *const Widget) Error!bool {
-    const w = &t.group.widget;
-    d.setLanding(try d.landingAt(t, card, app.current.x + w.rect.x, app.current.y + w.rect.y));
+    const own = t.group.widget.topWindow() orelse return false;
+    const window = app.windowBelow(own) orelse own;
+    if (window != d.group.widget.topWindow()) {
+        d.setLanding(null);
+        return false;
+    }
+    const x = app.current.x;
+    const y = app.current.y;
+    defer {
+        app.current.x = x;
+        app.current.y = y;
+    }
+    d.group.widget.placeMouse();
+    d.setLanding(try d.landingAt(t, card, app.current.x, app.current.y));
     return d.landing != null;
 }
 
@@ -871,7 +1130,11 @@ pub fn setLanding(d: *DockGroup, landing: ?Landing) void {
 
 fn landingAt(d: *DockGroup, t: *TabGroup, card: *const Widget, screen_x: i32, y: i32) Error!?Landing {
     const w = &d.group.widget;
-    const root = d.root orelse return null;
+    const root = d.root orelse {
+        // All of them are closed or in windows.
+        const all: Rectangle = .sized(w.rect.w, w.rect.h);
+        return if (all.contains(screen_x, y)) .{ .near = null, .side = .after, .rect = all } else null;
+    };
     const x = if (app.right_to_left) w.rect.w - 1 - screen_x else screen_x;
     const near = w.scaled(12);
     const r = root.rect;
@@ -945,8 +1208,8 @@ fn leafAt(n: *Node, x: i32, y: i32) ?*Node {
 /// If its only panel has this side of the group already.
 fn isAt(d: *const DockGroup, t: *const TabGroup, side: Side) bool {
     if (1 < t.group.children.items.len) return false;
-    const root = d.root.?;
-    if (root.what == .tabs) return true;
+    const root = d.root orelse return false;
+    if (root.what == .tabs) return root.what.tabs == t;
     if (!root.isSplit(side.isAcross())) return false;
     const all = root.what.split.all.items;
     const end = all[if (side.isFirst()) 0 else all.len - 1];
@@ -957,18 +1220,18 @@ fn isAt(d: *const DockGroup, t: *const TabGroup, side: Side) bool {
 pub fn drop(d: *DockGroup, t: *TabGroup, card: *Widget, to: Landing) Error!void {
     d.prune();
     try d.keepWanted();
-    const root = d.root orelse return;
-    const at = if (to.near) |near| nodeWith(root, near) orelse return else root;
+    const at: ?*Node = if (to.near) |near| nodeWith(d.root orelse return, near) orelse return else d.root;
     const n = try d.split(at, to.side, try d.sizeFor(card, at, to.side, null));
     try t.give(card, n.what.tabs, 0, null);
 }
 
-/// With the keyboard: away from the others at its place, or to a side of the whole group if there are none. Calls back.
+/// With the keyboard: away from the others at its place, or to a side of the whole group if there are none, and from a window back
+/// into the group. Calls back.
 pub fn moveTo(d: *DockGroup, t: *TabGroup, card: *Widget, side: Side) Error!void {
     if (d.isAt(t, side)) return;
     const i = t.indexOf(card) orelse return;
     t.moved_from = .{ .place = i, .front = i };
-    try d.drop(t, card, .{ .near = if (t.group.children.items.len == 1) null else t, .side = side, .rect = .{} });
+    try d.drop(t, card, .{ .near = if (t.group.children.items.len == 1 or d.floatOf(t) != null) null else t, .side = side, .rect = .{} });
 }
 
 // Events
@@ -1037,7 +1300,10 @@ fn handle(w: *Widget, e: Event) bool {
         .hide => {
             d.grip = null;
             d.setLanding(null);
+            for (d.floats.items) |f| f.window.hide();
         },
+        // After the window of the group is there.
+        .show => if (d.floats.items.len != 0) d.tidyLater() catch |err| app.fail(err),
         else => {},
     }
     return Group.handleWidget(w, e);

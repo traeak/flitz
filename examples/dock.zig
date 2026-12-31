@@ -3,8 +3,8 @@
 // Licensed under the FLTK Library License (GNU LGPL v2 with exceptions);
 // see COPYING at the top of the repository.
 
-//! The window of an editor. Drag the tabs to other places, also to the sides of a panel, and the edges between them. The menu opens
-//! those that were closed.
+//! The window of an editor. Drag the tabs to other places, also to the sides of a panel or out of the window, and the edges between
+//! them. The menu opens those that were closed.
 
 const std = @import("std");
 const flitz = @import("flitz");
@@ -55,6 +55,13 @@ fn toggle(w: *flitz.Widget, data: ?*anyopaque) void {
     const card: *flitz.Widget = @ptrCast(@alignCast(data.?));
     (if (w.flags.state) dock.open(card) else dock.close(card)) catch |err| flitz.app.fail(err);
     show(if (w.flags.state) " is open" else " is closed", card) catch |err| flitz.app.fail(err);
+}
+
+fn takeOut(_: *flitz.Widget, _: ?*anyopaque) void {
+    const card = dock.current orelse return;
+    if (card == dock.main) return show(" stays here", card) catch |err| flitz.app.fail(err);
+    dock.takeOut(card, null) catch |err| flitz.app.fail(err);
+    show(" has a window", card) catch |err| flitz.app.fail(err);
 }
 
 fn keep(_: *flitz.Widget, _: ?*anyopaque) void {
@@ -124,6 +131,8 @@ pub fn main(process: std.process.Init) !void {
         if (card == text) w.deactivate();
         item.* = .{ w, card };
     }
+    dock.current = all[4];
+    _ = try menu.add("&Arrangement/The last one in a &window", null, .{ .function = takeOut });
     _ = try menu.add("&Arrangement/&Keep this one", null, .{ .function = keep });
     (try menu.add("&Arrangement/&Go back to it", null, .{ .function = goBack })).callback.data = @ptrCast(&kept);
     (try menu.add("&Arrangement/As at the &beginning", null, .{ .function = goBack })).callback.data = @ptrCast(&at_first);
