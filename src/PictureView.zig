@@ -313,7 +313,7 @@ fn holdOn(v: *PictureView) Error!void {
     const past = v.area.pastMouse();
     if (past[0] != 0 or past[1] != 0) {
         const callback: app.Callback = .{ .function = scrollOn, .data = v };
-        if (!app.hasTimeout(callback)) try app.addTimeout(0.05, callback);
+        if (!app.hasTimeout(callback)) try app.addTimeout(Widget.scroll_interval, callback);
     }
     if (w.when.changed and !std.meta.eql(before, v.marked)) v.tell(.marked);
 }
@@ -329,8 +329,7 @@ pub fn scrollOn(data: ?*anyopaque) void {
         app.current.y = y;
     }
     w.placeMouse();
-    const past = v.area.pastMouse();
-    v.area.scrollBy(@floatFromInt(past[0]), @floatFromInt(past[1]));
+    v.area.scrollStep(v.area.pastMouse());
     v.holdOn() catch |err| app.fail(err);
 }
 

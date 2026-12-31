@@ -1408,7 +1408,7 @@ fn scrollForDrop(d: *TextDisplay) Error!void {
     d.wanted = .nothing;
     d.area.scrollBy(0, by * @as(f64, @floatFromInt(d.line_height)));
     d.setDrop((try d.placeAtMouse()).at);
-    try d.group.widget.addTimeout(0.05);
+    try d.group.widget.addTimeout(Widget.scroll_interval);
     d.drop_scrolls = true;
 }
 
@@ -1468,8 +1468,8 @@ fn dragged(d: *TextDisplay) Error!void {
         d.wanted = .nothing;
         const past: f64 = @floatFromInt(if (y < v.y) y - v.y else y - v.bottom() + 1);
         d.area.scrollBy(0, past);
-        try w.addTimeout(0.05);
-    } else if (x < v.x or v.right() <= x) try w.addTimeout(0.05);
+        try w.addTimeout(Widget.scroll_interval);
+    } else if (x < v.x or v.right() <= x) try w.addTimeout(Widget.scroll_interval);
 }
 
 /// Keeps what was selected first.

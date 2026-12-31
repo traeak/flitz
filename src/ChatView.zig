@@ -608,7 +608,7 @@ fn handleEvent(v: *ChatView, e: Event) app.Error!bool {
         },
         .drag => {
             if (v.before == null or app.current.is_click) return true;
-            if (a.edgeAtMouse() != 0 and !w.hasTimeout()) try w.addTimeout(0.05);
+            try a.followEdge();
             const here = try v.messageAtMouse() orelse return true;
             if (line_views.moveTo(v, here, v.cursor != null)) v.tell(.selected);
             return true;
@@ -616,7 +616,7 @@ fn handleEvent(v: *ChatView, e: Event) app.Error!bool {
         // Goes on at the top or bottom.
         .timeout => {
             if (v.before == null or !w.isPushed()) return true;
-            a.scrollBy(0, @floatFromInt(a.edgeAtMouse() * w.scaled(16)));
+            a.scrollAtEdge(w.scaled(16));
             return v.handleEvent(.drag);
         },
         .release => {

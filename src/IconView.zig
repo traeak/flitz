@@ -202,8 +202,6 @@ pushed_at: [2]i32 = .{ 0, 0 },
 base: Bits = .{},
 /// If the items in the band change, instead of being selected.
 toggles: bool = false,
-/// If there is a timeout for scrolling.
-scrolls: bool = false,
 /// The start of a name, and when it was typed.
 typed: std.ArrayList(u8) = .empty,
 typed_at: i96 = 0,
@@ -905,7 +903,6 @@ fn handleEvent(v: *IconView, e: Event) app.Error!bool {
             return true;
         },
         .timeout => {
-            v.scrolls = false;
             if (v.push != .band and v.push != .move) return true;
             if (v.push != .move or !row_lists.scroll()) v.scrollLines(a.edgeAtMouse());
             try v.layoutNow();
@@ -1101,9 +1098,7 @@ fn moveOn(v: *IconView) app.Error!void {
         const l = if (0 < v.count) v.placeAtMouse() else null;
         v.setLanding(if (l != null and v.canMoveTo(l.?.to)) l else null);
     }
-    if (v.scrolls or (row_lists.edgeAtMouse() orelse v.area.edgeAtMouse()) == 0) return;
-    try w.addTimeout(0.05);
-    v.scrolls = true;
+    if ((row_lists.edgeAtMouse() orelse v.area.edgeAtMouse()) != 0) try w.scrollSoon();
 }
 
 /// Null beside the view. Above and below it is as at its edges.
@@ -1219,10 +1214,7 @@ fn moveBand(v: *IconView) app.Error!void {
     v.selection = new;
     if (v.itemAt(app.current.x, app.current.y)) |i| v.current = i;
     w.redraw();
-    if (!v.scrolls and v.area.edgeAtMouse() != 0) {
-        try w.addTimeout(0.05);
-        v.scrolls = true;
-    }
+    try v.area.followEdge();
     if (changed) v.tell(.selected);
 }
 

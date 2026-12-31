@@ -893,8 +893,7 @@ fn handleEvent(s: *SheetView, e: Event) app.Error!bool {
             return true;
         },
         .timeout => {
-            const past = s.pastMouse();
-            a.scrollBy(@floatFromInt(past[0]), @floatFromInt(past[1]));
+            a.scrollStep(s.pastMouse());
             try s.ready();
             try s.dragged();
             return true;
@@ -1025,10 +1024,7 @@ fn dragged(s: *SheetView) Error!void {
     if (app.current.is_click) return;
     if (h.what == .edge) return s.dragWidth(h.column, h.width + s.mouseAt()[0] - h.from);
     const past = s.pastMouse();
-    if (past[0] != 0 or past[1] != 0) {
-        s.group.widget.removeTimeout();
-        try s.group.widget.addTimeout(0.05);
-    }
+    if (past[0] != 0 or past[1] != 0) try s.group.widget.scrollSoon();
     const p = s.nearestAtMouse();
     var new = s.selection;
     if (h.what != .rows) new.corner.column = p.column;

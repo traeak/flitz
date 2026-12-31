@@ -170,8 +170,6 @@ push: Push = .nothing,
 landing: ?Landing = null,
 /// How many rows are moved, without those that are inside of others.
 moved_count: usize = 0,
-/// If there is a timeout for scrolling.
-scrolls: bool = false,
 pushed_box: Mark = .{},
 
 /// All that items measure themselves with, but for their own styles.
@@ -1218,7 +1216,6 @@ fn handleEvent(b: *Browser, e: Event) Error!bool {
             return true;
         },
         .timeout => {
-            b.scrolls = false;
             if (b.push == .move) {
                 if (!row_lists.scroll()) b.scrollLines(b.area.edgeAtMouse());
                 try b.moveOn();
@@ -1409,9 +1406,7 @@ fn moveOn(b: *Browser) Error!void {
         if (row_lists.isOutside(w) and b.dragOut()) return;
         b.setLanding(try b.landingAtMouse());
     }
-    if (b.scrolls or (row_lists.edgeAtMouse() orelse b.area.edgeAtMouse()) == 0) return;
-    try w.addTimeout(0.05);
-    b.scrolls = true;
+    if ((row_lists.edgeAtMouse() orelse b.area.edgeAtMouse()) != 0) try w.scrollSoon();
 }
 
 /// Null beside the browser, where the rows would stay as they are, and where they cannot go.

@@ -244,6 +244,15 @@ test "zooming into a wave" {
     while (v.area.x < seen + 200 and app.now() < until) try app.wait(0.02);
     try expect(seen + 200 <= v.area.x);
     try expectEqual(v.sampleAt(v.area.view.right()), v.selected().end);
+    // Also while the mouse is never still.
+    const reached = v.area.x;
+    const end = app.now() + 5 * std.time.ns_per_s;
+    var step: i32 = 0;
+    while (v.area.x < reached + 60 and app.now() < end) : (step += 1) {
+        try moveTo(&e.s, e.window, 495, 100 + @mod(step, 2));
+        try app.wait(0.01);
+    }
+    try expect(reached + 60 <= v.area.x);
     try e.letGo(.{ 495, 100 });
     // A recording of a day.
     v.setSource(e.source(48000 * 86400));

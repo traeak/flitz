@@ -488,7 +488,7 @@ fn handleEvent(v: *HexView, e: Event) app.Error!bool {
             if (v.before == null) return true;
             const r = v.view();
             const outside = app.current.y < r.y or r.bottom() <= app.current.y;
-            if (outside and !w.hasTimeout()) try w.addTimeout(0.05);
+            if (outside) try w.scrollSoon();
             if (app.current.is_click) return true;
             if (v.moveTo(v.byteAtMouse(), true)) v.tell(.moved);
             return true;

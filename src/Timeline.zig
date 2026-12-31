@@ -417,9 +417,8 @@ fn handleEvent(t: *Timeline, e: Event) Error!bool {
         // Goes on at the edge.
         .timeout => {
             if (t.hold == null or !w.isPushed()) return true;
-            const by = t.pastEdge();
             // Faster if it is farther away.
-            a.scrollBy(@floatFromInt(std.math.clamp(by[0], -40, 40)), @floatFromInt(std.math.clamp(by[1], -40, 40)));
+            a.scrollStep(t.pastEdge());
             try t.follow();
             return true;
         },
@@ -485,14 +484,9 @@ fn pushed(t: *Timeline) Error!void {
 
 /// How far the mouse is out of the view.
 fn pastEdge(t: *const Timeline) [2]i32 {
-    const r = t.area.view;
-    const x = app.current.x - r.x;
-    const y = app.current.y - r.y;
-    return .{
-        x - std.math.clamp(x, 0, @max(0, r.w - 1)),
-        // At the top is where the marker is moved.
-        if (t.hold != null and t.hold.? == .marker) 0 else y - std.math.clamp(y, 0, @max(0, r.h - 1)),
-    };
+    const past = t.area.outsideBy();
+    // At the top is where the marker is moved.
+    return .{ past[0], if (t.hold != null and t.hold.? == .marker) 0 else past[1] };
 }
 
 /// The mouse is elsewhere, or the content has been scrolled below it. This may call back, so do nothing after it.
@@ -502,7 +496,7 @@ fn follow(t: *Timeline) Error!void {
     if (w.layout_damage.any()) try w.layout();
     const past = t.pastEdge();
     const h = if (t.hold) |*h| h else return;
-    if (h.* != .pan and (past[0] != 0 or past[1] != 0) and !w.hasTimeout()) try w.addTimeout(0.05);
+    if (h.* != .pan and (past[0] != 0 or past[1] != 0)) try w.scrollSoon();
     // What is moved stays in view. The end is after the last pixel.
     const value = t.valueAt(app.current.x - past[0] + @intFromBool(0 < past[0]));
     switch (h.*) {

@@ -122,8 +122,6 @@ moved_from: struct { place: usize, front: usize } = .{ .place = 0, .front = 0 },
 /// If the tab gets a window of its own when it is dropped here. The pointer looks different then, and this is the one of before.
 is_out: bool = false,
 old_cursor: ?platform.Cursor = null,
-/// If there is a timeout for scrolling.
-scrolls: bool = false,
 /// Where the tab of another group would go.
 landing: ?usize = null,
 /// While it is open.
@@ -453,10 +451,7 @@ fn moveOn(t: *TabGroup) Error!void {
     t.setOut(!is_offered and t.isOutside() and t.canLeave(card));
     if (t.is_out) return t.move(card, t.moved_from.place);
     if (is_offered) {
-        if (!t.scrolls and try scrollTarget(false)) {
-            try t.group.widget.addTimeout(0.05);
-            t.scrolls = true;
-        }
+        if (try scrollTarget(false)) try t.group.widget.scrollSoon();
         return;
     }
     const wanted = try t.mouseAlong() - t.grabbed;
@@ -477,9 +472,7 @@ fn moveOn(t: *TabGroup) Error!void {
     }
     if (@abs(it.scaled(sum) - wanted) < nearest) best = place;
     t.move(card, best);
-    if (t.scrolls or !it.scrolls or try t.edgeAtMouse() == 0) return;
-    try t.group.widget.addTimeout(0.05);
-    t.scrolls = true;
+    if (it.scrolls and try t.edgeAtMouse() != 0) try t.group.widget.scrollSoon();
 }
 
 /// -1 at the start of the tabs or before it, 1 at their end, else 0. Also if they do not scroll further.
@@ -934,7 +927,6 @@ fn handleEvent(t: *TabGroup, e: Event) app.Error!bool {
             return true;
         },
         .timeout => {
-            t.scrolls = false;
             if (t.push != .move or t.indexOf(t.pushed.?) == null) return true;
             if (target != null) _ = try scrollTarget(true) else if (!t.is_out) try t.scrollBy(try t.edgeAtMouse() * w.scaled(12));
             try t.moveOn();

@@ -909,7 +909,7 @@ test "tabs for another group near its end, and with the keyboard" {
     const x = it.view().right() - 6;
     try holdTo(&p.s, p.window, try TabPair.middle(p.a, p.a.group.children.items[0]), .{ x, 140 });
     const until = app.now() + 20 * std.time.ns_per_s;
-    while (p.a.scrolls and app.now() < until) try app.wait(0.02);
+    while (p.a.group.widget.hasTimeout() and app.now() < until) try app.wait(0.02);
     it = try p.b.tabs();
     try expectEqual(it.total - it.room, it.offset);
     const card = p.a.group.children.items[0];

@@ -411,9 +411,8 @@ fn handleEvent(v: *GraphView, e: Event) Error!bool {
         // Goes on at the edge.
         .timeout => {
             if (v.hold == null or !w.isPushed()) return true;
-            const by = v.pastEdge();
             // Faster if it is farther away.
-            a.scrollBy(@floatFromInt(std.math.clamp(by[0], -40, 40)), @floatFromInt(std.math.clamp(by[1], -40, 40)));
+            a.scrollStep(v.area.outsideBy());
             try v.follow();
             return true;
         },
@@ -504,14 +503,6 @@ fn endHold(v: *GraphView) void {
     v.group.widget.redraw();
 }
 
-/// How far the mouse is out of the view.
-fn pastEdge(v: *const GraphView) [2]i32 {
-    const r = v.area.view;
-    const x = app.current.x - r.x;
-    const y = app.current.y - r.y;
-    return .{ x - std.math.clamp(x, 0, @max(0, r.w - 1)), y - std.math.clamp(y, 0, @max(0, r.h - 1)) };
-}
-
 /// The mouse is elsewhere, or the content has been scrolled below it.
 fn follow(v: *GraphView) Error!void {
     const w = &v.group.widget;
@@ -520,7 +511,7 @@ fn follow(v: *GraphView) Error!void {
     const x = app.current.x;
     const y = app.current.y;
     const o = v.origin();
-    const past = v.pastEdge();
+    const past = a.outsideBy();
     switch (v.hold orelse return) {
         .pan => |p| {
             a.scrollTo(
@@ -544,7 +535,7 @@ fn follow(v: *GraphView) Error!void {
             w.redraw();
         },
     }
-    if ((past[0] != 0 or past[1] != 0) and !w.hasTimeout()) try w.addTimeout(0.05);
+    if (past[0] != 0 or past[1] != 0) try w.scrollSoon();
 }
 
 fn moveNode(v: *GraphView, i: usize, to: [2]i32) void {

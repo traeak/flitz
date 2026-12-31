@@ -194,6 +194,15 @@ test "selecting cells in a sheet" {
         const until = app.now() + 5 * std.time.ns_per_s;
         while (v.selection.corner.row <= 20 and app.now() < until) try app.wait(0.02);
         try expect(20 < v.selection.corner.row and 0 < v.area.y);
+        // Also while the mouse is never still.
+        const row = v.selection.corner.row;
+        const end = app.now() + 5 * std.time.ns_per_s;
+        var step: i32 = 0;
+        while (v.selection.corner.row <= row + 5 and app.now() < end) : (step += 1) {
+            try moveTo(&e.s, e.window, c3[0] + @mod(step, 2), 240);
+            try app.wait(0.01);
+        }
+        try expect(row + 5 < v.selection.corner.row);
         try mouse(&e.s, e.window, c3[0], 240, false);
         const reached = v.selection.corner.row;
         try app.wait(0.12);

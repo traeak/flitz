@@ -117,6 +117,31 @@ pub fn edgeAtMouse(a: *const ScrollArea) i32 {
     return if (a.view.h - near <= y and a.y < a.content.h - a.view.h) 1 else 0;
 }
 
+/// Goes on scrolling near the top and bottom while something is moved or selected with the mouse. Call this for each "drag",
+/// and scrollAtEdge() for the "timeout".
+pub fn followEdge(a: *const ScrollArea) Error!void {
+    if (a.edgeAtMouse() != 0) try a.owner().scrollSoon();
+}
+
+pub fn scrollAtEdge(a: *ScrollArea, line: i32) void {
+    a.scrollBy(0, @floatFromInt(a.edgeAtMouse() * line));
+}
+
+/// How far the mouse is out of the view, or 0.
+pub fn outsideBy(a: *const ScrollArea) [2]i32 {
+    return .{ outside(app.current.x - a.view.x, a.view.w), outside(app.current.y - a.view.y, a.view.h) };
+}
+
+fn outside(at: i32, size: i32) i32 {
+    return at - std.math.clamp(at, 0, @max(0, size - 1));
+}
+
+/// Scrolls by this many pixels, but not so far at once that nobody can follow it.
+pub fn scrollStep(a: *ScrollArea, by: [2]i32) void {
+    a.scrollBy(@floatFromInt(std.math.clamp(by[0], -largest_step, largest_step)), @floatFromInt(std.math.clamp(by[1], -largest_step, largest_step)));
+}
+const largest_step = 40;
+
 /// While something is marked with the mouse and that is outside of the view: how far to scroll now to follow it. Faster if it is
 /// farther away, and 0 if there is nothing more that way.
 pub fn pastMouse(a: *const ScrollArea) [2]i32 {
@@ -127,9 +152,9 @@ pub fn pastMouse(a: *const ScrollArea) [2]i32 {
 }
 
 fn scrollsBy(at: i32, start: i32, size: i32, scrolled: i32, content: i32) i32 {
-    const past = at - start - std.math.clamp(at - start, 0, @max(0, size - 1));
-    if (past < 0) return @max(past, -40, -scrolled);
-    return @max(0, @min(past, 40, content - size - scrolled));
+    const past = outside(at - start, size);
+    if (past < 0) return @max(past, -largest_step, -scrolled);
+    return @max(0, @min(past, largest_step, content - size - scrolled));
 }
 
 /// For the mouse wheel. False at the end, then it is for what is around this.

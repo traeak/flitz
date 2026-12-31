@@ -795,6 +795,13 @@ pub fn repeatTimeout(w: *Widget, seconds: f64) Error!void {
 pub fn hasTimeout(w: *Widget) bool {
     return app.hasTimeout(.{ .function = timedOut, .data = w });
 }
+/// For a widget that scrolls while the mouse is held at an edge, also if the mouse does not move: handle(.timeout) is called
+/// for the next step, once for any number of these.
+pub fn scrollSoon(w: *Widget) Error!void {
+    if (!w.hasTimeout()) try w.addTimeout(scroll_interval);
+}
+pub const scroll_interval = 0.05;
+
 pub fn removeTimeout(w: *Widget) void {
     app.removeTimeout(.{ .function = timedOut, .data = w });
 }

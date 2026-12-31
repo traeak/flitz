@@ -1576,9 +1576,9 @@ test "moving pictures past the edge, out of the view, and while others come and 
     const low = v.area.view.bottom() - 3;
     try holdTo(&s, window, middleOf(v, 0), .{ x, low });
     const until = app.now() + 20 * std.time.ns_per_s;
-    while (v.scrolls and app.now() < until) _ = try app.wait(0.02);
+    while (v.group.widget.hasTimeout() and app.now() < until) _ = try app.wait(0.02);
     try expectEqual(0, v.area.edgeAtMouse());
-    try expect(!v.scrolls);
+    try expect(!v.group.widget.hasTimeout());
     try expectEqual(12, v.landing.?.to);
     try mouse(&s, window, x, low, false);
     try expectEqual(0, a.list[11]);

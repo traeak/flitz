@@ -255,8 +255,6 @@ restyled: u32 = 0,
 push: enum { nothing, select, deselect, hold, move, stopped, column_edge } = .nothing,
 /// Where the line is while rows are moved: in front of this row, and how far from the top.
 landing: ?struct { to: usize, y: i32 } = null,
-/// If there is a timeout for scrolling.
-scrolls: bool = false,
 
 const Look = struct {
     alignment: Column.Alignment,
@@ -1532,7 +1530,6 @@ fn handleEvent(t: *Table, e: Event) app.Error!bool {
             return true;
         },
         .timeout => {
-            t.scrolls = false;
             if (t.push == .move) {
                 if (!row_lists.scroll()) t.scrollLines(t.area.edgeAtMouse());
                 try t.moveOn();
@@ -1696,9 +1693,7 @@ fn moveOn(t: *Table) app.Error!void {
         if (row_lists.isOutside(w) and try t.dragOut()) return;
         t.setLanding(t.landingAtMouse());
     }
-    if (t.scrolls or (row_lists.edgeAtMouse() orelse t.area.edgeAtMouse()) == 0) return;
-    try w.addTimeout(0.05);
-    t.scrolls = true;
+    if ((row_lists.edgeAtMouse() orelse t.area.edgeAtMouse()) != 0) try w.scrollSoon();
 }
 
 /// Null beside the table, and where the rows would stay as they are.

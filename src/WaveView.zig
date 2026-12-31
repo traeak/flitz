@@ -368,7 +368,7 @@ fn handleEvent(v: *WaveView, e: Event) Error!bool {
         },
         // Goes on at the edge.
         .timeout => {
-            a.scrollBy(@floatFromInt(a.pastMouse()[0]), 0);
+            a.scrollStep(.{ a.pastMouse()[0], 0 });
             try v.follow();
             return true;
         },
@@ -449,8 +449,7 @@ fn follow(v: *WaveView) Error!void {
     const h = v.hold orelse return;
     try v.ready();
     if (h == .pan) return a.scrollTo(std.math.clamp(h.pan[1] + h.pan[0] - app.current.x, 0, a.content.w - a.view.w), 0);
-    w.removeTimeout();
-    if (a.pastMouse()[0] != 0) try w.addTimeout(0.05);
+    if (a.pastMouse()[0] != 0) try w.scrollSoon();
     const at = v.sampleAt(std.math.clamp(app.current.x, a.view.x, a.view.right()));
     if (h == .selection) {
         if (v.setEnds(v.anchor, at)) v.tell(.selected);

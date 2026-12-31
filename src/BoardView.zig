@@ -351,8 +351,7 @@ fn handleEvent(b: *BoardView, e: Event) Error!bool {
         // Goes on at the edge.
         .timeout => {
             if (b.hold == null or !w.isPushed()) return true;
-            const by = b.pastEdge();
-            a.scrollBy(@floatFromInt(by[0]), @floatFromInt(by[1]));
+            a.scrollStep(b.pastEdge());
             try b.follow();
             return true;
         },
@@ -415,7 +414,7 @@ fn pastEdge(b: *const BoardView) [2]i32 {
     for (&by, [_]i32{ app.current.x - r.x, app.current.y - r.y }, [_]i32{ r.w, r.h }) |*to, at, size| {
         const edge = @min(near, @divTrunc(size, 4));
         // Faster if it is farther away.
-        to.* = std.math.clamp(at - std.math.clamp(at, edge, @max(edge, size - 1 - edge)), -40, 40);
+        to.* = at - std.math.clamp(at, edge, @max(edge, size - 1 - edge));
     }
     return by;
 }
@@ -427,7 +426,7 @@ fn follow(b: *BoardView) Error!void {
     if (w.layout_damage.any()) try w.layout();
     const h = if (b.hold) |*h| h else return;
     if (!h.has_moved) return;
-    if (!std.meta.eql(b.pastEdge(), [2]i32{ 0, 0 }) and !w.hasTimeout()) try w.addTimeout(0.05);
+    if (!std.meta.eql(b.pastEdge(), [2]i32{ 0, 0 })) try w.scrollSoon();
     h.at = .{ app.current.x - h.grip[0], app.current.y - h.grip[1] };
     w.redraw();
     const s = b.source orelse return;

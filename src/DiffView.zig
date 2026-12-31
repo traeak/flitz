@@ -459,14 +459,14 @@ fn handleEvent(v: *DiffView, e: Event) app.Error!bool {
         },
         .drag => {
             if (v.before == null or app.current.is_click) return true;
-            if (a.edgeAtMouse() != 0 and !w.hasTimeout()) try w.addTimeout(0.05);
+            try a.followEdge();
             if (v.moveTo(v.rowAtMouse(), true, v.selection.side)) w.tellChange();
             return true;
         },
         // Goes on at the top or bottom.
         .timeout => {
             if (v.before == null or !w.isPushed()) return true;
-            a.scrollBy(0, @floatFromInt(a.edgeAtMouse() * v.line));
+            a.scrollAtEdge(v.line);
             return v.handleEvent(.drag);
         },
         .release => {
