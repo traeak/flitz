@@ -262,6 +262,43 @@ test "tabs that keep their width" {
     };
 }
 
+test "the looks of tabs" {
+    for ([_]bool{ false, true }) |rtl| for ([_]bool{ false, true }) |at_bottom| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        app.setRightToLeft(rtl);
+        const window: *flitz.Window = try .create(300, 120, "test");
+        defer window.destroy();
+        const t = try manyTabs(window, 3);
+        t.at_bottom = at_bottom;
+        const w = &t.group.widget;
+        try w.setStyle(.color, .rgb(200, 210, 220));
+        try w.setStyle(.selection_color, .rgb(250, 0, 0));
+        // The color of a card is not that of its tab.
+        try t.group.children.items[0].setStyle(.color, .white);
+        t.setCurrent(t.group.children.items[1]);
+        try window.show();
+        try app.check();
+        const strip = try t.tabs();
+        for (t.group.children.items, 0..) |card, i| {
+            const r = try tabPlace(t, card);
+            const front = i == 1;
+            const x: u32 = @intCast(w.rect.x + r.x + 6);
+            const y = w.rect.y + r.y;
+            // Beside the text, from the outer edge to the card.
+            const middle = window.surface.at(x, @intCast(y + @divTrunc(r.h, 2))) & 0xffffff;
+            const line = window.surface.at(x, @intCast(if (at_bottom) y + r.h - 3 else y + 2)) & 0xffffff;
+            const foot = window.surface.at(x, @intCast(if (at_bottom) y - 1 else y + strip.h)) & 0xffffff;
+            try expectEqual(front, middle == 0xc8d2dc);
+            try expect(front or middle != 0xffffff);
+            try expectEqual(front, line == 0xfa0000);
+            // Only the others have an edge of the card below them.
+            try expectEqual(front, foot == 0xc8d2dc);
+        }
+    };
+}
+
 test "closing tabs" {
     for ([_]bool{ false, true }) |rtl| for ([_]f32{ 1, 1.25, 1.5, 2 }) |scale| {
         var s: Setup = undefined;
@@ -294,7 +331,8 @@ test "closing tabs" {
         const place = try tabPlace(t, all[2]);
         const cross = t.crossOf(all[2], place);
         try expect(!cross.isEmpty() and cross.eql(cross.intersect(place)));
-        try expect(if (rtl) cross.x == place.x else cross.right() == place.right());
+        // Near the end, but not in the round corner.
+        try expectEqual(w.scaled(3), if (rtl) cross.x - place.x else place.right() - cross.right());
         // Something is drawn in its middle, on every screen.
         const x: u32 = @intFromFloat((@as(f32, @floatFromInt(cross.x)) + @as(f32, @floatFromInt(cross.w)) / 2) * scale);
         const y: u32 = @intFromFloat((@as(f32, @floatFromInt(cross.y)) + @as(f32, @floatFromInt(cross.h)) / 2) * scale);

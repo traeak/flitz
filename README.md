@@ -519,6 +519,7 @@ fn close(context: *anyopaque, t: *flitz.TabGroup, card: *flitz.Widget) flitz.app
 }
 ```
 
+- The tab in front has the color of the `TabGroup`, as the edge around its card, with a line in the selection color. The others are a little darker.
 - With `keeps_width` the tabs do not get narrower when there are many. The mouse wheel scrolls them, and an arrow at the end
   opens a menu with all of them. The one that comes to the front is scrolled to where it is seen.
 - With `closing` each tab has a cross. A click with the middle mouse button does the same, and so does the delete key while the tabs

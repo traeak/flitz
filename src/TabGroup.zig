@@ -31,7 +31,7 @@ const TabGroup = @This();
 
 const Error = Widget.Error;
 
-/// The selection colors are for the tab in front.
+/// The tab in front has the color, as the edge around the cards, and a line in the selection color. The others are a little darker.
 pub var default_style: Style = .{ .parent = &Style.default, .box = &boxes.thin_up.symbol, .color = .gray75 };
 
 /// Appear when the mouse rests on a cross, and on the arrow. Change them for another language.
@@ -79,10 +79,10 @@ pub const Reason = enum {
     received,
 };
 
-/// The sides of a tab lean by this much.
-const slope = 5;
 /// The tabs behind are lower.
-const lower = 3;
+const lower = 2;
+/// The one in front covers this much of those beside it.
+const wider = 2;
 
 group: Group,
 at_bottom: bool = false,
@@ -290,7 +290,11 @@ fn step(t: *TabGroup, back: bool) void {
 fn stripHeight(t: *const TabGroup) Error!i32 {
     var high: i32 = 0;
     for (t.group.children.items) |card| high = @max(high, (try tabLabelSize(card)).h);
-    return high + 2 * lower + 4;
+    return t.heightFor(high);
+}
+
+fn heightFor(t: *const TabGroup, label: i32) i32 {
+    return label + 2 * t.group.widget.scaled(4) + lower;
 }
 
 fn tabLabelSize(card: *const Widget) Error!Widget.Size {
@@ -313,7 +317,7 @@ fn crossRoom(t: *const TabGroup) i32 {
 }
 
 pub fn tabWidth(t: *const TabGroup, card: *Widget) Error!i32 {
-    return (try tabLabelSize(card)).w + 10 + slope + if (t.canClose(card)) t.crossRoom() else 0;
+    return (try tabLabelSize(card)).w + 2 * t.group.widget.scaled(9) + if (t.canClose(card)) t.crossRoom() else 0;
 }
 
 /// Goes through the tabs. If there is not enough room they get narrower, or some of them are outside of it.
@@ -329,7 +333,6 @@ pub const Tabs = struct {
     sum: i32 = 0,
     i: usize = 0,
 
-    /// Without the slope at the right, which overlaps the next one.
     pub fn next(it: *Tabs) Error!?struct { *Widget, Rectangle } {
         const all = it.t.group.children.items;
         if (it.i == all.len) return null;
@@ -344,11 +347,11 @@ pub const Tabs = struct {
     }
     /// Where they can be seen.
     pub fn view(it: *const Tabs) Rectangle {
-        return if (it.scrolls) it.t.group.widget.placed(.init(0, it.y, @max(0, it.room + slope + 1), it.h)) else it.strip();
+        return if (it.scrolls) it.t.group.widget.placed(.init(0, it.y, @max(0, it.room), it.h)) else it.strip();
     }
     /// The one that opens the menu.
     pub fn arrow(it: *const Tabs) Rectangle {
-        const left = @max(0, it.room + slope + 1);
+        const left = @max(0, it.room);
         return if (it.scrolls) it.t.group.widget.placed(.init(left, it.y, it.t.group.widget.rect.w - left, it.h)) else .{};
     }
     /// One that is wider than the view would hide its cross.
@@ -372,7 +375,7 @@ pub fn tabs(t: *const TabGroup) Error!Tabs {
     const h = try t.stripHeight();
     var total: i32 = 0;
     for (t.group.children.items) |card| total += try t.tabWidth(card);
-    var it: Tabs = .{ .t = t, .y = if (t.at_bottom) r.h - h else 0, .h = h, .total = total, .room = r.w - slope - 1 };
+    var it: Tabs = .{ .t = t, .y = if (t.at_bottom) r.h - h else 0, .h = h, .total = total, .room = r.w };
     if (!t.keeps_width or total <= it.room) return it;
     it.scrolls = true;
     it.room -= t.arrowWidth();
@@ -406,9 +409,9 @@ fn scrollBy(t: *TabGroup, pixels: i32) Error!void {
 /// The cross of a card. Empty if it has none, or no room for it beside the text.
 pub fn crossOf(t: *const TabGroup, card: *Widget, tab: Rectangle) Rectangle {
     const size = t.crossRoom();
-    if (!t.canClose(card) or tab.w < 3 * size + slope) return .{};
+    if (!t.canClose(card) or tab.w < 3 * size + t.group.widget.scaled(5)) return .{};
     const d: i32 = if (t.at_bottom) 0 else lower;
-    return Widget.placedIn(.init(tab.right() - size, tab.y + d + @divTrunc(tab.h - lower - size, 2), size, size), tab);
+    return Widget.placedIn(.init(tab.right() - size - t.group.widget.scaled(3), tab.y + d + @divTrunc(tab.h - lower - size, 2), size, size), tab);
 }
 
 fn crossAtMouse(t: *const TabGroup) Error!?*Widget {
@@ -813,7 +816,7 @@ fn measure(w: *const Widget) Error!Widget.Size {
     for (t.group.children.items) |card| wide += try t.tabWidth(card);
     if (t.keeps_width) wide = @min(wide, w.scaled(100) + t.arrowWidth());
     return .{
-        .w = @max(size.w + 1000 - inside.w, wide + slope + 1),
+        .w = @max(size.w + 1000 - inside.w, wide),
         .h = size.h + 1000 - inside.h + try t.stripHeight(),
     };
 }
@@ -822,7 +825,7 @@ fn measure(w: *const Widget) Error!Widget.Size {
 pub fn sizeWith(t: *const TabGroup, card: *const Widget) Error!Widget.Size {
     const size = try card.measure();
     const inside = t.group.widget.style.get(.box).inset(.{}, .sized(1000, 1000));
-    return .{ .w = size.w + 1000 - inside.w, .h = size.h + 1000 - inside.h + (try tabLabelSize(card)).h + 2 * lower + 4 };
+    return .{ .w = size.w + 1000 - inside.w, .h = size.h + 1000 - inside.h + t.heightFor((try tabLabelSize(card)).h) };
 }
 
 fn layout(w: *Widget) Error!void {
@@ -1118,43 +1121,88 @@ fn drawLanding(t: *const TabGroup, c: *Canvas, place: usize) Error!void {
     while (it.i < place) if (try it.next() == null) break;
     const thick = w.scaled(2);
     const most = @max(1, it.view().w - thick - 1);
-    const r = w.placed(.init(std.math.clamp(it.scaled(it.sum) - it.offset + @divTrunc(slope - thick, 2), 1, most), it.y, thick, it.h));
-    // With light edges, as the tab in front has the same color.
+    const r = w.placed(.init(std.math.clamp(it.scaled(it.sum) - it.offset - @divTrunc(thick, 2), 1, most), it.y, thick, it.h));
+    // With light edges, as the tab in front has a line of the same color.
     c.color = w.style.get(.color);
     c.fillRect(.init(r.x - 1, r.y, r.w + 2, r.h));
     c.color = w.style.get(.selection_color);
     c.fillRect(r);
 }
 
+/// Around the sides and the edge away from the cards, whose corners are round.
+fn traceTab(t: *const TabGroup, c: *Canvas, r: Rectangle, part: enum { all, start, end }) Error!void {
+    const round: f32 = @floatFromInt(@min(t.group.widget.scaled(4), @divTrunc(r.w, 2)));
+    const left = @as(f32, @floatFromInt(r.x)) + 0.5;
+    const right = @as(f32, @floatFromInt(r.right())) - 0.5;
+    const above = @as(f32, @floatFromInt(r.y)) + 0.5;
+    const below_ = @as(f32, @floatFromInt(r.bottom())) - 0.5;
+    const foot = if (t.at_bottom) @as(f32, @floatFromInt(r.y)) else @as(f32, @floatFromInt(r.bottom()));
+    const top = if (t.at_bottom) below_ else above;
+    const inward: f32 = if (t.at_bottom) -round else round;
+    const steps = 6;
+    if (part != .end) {
+        try c.addVertex(left, foot);
+        for (0..steps + 1) |i| {
+            const angle = @as(f32, @floatFromInt(i)) / steps * std.math.pi / 2;
+            try c.addVertex(left + round * (1 - @cos(angle)), top + inward * (1 - @sin(angle)));
+        }
+    }
+    // Light and dark meet in the middle of the other corner.
+    const half = steps / 2;
+    const first: usize = if (part == .end) half else 0;
+    const last: usize = if (part == .start) half else steps;
+    for (first..last + 1) |i| {
+        const angle = @as(f32, @floatFromInt(i)) / steps * std.math.pi / 2;
+        try c.addVertex(right - round * (1 - @sin(angle)), top + inward * (1 - @cos(angle)));
+    }
+    if (part != .start) try c.addVertex(right, foot);
+}
+
 fn drawTab(t: *const TabGroup, c: *Canvas, card: *Widget, place: Rectangle, front: bool) Error!void {
     if (place.w <= 0) return;
-    // The slope that overlaps the next one is at the left then.
-    const r = if (app.right_to_left) place.moved(-slope - 1, 0) else place;
     const w = &t.group.widget;
-    const d: i32 = if (front) 0 else lower;
-    // Where it stands, and its other edge. The one in front covers the edge of
-    // the card.
-    const foot = if (t.at_bottom) r.y - @intFromBool(front) else r.bottom() - 1 + @intFromBool(front);
-    const top = if (t.at_bottom) r.bottom() - 1 - d else r.y + d;
-    const active = card.reallyActive();
-    c.color = if (front) w.style.get(.selection_color) else card.style.get(.color);
-    for ([_][2]i32{ .{ r.x, foot }, .{ r.x + slope, top }, .{ r.right(), top }, .{ r.right() + slope, foot } }) |p|
-        try c.addVertex(@as(f32, @floatFromInt(p[0])) + 0.5, @as(f32, @floatFromInt(p[1])) + 0.5);
-    try c.fillPath();
     const down = !front and t.pushed == card and t.push == .tab;
-    c.color = if (down) .gray33 else .gray99;
-    c.drawLine(r.x, foot, r.x + slope, top);
-    if (!t.at_bottom) c.drawLine(r.x + slope, top, r.right(), top);
-    c.color = if (down) .gray99 else .gray33;
-    if (t.at_bottom) c.drawLine(r.x + slope, top, r.right(), top);
-    c.drawLine(r.right(), top, r.right() + slope, foot);
+    const own = w.style.get(.color);
+    const fill = if (front) own else own.lerp(w.style.get(.text_color).contrast(own), if (down) 0.2 else 0.08);
+    var r = place;
+    if (front) {
+        // It also covers the edge around the cards, so that both are one.
+        r.x = @max(0, place.x - wider);
+        r.w = @min(w.rect.w, place.right() + wider) - r.x;
+        r.h += 1;
+        if (t.at_bottom) r.y -= 1;
+    } else {
+        r.h -= lower;
+        if (!t.at_bottom) r.y += lower;
+    }
+    c.color = fill;
+    try t.traceTab(c, r, .all);
+    try c.fillPath();
+    if (front) {
+        // Below the light edge, and only as long as that is straight.
+        const thick = w.scaled(2);
+        const round = w.scaled(4);
+        c.color = w.style.get(.selection_color);
+        c.fillRect(.init(r.x + round, if (t.at_bottom) r.bottom() - 1 - thick else r.y + 1, @max(0, r.w - 2 * round), thick));
+    }
+    const line = c.line;
+    c.line = .{ .width = 1 };
+    // The light comes from above.
+    c.color = .gray99;
+    try t.traceTab(c, r, .start);
+    try c.strokePath();
+    c.color = .gray33;
+    try t.traceTab(c, r, .end);
+    try c.strokePath();
+    if (t.at_bottom) c.fillRect(.init(r.x + w.scaled(4), r.bottom() - 1, @max(0, r.w - 2 * w.scaled(4)), 1));
+    c.line = line;
 
-    var inside: Rectangle = .init(if (app.right_to_left) place.x else r.x + slope, if (t.at_bottom) r.y else r.y + d, r.w - slope, r.h - d);
-    if (inside.w <= 0) return;
+    var inside = place;
+    inside.h -= lower;
+    if (!t.at_bottom) inside.y += lower;
     const cross = t.crossOf(card, place);
     if (!cross.isEmpty()) {
-        const fill = if (front) w.style.get(.selection_color) else card.style.get(.color);
-        const ink = (if (front) w.style.get(.selection_text_color) else card.style.get(.label_color)).contrast(fill);
+        const ink = card.style.get(.label_color).contrast(fill);
         if (t.hovered == card) {
             c.color = fill.lerp(ink, if (t.push == .cross and t.pushed == card) 0.35 else 0.2);
             c.fillRect(cross);
@@ -1171,8 +1219,8 @@ fn drawTab(t: *const TabGroup, c: *Canvas, card: *Widget, place: Rectangle, fron
     // The start of a text is more useful than its middle.
     if (t.keeps_width and inside.w < (try tabLabelSize(card)).w) flags = flags.with(Widget.onScreen(.{ .align_left = true }));
     c.setStyle(card.style, flags);
-    if (front) c.color = w.style.get(.selection_text_color).contrast(w.style.get(.selection_color));
-    if (!active) c.color = c.color.lerp(if (front) w.style.get(.selection_color) else card.style.get(.color), 0.5);
+    c.color = card.style.get(.label_color).contrast(fill);
+    if (!card.reallyActive()) c.color = c.color.lerp(fill, 0.5);
     var text = inside;
     if (card.image) |image| {
         const size = image.measure(.{ .w = 0, .h = 0 });
@@ -1184,5 +1232,5 @@ fn drawTab(t: *const TabGroup, c: *Canvas, card: *Widget, place: Rectangle, fron
         flags = flags.with(Widget.onScreen(.{ .align_left = true }));
     }
     try card.style.get(.label_type).draw(c, card.label, text, flags);
-    if (flags.focused) c.focusRect(.init(inside.x + 1, inside.y + 2, inside.w - 2, inside.h - 4));
+    if (flags.focused) c.focusRect(Rectangle.init(inside.x, inside.y, inside.w, inside.h).inset(w.scaled(3)));
 }
