@@ -1263,7 +1263,14 @@ fn dispatchKey(b: *Sdl3, window: *Window, e: *const sdl.KeyboardEvent, repeated:
         // and until then no shortcut should think that this is one.
         if (text.len == 0 and !command and isCharacter(e.key)) return;
         // On a Mac, alt types other characters.
-        if (0 < text.len and @import("builtin").os.tag.isDarwin()) held.alt = false;
+        const system = @import("builtin").os.tag;
+        if (0 < text.len and system.isDarwin()) held.alt = false;
+        // On Windows, AltGr is the right alt, or ctrl and alt together. Either of
+        // them alone types nothing.
+        if (0 < text.len and system == .windows) {
+            held.ctrl = false;
+            held.alt = false;
+        }
     }
     app.dispatch(window, .{ .key = .{
         .key = translate(e.key, held.num_lock, text),
