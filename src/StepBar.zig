@@ -254,6 +254,8 @@ fn handleEvent(b: *StepBar, e: Event) Error!bool {
             return Widget.handleDefault(w, e);
         },
         .push => {
+            // Another button while one is down.
+            if (w.isPushed()) return true;
             b.pushed = if (app.current.button == .left) try b.stepAtMouse() else null;
             return b.can_choose;
         },

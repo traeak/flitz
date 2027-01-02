@@ -158,3 +158,20 @@ test "steps with less room than they need" {
     try app.check();
     try expect(0 < (try w.measure()).w);
 }
+
+test "another button during a click on a step" {
+    var t: StepTest = undefined;
+    try t.begin(.horizontal);
+    defer t.end();
+    t.b.setValue(2);
+    const first, _ = t.ends();
+    try mouse(&t.s, t.window, first[0], first[1], true);
+    for ([_]bool{ true, false }) |down| {
+        try t.s.headless.post(t.window, .{ .button = .{ .at = .{ .x = first[0], .y = first[1] }, .button = .right, .down = down, .time_ms = 0 } });
+        try app.check();
+        try expectEqual(0, shared.calls);
+    }
+    try mouse(&t.s, t.window, first[0], first[1], false);
+    try expectEqual(0, t.b.value);
+    try expectEqual(1, shared.calls);
+}
