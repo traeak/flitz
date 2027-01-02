@@ -47,7 +47,14 @@ fn wrapped(w: *flitz.Widget, _: ?*anyopaque) void {
 }
 
 fn used(w: *flitz.Widget, _: ?*anyopaque) void {
-    status.set(.left, "{s}", .{w.label}) catch |err| flitz.app.fail(err);
+    showLabel(w) catch |err| flitz.app.fail(err);
+}
+
+/// Without the mark for its key, as the status bar shows all characters as they are.
+fn showLabel(w: *const flitz.Widget) !void {
+    const label = try flitz.label.plain(flitz.app.gpa, w.label, w.flags);
+    defer flitz.app.gpa.free(label);
+    try status.set(.left, "{s}", .{label});
 }
 
 fn sizeChanged(_: *flitz.Widget, _: ?*anyopaque) void {

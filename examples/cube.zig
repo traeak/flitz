@@ -69,6 +69,8 @@ const Cube = struct {
                 view.redraw();
             },
             .release => {
+                // Another button is still down.
+                if (view.widget.isPushed()) return true;
                 q.held = null;
                 view.redraw();
             },

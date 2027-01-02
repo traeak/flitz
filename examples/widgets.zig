@@ -20,8 +20,11 @@ var status: *flitz.Widget = undefined;
 /// Shows what was chosen or typed.
 fn report(w: *flitz.Widget, _: ?*anyopaque) void {
     var buffer: [200]u8 = undefined;
-    const text = if (w.vtable == name.widget.vtable) name.text() else w.label;
+    const is_typed = w == &name.widget;
+    const text = if (is_typed) name.text() else w.label;
     const line = std.fmt.bufPrint(&buffer, "{s}{s}", .{ text, if (w.flags.state) " (on)" else "" }) catch text;
+    // An & or @ that was typed is only that.
+    status.flags.raw_label = is_typed;
     status.copyLabel(line) catch {};
 }
 

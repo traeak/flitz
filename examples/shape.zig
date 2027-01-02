@@ -27,6 +27,8 @@ pub fn main(process: std.process.Init) !void {
     try window.widget().setStyle(.color, .rgb(0x5a, 0x7a, 0xa8));
     const clock: *flitz.Clock = try .create(&window.group, .init(30, 30, 200, 200), "");
     try clock.widget.setStyle(.box, &flitz.boxes.none.symbol);
+    // A picture should always be the same.
+    if (common.isPicture()) clock.setTime(.{ .hour = 10, .minute = 8, .second = 42 });
     const button: *flitz.Button = try .create(&window.group, .init(100, 228, 60, 22), "Close");
     button.widget.setCallback(close, null);
     try common.run(window);

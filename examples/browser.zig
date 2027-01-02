@@ -16,6 +16,12 @@ const space = flitz.layout.space;
 
 var status: *flitz.Input = undefined;
 
+/// What is in the first column. A row with widgets has no label of its own, but the first of them has one.
+fn nameOf(item: *flitz.Widget) []const u8 {
+    if (item.label.len == 0) if (item.asGroup()) |g| if (0 < g.children.items.len) return g.children.items[0].label;
+    return std.mem.sliceTo(item.label, '\t');
+}
+
 fn report(w: *flitz.Widget, data: ?*anyopaque) void {
     const b: *flitz.Browser = @ptrCast(@alignCast(data.?));
     _ = w;
@@ -26,7 +32,7 @@ fn report(w: *flitz.Widget, data: ?*anyopaque) void {
     }
     const chosen = if (b.reason == .opened) b.item(b.toggled) catch null else b.currentItem() catch null;
     const item = chosen orelse return status.setText("nothing") catch {};
-    const text = std.fmt.bufPrint(&buffer, "{s}: {s}", .{ @tagName(b.reason), std.mem.sliceTo(item.label, '\t') }) catch return;
+    const text = std.fmt.bufPrint(&buffer, "{s}: {s}", .{ @tagName(b.reason), nameOf(item) }) catch return;
     status.setText(text) catch {};
 }
 
@@ -170,12 +176,11 @@ const Notes = struct {
     const vtable: flitz.Browser.Source.VTable = .{ .children = children, .item = get, .widgets = &.{ .create = create, .fill = fill, .measures_each = true } };
 };
 
-fn removeTask(w: *flitz.Widget, data: ?*anyopaque) void {
-    const tasks: *flitz.Browser = @ptrCast(@alignCast(data.?));
+fn removeTask(w: *flitz.Widget, _: ?*anyopaque) void {
     // The button is still in use, so its row goes away later.
     const line = w.parent.?;
     flitz.app.addTimeout(0, .{ .function = destroyRow, .data = line }) catch {};
-    status.setText(tasks.items.children.items[tasks.find(w).?.indexes[0]].label) catch {};
+    status.setText(nameOf(&line.widget)) catch {};
 }
 
 fn destroyRow(data: ?*anyopaque) void {
@@ -245,7 +250,7 @@ pub fn main(process: std.process.Init) !void {
         const often: *flitz.Menu = try .create(.choice, line, .{}, "");
         for ([_][]const u8{ "daily", "weekly", "never" }) |choice| _ = try often.add(choice, null, null);
         const remove: *flitz.Button = try .create(line, .{}, "Remove");
-        remove.widget.setCallback(removeTask, tasks);
+        remove.widget.setCallback(removeTask, null);
         try line.setLayout(row(&.{ grow(done), fixed(often), fixed(remove) }), .{});
     }
     _ = try flitz.Button.createCheck(tasks.items, .{}, "A widget can also be a row by itself");

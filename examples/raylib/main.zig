@@ -77,7 +77,10 @@ const Scene = struct {
                 s.turned[1] = std.math.clamp(s.turned[1] + 0.01 * @as(f32, @floatFromInt(at[1] - old[1])), 0.05, 1.5);
                 view.redraw();
             },
-            .release => s.held = null,
+            // Not if another button is still down.
+            .release => if (!view.widget.isPushed()) {
+                s.held = null;
+            },
             .mouse_wheel => {
                 s.distance = std.math.clamp(s.distance * @exp(0.1 * @as(f32, @floatCast(app.current.dy))), 5, 25);
                 view.redraw();

@@ -161,16 +161,22 @@ fn tell() !void {
     }
     try status.setText(std.fmt.bufPrint(&buffer, "{s}, zoom {d:.1}", .{ map.center().write(&a), map.zoom }) catch unreachable);
 }
+/// For the buttons, as the map only tells what the user does in it.
+fn moved() void {
+    map.reason = .moved;
+    tell() catch |err| flitz.app.fail(err);
+}
 fn zoomIn(_: *flitz.Widget, _: ?*anyopaque) void {
     map.setZoom(map.zoom + 1);
-    tell() catch |err| flitz.app.fail(err);
+    moved();
 }
 fn zoomOut(_: *flitz.Widget, _: ?*anyopaque) void {
     map.setZoom(map.zoom - 1);
-    tell() catch |err| flitz.app.fail(err);
+    moved();
 }
 fn showAll(_: *flitz.Widget, _: ?*anyopaque) void {
-    map.showAll() catch |err| flitz.app.fail(err);
+    map.showAll() catch |err| return flitz.app.fail(err);
+    moved();
 }
 
 const towns = [_]MapView.Marker{
@@ -224,12 +230,16 @@ pub fn main(process: std.process.Init) !void {
     const farther: *flitz.Button = try .create(g, .{}, "&Farther");
     farther.widget.setCallback(zoomOut, null);
     status = try .createOutput(g, .{}, "");
-    // With a folder there is something to tell when the window has a size.
-    if (folder.len == 0) try tell();
     try g.setLayout(column(&.{
         grow(map),
         fixed(row(&.{ fixed(nearer), fixed(farther), fixed(all), grow(status) })),
     }), .{ .border = 8 });
     _ = map.widget.takeFocus();
+    // How far it is zoomed depends on the size that it has in the window.
+    if (0 < folder.len) {
+        try window.show();
+        try flitz.app.check();
+    }
+    try tell();
     try common.run(window);
 }

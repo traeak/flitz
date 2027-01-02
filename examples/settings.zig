@@ -24,6 +24,11 @@ pub fn main(process: std.process.Init) !void {
     defer flitz.deinit();
     var prefs: flitz.Preferences = try .openUser(process.gpa, process.io, "example.org", "settings");
     defer prefs.deinit();
+    // A picture should not depend on them.
+    if (common.isPicture()) {
+        for ([_][]const u8{ "starts", "name", "notes", "loud" }) |name| _ = prefs.root.remove(name);
+        _ = prefs.root.removeGroup("window");
+    }
     const starts = (prefs.root.get(u32, "starts") orelse 0) +| 1;
     const last = try prefs.root.group("window");
 

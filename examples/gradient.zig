@@ -66,7 +66,13 @@ fn setColor(_: *flitz.Widget, _: ?*anyopaque) void {
     sample.redraw();
 }
 fn setPlace(_: *flitz.Widget, _: ?*anyopaque) void {
-    gradient.moveTo(@floatCast(place.value() / 100));
+    setStop() catch |err| flitz.app.fail(err);
+}
+fn setStop() !void {
+    // What is typed may be out of the range.
+    const at = std.math.clamp(place.value(), 0, 100);
+    if (at != place.value()) try place.setValue(at);
+    gradient.moveTo(@floatCast(at / 100));
     sample.redraw();
 }
 
