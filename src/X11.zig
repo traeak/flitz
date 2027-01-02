@@ -1240,7 +1240,34 @@ fn dispatchClipboard(b: *X11, e: *x.Event) void {
 
 fn receivePaste(b: *X11, piece: bool) void {
     const done = b.receive(&b.pasting, b.atoms._FLTK_PASTE, piece) catch |err| return app.fail(err);
-    if (done and 0 < b.pasting.bytes.items.len) app.pasted(b.pasting.bytes.items);
+    if (!done or b.pasting.bytes.items.len == 0) return;
+    var arena: std.heap.ArenaAllocator = .init(b.gpa);
+    defer arena.deinit();
+    // Only now, as a character may be in two pieces.
+    app.pasted(validText(arena.allocator(), b.pasting.bytes.items) catch |err| return app.fail(err));
+}
+
+/// Some programs send Latin 1 whatever they say. A copy, if it is not UTF-8.
+fn validText(arena: std.mem.Allocator, bytes: []const u8) error{OutOfMemory}![]const u8 {
+    if (std.unicode.utf8ValidateSlice(bytes)) return bytes;
+    var utf8: std.ArrayList(u8) = .empty;
+    try appendLatin1(arena, &utf8, bytes);
+    return utf8.items;
+}
+
+fn appendLatin1(gpa: std.mem.Allocator, to: *std.ArrayList(u8), bytes: []const u8) error{OutOfMemory}!void {
+    for (bytes) |byte| {
+        var buffer: [4]u8 = undefined;
+        const n = std.unicode.utf8Encode(byte, &buffer) catch unreachable;
+        try to.appendSlice(gpa, buffer[0..n]);
+    }
+}
+
+test validText {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_][2][]const u8{ .{ "", "" }, .{ "a\u{e4}\u{20ac}", "a\u{e4}\u{20ac}" }, .{ "a\xe4b", "a\u{e4}b" }, .{ "\xe2\x82", "\u{e2}\u{82}" } }) |v|
+        try std.testing.expectEqualStrings(v[1], try validText(arena.allocator(), v[0]));
 }
 
 fn receiveDrop(b: *X11, piece: bool) void {
@@ -1278,13 +1305,7 @@ fn receive(b: *X11, t: *Transfer, property: x.Atom, piece: bool) error{OutOfMemo
         t.bytes.clearRetainingCapacity();
         t.in_pieces = false;
     }
-    if (kind == x.XA_STRING) {
-        for (bytes) |byte| {
-            var utf8: [4]u8 = undefined;
-            const n = std.unicode.utf8Encode(byte, &utf8) catch unreachable;
-            try t.bytes.appendSlice(b.gpa, utf8[0..n]);
-        }
-    } else try t.bytes.appendSlice(b.gpa, bytes);
+    if (kind == x.XA_STRING) try appendLatin1(b.gpa, &t.bytes, bytes) else try t.bytes.appendSlice(b.gpa, bytes);
     if (piece and 0 < bytes.len) return false;
     t.in_pieces = false;
     return true;
@@ -1583,16 +1604,7 @@ fn deliver(b: *X11, d: DragIn, bytes: []const u8) error{OutOfMemory}!bool {
     // Those of web pages.
     if (d.type == b.atoms.@"text/uri-list") text = std.mem.trimEnd(u8, text, "\r\n");
     if (text.len == 0) return false;
-    if (!std.unicode.utf8ValidateSlice(text)) {
-        var utf8: std.ArrayList(u8) = .empty;
-        for (text) |byte| {
-            var buffer: [4]u8 = undefined;
-            const n = std.unicode.utf8Encode(byte, &buffer) catch unreachable;
-            try utf8.appendSlice(a, buffer[0..n]);
-        }
-        text = utf8.items;
-    }
-    return app.dropped(window, d.x, d.y, .{ .text = try a.dupe(u8, text) });
+    return app.dropped(window, d.x, d.y, .{ .text = try a.dupe(u8, try validText(a, text)) });
 }
 
 // Menus
