@@ -824,3 +824,23 @@ test "a tool without a label is in the menu with the text of its hint" {
         try expectText(wanted, row.label);
     }
 }
+
+test "a closed upright bar gets another label" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const saved = flitz.Tooltip.delay;
+    defer flitz.Tooltip.delay = saved;
+    flitz.Tooltip.delay = 0;
+    const window: *flitz.Window = try .create(200, 200, "test");
+    defer window.destroy();
+    const side: *flitz.BarGroup = try .create(&window.group, .init(0, 50, 100, 150), "");
+    side.group.widget.side = .left;
+    try side.group.widget.copyLabel("Old label");
+    try window.show();
+    _ = side.setOpen(false);
+    try side.group.widget.copyLabel("New");
+    try app.check();
+    try moveTo(&s, window, 3, 100);
+    try expectText("New", tipText().?);
+}

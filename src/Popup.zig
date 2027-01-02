@@ -88,6 +88,8 @@ pub fn run(menu: *Menu, anchor: Rectangle) Error!?*Widget {
     }
     menu.widget().redraw();
     const chosen = p.chosen orelse return null;
+    // It may be gone already.
+    if (p.child(p.level, p.index[p.level]) != chosen) return null;
     for (0..p.level + 1) |level| p.group(level).?.focus_index = p.index[level];
     return chosen;
 }
@@ -133,6 +135,11 @@ fn update(p: *Popup) Error!void {
     var level: usize = 0;
     while (level < max_levels) : (level += 1) {
         const g = p.group(level) orelse break;
+        // The program may have removed some.
+        if (p.index[level]) |i| if (g.children.items.len <= i) {
+            @memset(p.index[level..], null);
+            p.level = @min(p.level, level);
+        };
         if (level == 0 and p.inBar()) continue;
         if (p.panels[level]) |panel| {
             if (panel.items == g and panel.rows.len == g.children.items.len) continue;
@@ -219,6 +226,9 @@ fn hit(p: *const Popup) ?Hit {
 
 /// Everything that happens while the menu is open.
 pub fn handle(p: *Popup, e: event.Event) bool {
+    // More can come before run() returns, and must not change what was chosen.
+    if (p.finished) return e != .key_up;
+    p.update() catch |err| p.fail(err);
     switch (e) {
         .push => {
             p.opening = false;
@@ -475,6 +485,8 @@ const Panel = struct {
 
     fn draw(w: *Widget, c: *Canvas) Widget.Error!void {
         const panel = from(w);
+        // The items may be gone until the next update().
+        if (panel.popup.group(panel.level) != panel.items) return;
         const style = panel.popup.menu.widget().style;
         const all: Rectangle = .sized(w.rect.w, w.rect.h);
         c.setStyle(style, .{});

@@ -783,3 +783,20 @@ test "drives" {
         if (std.mem.eql(u8, w.label, "C:\\")) break;
     } else return error.TestUnexpectedResult;
 }
+
+test "a directory called ~" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    var x: Fixture = try .init();
+    defer x.deinit();
+    try x.tmp.dir.createDir(testing.io, "~", .default_dir);
+    const window, const f = try chooserWindow(&s, .{ .directory = x.path });
+    defer window.destroy();
+    for (f.rows, 0..) |r, i| if (std.mem.eql(u8, r.entry.name, "~")) f.list.setCurrent(.init(&.{@intCast(i)}));
+    f.list.reason = .activated;
+    f.list.group.widget.doCallback();
+    const wanted = try std.fs.path.join(testing.allocator, &.{ x.path, "~" });
+    defer testing.allocator.free(wanted);
+    try expectText(wanted, f.directory);
+}

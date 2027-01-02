@@ -176,7 +176,7 @@ pub fn setRgb(k: *ColorChooser, to: Rgb) bool {
 }
 
 pub fn setHsv(k: *ColorChooser, to: Hsv) bool {
-    const c: Hsv = .{ .h = @mod(to.h, 6), .s = std.math.clamp(to.s, 0, 1), .v = std.math.clamp(to.v, 0, 1) };
+    const c: Hsv = .{ .h = if (std.math.isFinite(to.h)) @mod(to.h, 6) else 0, .s = std.math.clamp(to.s, 0, 1), .v = std.math.clamp(to.v, 0, 1) };
     if (!k.is_none and std.meta.eql(c, k.hsv)) return false;
     k.is_none = false;
     k.hsv = c;

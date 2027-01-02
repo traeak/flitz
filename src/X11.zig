@@ -1578,7 +1578,8 @@ fn deliver(b: *X11, d: DragIn, bytes: []const u8) error{OutOfMemory}!bool {
     // Those of web pages.
     if (d.type == b.atoms.@"text/uri-list") text = std.mem.trimEnd(u8, text, "\r\n");
     if (text.len == 0) return false;
-    return app.dropped(window, d.x, d.y, .{ .text = try a.dupe(u8, try utf8.validText(a, text)) });
+    // The bytes may be gone while a widget waits for the user.
+    return app.dropped(window, d.x, d.y, .{ .text = try a.dupe(u8, text) });
 }
 
 // Menus

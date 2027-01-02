@@ -690,7 +690,8 @@ pub fn give(t: *TabGroup, card: *Widget, to: *TabGroup, place: usize, opened: ?S
     const focused = if (app.focus()) |f| (if (card.contains(f)) f else null) else null;
     // Changes nothing if it fails.
     try to.group.insert(card, @min(place, to.group.children.items.len));
-    t.pushed = null;
+    // A key may do this while the tab is dragged.
+    t.stopPush(false);
     t.hovered = null;
     if (next) |other| t.setCurrent(other);
     g.widget.relayout();

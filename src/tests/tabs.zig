@@ -1237,3 +1237,22 @@ test "a window for a tab by other ways" {
     }
     try expectEqual(1, p.window.group.children.items.len);
 }
+
+test "a key gives a tab away while it is dragged" {
+    for ([_]bool{ true, false }) |moves| {
+        var p: TabPair = .{};
+        try p.start(4, 3);
+        defer p.end();
+        const card = p.a.group.children.items[1];
+        p.a.setCurrent(card);
+        app.setFocus(&p.a.group.widget);
+        try app.check();
+        const at = try TabPair.middle(p.a, card);
+        try holdTo(&p.s, p.window, at, .{ at[0] + 12, at[1] });
+        try expect(p.a.push == .move and p.a.group.widget.isFocused());
+        try hold(&p.s, p.window, .right, .{ .alt = true, .shift = true });
+        if (moves) try moveTo(&p.s, p.window, at[0] + 30, at[1]);
+        try mouse(&p.s, p.window, at[0] + 12, at[1], false);
+        try expect(p.b.indexOf(card) != null);
+    }
+}

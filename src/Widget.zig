@@ -256,6 +256,8 @@ pub fn topWindow(w: *Widget) ?*Window {
 
 /// The text must stay valid for as long as it is used.
 pub fn setLabel(w: *Widget, text: []const u8) void {
+    // Closed bars have theirs as the tooltip.
+    if (0 < w.label.len and w.tooltip.ptr == w.label.ptr and w.tooltip.len == w.label.len) w.tooltip = text;
     if (w.flags._copied_label) app.gpa.free(w.label);
     w.flags._copied_label = false;
     w.label = text;

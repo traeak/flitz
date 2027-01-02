@@ -355,3 +355,56 @@ test "choosing a font" {
     try app.check();
     try expectEqual(beta, p.chooser.value().font);
 }
+
+fn innerDialog(_: ?*anyopaque) void {
+    flitz.dialog.timeout = null;
+    flitz.dialog.message("inner", .{}) catch |err| app.fail(err);
+}
+test "a dialog expires below another one" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    defer flitz.dialog.timeout = null;
+    try app.addTimeout(0.01, .{ .function = innerDialog });
+    flitz.dialog.timeout = 0.05;
+    try flitz.dialog.message("outer", .{});
+    try expectEqual(null, app.modal());
+}
+
+fn endModal(_: ?*anyopaque) void {
+    app.exitModal();
+}
+test "a dialog is used again after its first parent is gone" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const d: *flitz.Window = try .create(50, 50, "dialog");
+    defer d.destroy();
+    const first: *flitz.Window = try .create(100, 100, "first");
+    try first.show();
+    try app.addTimeout(0, .{ .function = endModal });
+    try d.exec();
+    first.destroy();
+    try expect(d.child_of == null);
+}
+
+test "a hue that is far too large" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const Chooser = flitz.ColorChooser;
+    defer Chooser.mode = .rgb;
+    var p: Chooser.Picker = undefined;
+    try p.init("Color", .{ .color = .rgb(255, 128, 0) }, .{});
+    defer p.deinit();
+    try p.window.show();
+    try s.headless.post(p.window, .focus_in);
+    try app.check();
+    p.modes.setValue(2);
+    p.modes.widget().doCallback();
+    try expect(p.numbers[0].input.widget.takeFocus());
+    try p.numbers[0].input.setText("");
+    for (0..40) |_| try helpers.press(&s, p.window, @fromBackingInt(@intCast(@as(u32, '9'))), "9");
+    try helpers.press(&s, p.window, .enter, "");
+    try expect(std.math.isFinite(p.chooser.hsv.h));
+}

@@ -329,7 +329,13 @@ pub fn isShown(w: *const Window) bool {
 /// Shows the window and blocks input to others until it is closed or
 /// app.exitModal() is called.
 pub fn exec(w: *Window) Error!void {
-    const saved = app.modal();
+    // What was modal before may go away while this one waits.
+    var watched: app.Pushing = .{ .widget = app.modal(), .next = app.pushes };
+    app.pushes = &watched;
+    defer app.pushes = watched.next;
+    // The next time it may be gone, and another one is the first.
+    const old_parent = w.child_of;
+    defer w.child_of = old_parent;
     if (w.child_of == null) for (app.windows.items) |other| {
         if (other != w and other.kind == .normal) {
             w.child_of = other;
@@ -340,7 +346,7 @@ pub fn exec(w: *Window) Error!void {
     app.setModal(w.widget());
     while (app.modal() == w.widget() and !app.exitingModal()) try app.wait(null);
     w.hide();
-    app.setModal(saved);
+    app.restoreModal(watched.widget);
 }
 
 /// A window with something resizable may shrink until that is small.

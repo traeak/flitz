@@ -824,7 +824,12 @@ fn listChanged(_: *Widget, data: ?*anyopaque) void {
         .selected => f.showSelected() catch |err| app.fail(err),
         .activated => {
             const r = f.currentRow() orelse return;
-            if (r.entry.is_directory) return f.visit(r.entry.name);
+            if (r.entry.is_directory) {
+                // Not only the name, as that may be "~".
+                const path = std.fs.path.join(app.gpa, &.{ f.directory, r.entry.name }) catch |err| return app.fail(err);
+                defer app.gpa.free(path);
+                return f.visit(path);
+            }
             f.accept();
         },
         .opened => {},
@@ -1101,9 +1106,11 @@ fn askSystem(title: []const u8, options: Options) app.Error!SystemResult {
     if (!try system.open(app.backend.context, &question)) return .none;
     defer system.close(app.backend.context);
     {
-        const saved = app.modal();
+        var watched: app.Pushing = .{ .widget = app.modal(), .next = app.pushes };
+        app.pushes = &watched;
+        defer app.pushes = watched.next;
         app.setModal(blocker.widget());
-        defer app.setModal(saved);
+        defer app.restoreModal(watched.widget);
         while (state.answer == null and app.modal() == blocker.widget() and !app.exitingModal()) try app.wait(null);
     }
     switch (state.answer orelse .canceled) {

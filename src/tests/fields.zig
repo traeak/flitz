@@ -1693,3 +1693,17 @@ test "pasting what is not UTF-8" {
         try expectText(v[1], i.text());
     }
 }
+
+test "dropping what is not UTF-8" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
+    defer window.destroy();
+    const i: *flitz.Input = try .create(&window.group, .init(10, 10, 150, 25), "");
+    try window.show();
+    try app.check();
+    try expect(app.dropped(window, 50, 20, .{ .text = "caf\xe9" }));
+    try app.check();
+    try expectText("caf\u{e9}", i.text());
+}

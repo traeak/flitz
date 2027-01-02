@@ -1240,3 +1240,60 @@ test "commands that destroy what found them, and a key that is held" {
         try app.check();
     }
 }
+
+var open_menu: *flitz.Menu = undefined;
+var menu_setup: *Setup = undefined;
+fn removeTwo(_: ?*anyopaque) void {
+    const g = &open_menu.group;
+    g.children.items[3].destroy();
+    g.children.items[2].destroy();
+    menu_setup.headless.post(open_menu.widget().topWindow().?, .{ .pointer_move = .{ .x = 20, .y = 66 } }) catch unreachable;
+}
+fn removeSub(_: ?*anyopaque) void {
+    open_menu.group.children.items[1].destroy();
+    for (app.windows.items) |w| w.widget().redraw();
+}
+fn fourItems(s: *Setup, look: flitz.Menu.Look, names: []const []const u8) !*flitz.Window {
+    try s.start();
+    const window: *flitz.Window = try .create(200, 200, "test");
+    open_menu = try .create(look, &window.group, .init(0, 0, 100, 24), "Menu");
+    for (names) |name| _ = try open_menu.add(name, null, null);
+    menu_setup = s;
+    try window.show();
+    try app.check();
+    return window;
+}
+test "the mouse moves right after the choice" {
+    var s: Setup = undefined;
+    const window = try fourItems(&s, .choice, &.{ "One", "Two", "Three", "Four" });
+    defer flitz.deinit();
+    defer window.destroy();
+    open_menu.setValue(0);
+    try s.headless.post(window, .{ .pointer_move = .{ .x = 20, .y = 12 } });
+    try s.headless.post(window, .{ .button = .{ .at = .{ .x = 20, .y = 12 }, .button = .left, .down = true, .time_ms = 0 } });
+    try s.headless.post(window, .{ .pointer_move = .{ .x = 20, .y = 32 } });
+    try s.headless.post(window, .{ .button = .{ .at = .{ .x = 20, .y = 32 }, .button = .left, .down = false, .time_ms = 0 } });
+    try s.headless.post(window, .{ .pointer_move = .{ .x = 20, .y = 52 } });
+    try app.check();
+    try expectEqual(1, open_menu.value());
+}
+// In these two BackendFailed only says that the menu is still open and nothing more comes.
+test "items go away while the menu is open" {
+    var s: Setup = undefined;
+    const window = try fourItems(&s, .button, &.{ "One", "Two", "Three", "Four" });
+    defer flitz.deinit();
+    defer window.destroy();
+    try app.addTimeout(0.01, .{ .function = removeTwo });
+    try s.headless.click(window, 20, 12);
+    try testing.expectError(error.BackendFailed, app.check());
+}
+test "a submenu goes away while it is open" {
+    var s: Setup = undefined;
+    const window = try fourItems(&s, .button, &.{ "One", "Sub/A", "Sub/B" });
+    defer flitz.deinit();
+    defer window.destroy();
+    try app.addTimeout(0.01, .{ .function = removeSub });
+    try s.headless.click(window, 20, 12);
+    for ([_]flitz.event.Key{ .down, .down, .right }) |k| try s.headless.post(window, .{ .key = .{ .key = k, .down = true } });
+    try testing.expectError(error.BackendFailed, app.check());
+}

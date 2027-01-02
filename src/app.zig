@@ -832,6 +832,11 @@ pub fn setModal(target: ?*Widget) void {
     fixFocus();
 }
 
+/// For a dialog that ends: what was modal before it, or null if that went away meanwhile.
+pub fn restoreModal(saved: ?*Widget) void {
+    setModal(stillThere(saved));
+}
+
 /// Sends all events to the widget and leaves the focus alone. For menus.
 /// Returns what endGrab() needs.
 pub fn beginGrab(target: *Widget, handle: platform.Handle) ?*Widget {
@@ -848,7 +853,7 @@ pub fn beginGrab(target: *Widget, handle: platform.Handle) ?*Widget {
 }
 pub fn endGrab(saved: ?*Widget) void {
     backend.vtable.grab(backend.context, null);
-    modal_widget = if (saved == null and left_modal != null) notLeft(left_modal.?.widget) else notLeft(saved);
+    modal_widget = stillThere(saved);
     grabbed = false;
     exit_modal_flag = false;
     fixFocus();
@@ -868,6 +873,11 @@ fn notLeft(saved: ?*Widget) ?*Widget {
     if (saved != left.widget) return saved;
     left_modal = null;
     return left.before;
+}
+
+/// The same for one that is null if it went away.
+fn stillThere(saved: ?*Widget) ?*Widget {
+    return notLeft(if (saved == null and left_modal != null) left_modal.?.widget else saved);
 }
 
 pub fn isGrabbed() bool {
@@ -1366,10 +1376,20 @@ pub fn leaveDropTarget(w: *Widget) void {
 pub const Dropped = platform.Content;
 
 /// Backends call this when it was dropped, without dragLeave(). True if a widget
-/// took it.
+/// took it. A text need not be UTF-8.
 pub fn dropped(window: *Window, x: i32, y: i32, what: Dropped) bool {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var valid = what;
+    switch (valid) {
+        .text => |*text| text.* = utf8.validText(arena.allocator(), text.*) catch |err| {
+            fail(err);
+            return false;
+        },
+        else => {},
+    }
     const r = window.widget().rect;
-    return give(window, r.x + x, r.y + y, what, null);
+    return give(window, r.x + x, r.y + y, valid, null);
 }
 
 /// Widget.send() calls this for those that would take it, from the inside to the
