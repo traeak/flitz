@@ -1229,3 +1229,79 @@ test "items that come, go and change have the sizes that all would have" {
         try expectEqual(b.extent, found);
     }
 }
+
+var short_browser: *flitz.Browser = undefined;
+fn removeRowsNow(_: ?*anyopaque) void {
+    const g = short_browser.items;
+    while (5 < g.children.items.len) g.children.items[g.children.items.len - 1].destroy();
+}
+fn removeRows(_: *flitz.Widget, _: ?*anyopaque) void {
+    removeRowsNow(null);
+}
+fn testFewerRows(what: enum { move, push, drag }) !void {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
+    defer window.destroy();
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 300, 200), "");
+    b.multiple = true;
+    short_browser = b;
+    const refresh: *flitz.Button = try .create(&window.group, .init(0, 0, 0, 0), "");
+    refresh.widget.setCallback(removeRows, null);
+    try refresh.widget.addShortcut(.{ .key = .f5 });
+    for (0..100) |_| _ = try b.add("row");
+    try window.show();
+    try app.check();
+    b.area.scrollTo(0, 100000);
+    try app.check();
+    if (what == .drag) {
+        try mouse(&s, window, 50, 50, true);
+        try app.check();
+    }
+    // Both events come in the same turn of the event loop.
+    try s.headless.post(window, .{ .key = .{ .key = .f5, .down = true, .text = "" } });
+    switch (what) {
+        .push => try s.headless.post(window, .{ .button = .{ .at = .{ .x = 50, .y = 50 }, .button = .left, .down = true, .time_ms = 0 } }),
+        else => try s.headless.post(window, .{ .pointer_move = .{ .x = 60, .y = 90 } }),
+    }
+    try app.check();
+    try app.check();
+}
+test "rows go away before the mouse moves" {
+    try testFewerRows(.move);
+}
+test "rows go away before a push" {
+    try testFewerRows(.push);
+}
+test "rows go away while the mouse is down" {
+    try testFewerRows(.drag);
+}
+
+const ManyRows = struct {
+    var one: *flitz.Widget = undefined;
+    fn children(_: *anyopaque, path: []const u32) ?usize {
+        return if (path.len == 0) 150_000_000 else null;
+    }
+    fn item(_: *anyopaque, _: []const u32) flitz.Widget.Error!*flitz.Widget {
+        return one;
+    }
+};
+test "more rows than can be scrolled" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
+    defer window.destroy();
+    const b: *flitz.Browser = try .create(&window.group, .init(0, 0, 300, 200), "");
+    ManyRows.one = try b.add("row");
+    b.row_height = 16;
+    b.source = .{ .context = b, .vtable = &.{ .children = ManyRows.children, .item = ManyRows.item }, .flat = true };
+    try window.show();
+    try app.check();
+    _ = b.group.widget.takeFocus();
+    try s.headless.post(window, .focus_in);
+    try s.headless.post(window, .{ .key = .{ .key = .end, .down = true, .text = "" } });
+    try app.check();
+    try app.check();
+}

@@ -734,3 +734,27 @@ test "a table from right to left" {
     try press(&s, window, .right, "");
     try expect(t.widgetAt(1, 1).?.containsOptional(app.focus()));
 }
+
+test "a picture between Hebrew words" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(400, 300, "test");
+    defer window.destroy();
+    const v: *flitz.HelpView = try .create(&window.group, .init(0, 0, 400, 300), "");
+    for ([_][]const u8{ "", "<img src=x alt=\"\u{5d9}\">", "<img src=x alt=\"\">", "<img src=x alt=pic>" }) |image| {
+        // The second one ends with the picture.
+        for ([_][]const u8{ "\u{5d4}\u{5d5} \u{5d6}\u{5d7}", "" }) |end| {
+            var b: [200]u8 = undefined;
+            try v.setText(try std.fmt.bufPrint(&b, "<p dir=rtl>\u{5d0}\u{5d1} \u{5d2}\u{5d3} {s} {s}", .{ image, end }));
+            try window.show();
+            try app.check();
+            const l = v.lines.items[0];
+            var x: f32 = 400;
+            for (v.pieces.items[l.first..l.last]) |p| if (v.document.runs[p.run].image != null or v.document.text[p.start] != ' ') {
+                try expect(p.x < x);
+                x = p.x;
+            };
+        }
+    }
+}

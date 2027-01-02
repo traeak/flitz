@@ -169,6 +169,7 @@ pub fn setText(i: *Input, new: []const u8) Error!void {
     i.buffer.deinit(app.gpa);
     i.buffer = .fromOwnedSlice(owned);
     i.undo_state.at = null;
+    i.drop_at = null;
     i.cursor = if (i.isMultiline()) 0 else new.len;
     i.mark = i.cursor;
     i.wanted_x = null;
@@ -203,6 +204,7 @@ fn exchange(i: *Input, a: usize, b: usize, new: []const u8) Error!usize {
     const start = @min(a, b, i.buffer.items.len);
     const end = @min(@max(a, b), i.buffer.items.len);
     const n = end - start;
+    if (n == 0 and new.len == 0) return start;
     const u = &i.undo_state;
     try i.buffer.ensureUnusedCapacity(app.gpa, new.len);
     try u.removed.ensureUnusedCapacity(app.gpa, n);
@@ -1096,9 +1098,9 @@ fn handleKey(i: *Input) app.Error!bool {
                 try i.cut();
             },
             'o' => {
-                if (!i.isMultiline()) return true;
-                try i.insert("\n");
-                i.select(i.cursor - 1, i.cursor - 1);
+                if (!i.isMultiline() or i.read_only or !i.accepts.allows("\n")) return true;
+                // The cursor stays before it.
+                i.changed(try i.exchange(i.cursor, i.mark, "\n") - 1);
             },
             't' => {
                 // Swaps the characters around the cursor.

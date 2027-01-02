@@ -1048,7 +1048,7 @@ fn measureRows(b: *Browser) Error!void {
         b.extent.w = b.pooled_size.w;
     }
     if (rows.uniform()) |height| {
-        b.extent.h = height * @as(i32, @intCast(rows.children(&.{}) orelse 0));
+        b.extent.h = walk.uniformHeight(rows.children(&.{}) orelse 0, height);
         return;
     }
     var it = try walk.first(rows);
@@ -1151,6 +1151,11 @@ pub fn finish(b: *Browser) void {
 
 fn handleEvent(b: *Browser, e: Event) Error!bool {
     const w = &b.group.widget;
+    switch (e) {
+        // Rows may have gone away since the last time.
+        .enter, .move, .push, .drag, .release, .timeout, .dnd_drag => try b.layoutNow(),
+        else => {},
+    }
     switch (e) {
         .focus, .unfocus => {
             w.redraw();

@@ -152,9 +152,14 @@ pub fn locate(rows: anytype, wanted: Mark) !?Mark {
 }
 
 fn uniformMark(i: u32, height: i32) Mark {
-    var m: Mark = .{ .y = @as(i32, @intCast(i)) * height };
+    var m: Mark = .{ .y = uniformHeight(i, height) };
     m.indexes[0] = i;
     return m;
+}
+
+/// Of so many rows. Nobody can scroll further than that.
+pub fn uniformHeight(n: usize, height: i32) i32 {
+    return @intCast(@min(1 << 30, @as(u64, n) * @as(u64, @intCast(height))));
 }
 
 const testing = std.testing;

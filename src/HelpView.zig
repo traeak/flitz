@@ -449,7 +449,7 @@ const Tokens = struct {
                     try t.v.textWidth(r.look, t.v.document.text[r.start..r.end]) + 8
                 else
                     0;
-                return .{ .start = r.start, .end = r.end, .w = w, .kind = .image };
+                return .{ .start = r.start, .end = r.end, .w = w, .kind = .image, .level = if (r.start < t.v.levels.len) t.v.levels[r.start] else 0 };
             }
             if (r.end <= from_index) {
                 t.run += 1;

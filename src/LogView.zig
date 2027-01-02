@@ -432,6 +432,7 @@ fn handleEvent(v: *LogView, e: Event) app.Error!bool {
             if (w.isPushed()) return true;
             if (!Widget.eventInside(a.view)) return a.send(e);
             if (app.current.button != .left) return false;
+            if (v.count == 0) return true;
             v.before = .{ v.cursor, v.mark };
             const extends = app.current.modifiers.shift;
             const is_below = @as(i64, @intCast(v.reachable())) * v.line <= app.current.y - a.view.y + a.y;

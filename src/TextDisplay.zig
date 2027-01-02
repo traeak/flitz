@@ -469,9 +469,10 @@ fn updateLooks(d: *TextDisplay) Error!void {
     const s = d.group.widget.style;
     const font = s.get(.text_font);
     const size = s.get(.text_size);
-    d.line_height = d.rowHeight();
-    if (0 < d.looks.len and d.looks[0].font == font and d.looks[0].size == size) return;
+    const height = d.rowHeight();
+    if (0 < d.looks.len and d.looks[0].font == font and d.looks[0].size == size and d.line_height == height) return;
     d.keepTop();
+    d.line_height = height;
     const new = try app.gpa.alloc(Look, d.styles.len + 1);
     errdefer app.gpa.free(new);
     new[0] = try .init(font, size);
@@ -827,8 +828,9 @@ pub fn lineOfRow(d: *const TextDisplay, row: usize) Row {
 fn keepTop(d: *TextDisplay) void {
     if (d.top != null) return;
     const row: usize = @intCast(@divTrunc(d.area.y, d.line_height));
-    const at = d.lineOfRow(row);
-    d.top = .{ .line = at.line, .offset = d.area.y - d.pixels(d.firstRow(at.line)) };
+    // The buffer may have fewer lines already. Without wrapping the rows are its old lines.
+    const line = if (d.wraps) d.lineOfRow(row).line else row;
+    d.top = .{ .line = line, .offset = d.area.y - d.pixels(if (d.wraps) d.firstRow(line) else row) };
 }
 
 fn pixels(d: *const TextDisplay, row: usize) i32 {
@@ -1261,10 +1263,15 @@ fn handle(w: *Widget, e: Event) bool {
         if (!w.isFocused()) return true;
     }
     const old = .{ d.cursor, d.mark };
+    // The hook for keys may destroy it.
+    var watched: app.Pushing = .{ .widget = w, .next = app.pushes };
+    app.pushes = &watched;
     const used = d.handleEvent(e) catch |err| used: {
         app.fail(err);
         break :used true;
     };
+    app.pushes = watched.next;
+    if (e == .key and watched.widget == null) return used;
     // These are the only ones that can have moved it. After others the widget
     // may be gone.
     switch (e) {

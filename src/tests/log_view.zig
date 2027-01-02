@@ -471,3 +471,28 @@ test "what a line of a log looks like" {
     try v.addLine(.{ .text = "\xff\xc3\t\xe2\x82" });
     try app.check();
 }
+
+test "a push with shift in an empty log" {
+    var t: LogTest = undefined;
+    try t.begin(0);
+    defer t.end();
+    const r = t.v.group.widget.rect;
+    try single(&t.s, t.window, r.x + 20, r.y + 20, .{ .shift = true });
+    try expectEqual(null, t.v.cursor);
+    try hold(&t.s, t.window, .char('c'), .{ .ctrl = true });
+}
+
+test "a push with shift in a log without a source" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
+    defer window.destroy();
+    const v: *flitz.LogView = try .create(&window.group, .init(0, 0, 300, 200), "");
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    _ = v.group.widget.takeFocus();
+    try app.check();
+    try single(&s, window, 50, 50, .{ .shift = true });
+    try hold(&s, window, .char('c'), .{ .ctrl = true });
+}

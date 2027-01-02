@@ -406,3 +406,24 @@ test "chat: sides" {
         try app.check();
     }
 }
+
+var chat_test: *ChatTest = undefined;
+fn fewerMessages(_: *flitz.Widget, _: ?*anyopaque) void {
+    chat_test.talk.n = 3;
+    chat_test.v.changed() catch unreachable;
+}
+test "a push after messages went away" {
+    var t: ChatTest = undefined;
+    try t.begin(100);
+    defer t.end();
+    chat_test = &t;
+    const b: *flitz.Button = try .create(&t.window.group, .init(0, 0, 0, 0), "");
+    b.widget.setCallback(fewerMessages, null);
+    try b.widget.addShortcut(.{ .key = .f5 });
+    try app.check();
+    try expect(3 < t.v.first);
+    // Both events come in the same turn of the event loop.
+    try t.s.headless.post(t.window, .{ .key = .{ .key = .f5, .down = true, .text = "" } });
+    try t.s.headless.post(t.window, .{ .button = .{ .at = .{ .x = 50, .y = 150 }, .button = .left, .down = true, .time_ms = 0 } });
+    try app.check();
+}

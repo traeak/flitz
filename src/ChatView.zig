@@ -181,6 +181,9 @@ pub fn changed(v: *ChatView) Error!void {
         }
     }
     v.unseen = @min(v.unseen, n);
+    // Until the next layout.
+    v.first = @min(v.first, n);
+    v.end = @min(v.end, n);
     v.group.widget.relayout();
     v.group.widget.redraw();
 }

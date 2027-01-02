@@ -985,3 +985,176 @@ test "a field scrolls back when all of its text fits again" {
     try app.check();
     try expectEqual(0, i.scroll_x);
 }
+
+fn fieldFor(s: *Setup, kind: flitz.Input.Kind) !struct { *flitz.Window, *flitz.Input } {
+    try s.start();
+    const window: *flitz.Window = try .create(300, 100, "test");
+    const input: *flitz.Input = try .create(&window.group, .init(50, 10, 120, 60), "");
+    input.kind = kind;
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    try app.check();
+    return .{ window, input };
+}
+
+test "undo after nothing was pasted" {
+    var s: Setup = undefined;
+    const window, const input = try fieldFor(&s, .normal);
+    defer flitz.deinit();
+    defer window.destroy();
+    const t: Typist = .{ .s = &s, .window = window };
+    try app.copy("\n", .clipboard);
+    try t.text("abc");
+    try t.key(.home, .{});
+    try t.key(.char('v'), ctrl);
+    try expectText("abc", input.text());
+    try t.key(.char('z'), ctrl);
+    // That of the typing.
+    try expectText("", input.text());
+}
+
+test "a new line in a field that is only for reading" {
+    var s: Setup = undefined;
+    const window, const input = try fieldFor(&s, .multiline);
+    defer flitz.deinit();
+    defer window.destroy();
+    input.read_only = true;
+    try input.setText("abc");
+    _ = input.widget.takeFocus();
+    const t: Typist = .{ .s = &s, .window = window };
+    try t.key(.char('o'), ctrl);
+    try expectText("abc", input.text());
+}
+
+test "a shorter text while something is dragged over a field" {
+    var s: Setup = undefined;
+    const window, const input = try fieldFor(&s, .normal);
+    defer flitz.deinit();
+    defer window.destroy();
+    try input.setText("a long text in here");
+    try app.check();
+    try expect(app.dragOver(window, 165, 20, .text));
+    try app.check();
+    try input.setText("a");
+    try app.check();
+}
+
+test "lines above the view are removed" {
+    for ([_]bool{ false, true }) |wraps| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        const window: *flitz.Window = try .create(300, 200, "test");
+        defer window.destroy();
+        const d: *flitz.TextDisplay = try .create(&window.group, .init(0, 0, 300, 200), "");
+        d.setWrap(wraps, 0);
+        var all: std.ArrayList(u8) = .empty;
+        defer all.deinit(testing.allocator);
+        for (0..1000) |i| try all.print(testing.allocator, "line {d}\n", .{i});
+        try d.setText(all.items);
+        try window.show();
+        try app.check();
+        d.area.scrollTo(0, 800 * d.line_height);
+        try app.check();
+        const top = d.lineOfRow(@intCast(@divTrunc(d.area.y, d.line_height))).line;
+        try expectText("line 800", d.buffer.lineText(top));
+        // The first 600 lines go away, as when a log is trimmed.
+        try d.buffer.replace(0, d.buffer.lineStart(600), "");
+        try app.check();
+        const now = d.lineOfRow(@intCast(@divTrunc(d.area.y, d.line_height))).line;
+        try expectText("line 800", d.buffer.lineText(now));
+    }
+}
+
+test "another text size while it is scrolled" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    defer app.setTextScale(1);
+    const window: *flitz.Window = try .create(300, 200, "test");
+    defer window.destroy();
+    const d: *flitz.TextDisplay = try .create(&window.group, .init(0, 0, 300, 200), "");
+    for (0..1000) |i| {
+        var b: [20]u8 = undefined;
+        try d.append(try std.fmt.bufPrint(&b, "line {d}\n", .{i}));
+    }
+    try window.show();
+    try app.check();
+    d.area.scrollTo(0, 500 * d.line_height);
+    try app.check();
+    const height = d.line_height;
+    app.setTextScale(2);
+    try app.check();
+    try expect(height < d.line_height);
+    try expectEqual(500, @divTrunc(d.area.y, d.line_height));
+    app.setTextScale(1);
+    try app.check();
+    // Only the space between the lines.
+    try d.group.widget.setStyle(.leading, 30);
+    d.group.widget.relayout();
+    try app.check();
+    try expectEqual(500, @divTrunc(d.area.y, d.line_height));
+    const e: *flitz.TextDisplay = try .create(&window.group, .init(0, 0, 300, 200), "");
+    try e.group.widget.setStyle(.leading, 30);
+    try app.check();
+    try expectEqual(e.line_height, d.line_height);
+    try expectEqual(e.baseline, d.baseline);
+}
+
+fn closePage(d: *flitz.TextDisplay, _: ?*anyopaque) bool {
+    // As when a tab is closed.
+    d.group.widget.parent.?.widget.destroy();
+    return true;
+}
+test "a hook for keys closes the text" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 200, "test");
+    defer window.destroy();
+    const page: *flitz.Group = try .create(&window.group, .init(0, 0, 300, 200), "");
+    const d: *flitz.TextDisplay = try .create(page, .init(0, 0, 300, 200), "");
+    d.key_hook = closePage;
+    try window.show();
+    try s.headless.post(window, .focus_in);
+    _ = d.group.widget.takeFocus();
+    try app.check();
+    const t: Typist = .{ .s = &s, .window = window };
+    try t.key(.char('w'), ctrl);
+    try expectEqual(0, window.group.children.items.len);
+}
+
+test "a new line behind the cursor" {
+    var s: Setup = undefined;
+    const window, const input = try fieldFor(&s, .multiline);
+    defer flitz.deinit();
+    defer window.destroy();
+    try input.setText("abcd");
+    _ = input.widget.takeFocus();
+    input.select(2, 2);
+    const t: Typist = .{ .s = &s, .window = window };
+    try t.key(.char('o'), ctrl);
+    try expectText("ab\ncd", input.text());
+    try expect(input.cursor == 2 and input.mark == 2);
+    try t.key(.char('z'), ctrl);
+    try expectText("abcd", input.text());
+}
+
+test "another text while something is dragged over it" {
+    for ([_][]const u8{ "a", "", "\u{5d0}" }) |new| {
+        var s: Setup = undefined;
+        try s.start();
+        defer flitz.deinit();
+        const window: *flitz.Window = try .create(300, 200, "test");
+        defer window.destroy();
+        const d: *flitz.TextDisplay = try .create(&window.group, .init(0, 0, 300, 200), "");
+        d.editable = true;
+        try d.setText("a long text in here\nand more \u{5d0}\u{5d1}\u{5d2}");
+        try window.show();
+        try app.check();
+        try expect(app.dragOver(window, 250, 20, .text));
+        try app.check();
+        try d.setText(new);
+        try app.check();
+    }
+}
