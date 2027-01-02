@@ -67,7 +67,8 @@ fn edge(r: *Raster, a: Point, b: Point) void {
     // Rounding may put it outside.
     if (p.y < 0) x = std.math.clamp(x - p.y * dxdy, 0, limit);
     const first: usize = @intFromFloat(@max(0, p.y));
-    const last: usize = @min(r.height, @as(usize, @intFromFloat(@ceil(q.y))));
+    // It may be farther away than a usize can say.
+    const last: usize = @intFromFloat(@min(@as(f32, @floatFromInt(r.height)), @ceil(q.y)));
     for (first..last) |y| {
         const row = r.cells.items[y * (r.width + 2) ..][0 .. r.width + 2];
         const top: f32 = @floatFromInt(y);
@@ -146,4 +147,13 @@ test "coverage of a square, clipped on every side" {
     for (0..4) |i| r.line(c[i], c[(i + 1) % 4]);
     r.coverage(3, &out);
     try std.testing.expectEqualSlices(u8, &.{ 255, 255, 255, 255 }, &out);
+    // Much farther away than a usize can say.
+    for ([_]f32{ 1e19, 1e30, 1e38 }) |far| {
+        try r.reset(gpa, 4, 4);
+        square(&r, 1, -far, 3, far);
+        for (0..4) |y| {
+            r.coverage(y, &out);
+            try std.testing.expectEqualSlices(u8, &.{ 0, 255, 255, 0 }, &out);
+        }
+    }
 }

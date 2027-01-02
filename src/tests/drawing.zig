@@ -137,6 +137,31 @@ const Paper = struct {
     }
 };
 
+test "lines of any width, and shapes with corners far away" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    var p: Paper = undefined;
+    try p.start(40, 40, 1);
+    defer p.stop();
+    const c = &p.c;
+    const inf = std.math.inf(f32);
+    for ([_]f32{ -inf, -5, 0, 1e10, 1e19, 1e20, 1e30, std.math.floatMax(f32), inf }) |width| {
+        for (std.enums.values(flitz.Line.Cap)) |cap| for (std.enums.values(flitz.Line.Join)) |join| {
+            for ([_]flitz.Line.Dashes{ .solid, .dash_dot }) |dashes| {
+                c.line = .{ .width = width, .cap = cap, .join = join, .dashes = dashes };
+                try p.trace(&.{ .{ 5, 5 }, .{ 30, 12 }, .{ 8, 35 } });
+                try c.strokePath();
+            }
+        };
+    }
+    p.clear();
+    try p.trace(&.{ .{ 10, 10 }, .{ 20, 1e30 }, .{ 30, 10 } });
+    try c.fillPath();
+    try testing.expectEqual(255, p.ink(20, 39));
+    try testing.expectEqual(0, p.ink(35, 39));
+}
+
 test "corners and ends of lines" {
     var s: Setup = undefined;
     try s.start();
