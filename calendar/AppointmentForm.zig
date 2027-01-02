@@ -90,6 +90,8 @@ note: *Widget,
 
 /// What the last item of "reminder" stands for.
 given_reminders: []const i32 = &.{},
+/// Which one of a series it is instead of, by the clocks of this zone.
+given_occurrence: struct { at: ?Moment = null, zone: ?*const Zone = null } = .{},
 /// Those that it had before the user turned whole days on or off.
 other_reminders: ?[]const i32 = null,
 
@@ -196,6 +198,7 @@ pub fn setEvent(f: *AppointmentForm, to: ics.Event) Error!void {
     try f.place.setText(to.place);
     try f.about.setText(to.about);
     f.given = to;
+    f.given_occurrence = .{ .at = to.occurrence, .zone = to.zone };
     _ = f.all_day.widget.setState(to.all_day);
     try f.showStart();
     try f.showEnd();
@@ -311,6 +314,12 @@ fn take(f: *AppointmentForm, w: *Widget) Error!void {
         if (zone != null or f.zone.isEmpty()) {
             e.zone = zone;
             e.zone_name = "";
+            // It still is instead of the same one, by the new clocks.
+            const o = f.given_occurrence;
+            e.occurrence = o.at;
+            if (o.at) |m| if (o.zone) |old_zone| if (zone) |new_zone| {
+                e.occurrence = old_zone.convert(m, new_zone) orelse m;
+            };
         }
     } else if (w == &f.repeat.group.widget) {
         e.repeat = f.repeat.value();

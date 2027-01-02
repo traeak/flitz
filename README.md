@@ -783,7 +783,8 @@ try calendar.ics.write(gpa, io, writer, events, .{ .name = "Work" });
   `repeats_more` is set, the event has its first time only, and the rule is in `other`. This is also set if there are single
   days besides a rule.
 - One of those that repeat may have been moved in the other program. It is an event of its own with the same `uid` and an
-  `occurrence`, and its day is in the `except` of the other one. Those that were canceled are only counted.
+  `occurrence`, and its day is in the `except` of the other one. Those that were canceled are only counted. With `and_later` the other
+  program means all later ones, too. This is written again, but here only that one day is another one.
 - The zones are those of the system if it knows their names, and else what the file says about them, as for those of Outlook. If
   that does not help either, `zone_name` has the name, and `zone` is null. When writing, all zones that are used are described
   in the file.

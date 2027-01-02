@@ -17,9 +17,10 @@ pub const Weekdays = std.EnumSet(Date.Weekday);
 every: Every,
 /// 2 is for every other week, and so on.
 interval: u16 = 1,
-/// For weeks. If there are none it is that of the first day. Else the first day only counts if it is one of these. Weeks begin
-/// on Monday here, which matters if the interval is not 1.
+/// For weeks. If there are none it is that of the first day. Else the first day only counts if it is one of these.
 weekdays: Weekdays = .empty,
+/// For weeks. This only matters if the interval is not 1 and there are several days.
+week_start: Date.Weekday = .monday,
 /// For months and years: on the same day of the week, such as the second Tuesday. The fifth one is the last one, which there is
 /// in every month. Else it is on the same day of the month, and months that have no such day are left out.
 by_weekday: bool = false,
@@ -38,11 +39,12 @@ pub const workdays: Weekdays = .initMany(&.{ .monday, .tuesday, .wednesday, .thu
 /// The first time that is not before "from". Null if there is none.
 pub fn next(r: *const Repeat, first: Date, from: Date) ?Date {
     const interval: i32 = @max(1, r.interval);
+    const offset: i32 = @backingInt(r.week_start);
     // Counting has to begin with the first one.
     const near = if (r.times != null or from.before(first)) first else from;
     var n = @divFloor(switch (r.every) {
         .day => near.number() - first.number(),
-        .week => @divFloor(near.number(), 7) - @divFloor(first.number(), 7),
+        .week => @divFloor(near.number() - offset, 7) - @divFloor(first.number() - offset, 7),
         .month => monthOf(near) - monthOf(first),
         .year => @as(i32, near.year) - first.year,
     }, interval);
@@ -53,12 +55,13 @@ pub fn next(r: *const Repeat, first: Date, from: Date) ?Date {
         switch (r.every) {
             .day => in_period[0] = first.addDays(by) orelse return null,
             .week => {
-                const monday = std.math.mul(i32, @divFloor(first.number(), 7) + by, 7) catch return null;
-                if (Date.fromNumber(monday) == null) return null;
+                const start = (std.math.mul(i32, @divFloor(first.number() - offset, 7) + by, 7) catch return null) + offset;
+                // The first week of all may begin before there are dates.
+                if (first.number() < start and Date.fromNumber(start) == null) return null;
                 for (&in_period, 0..) |*d, i| {
-                    const weekday: Date.Weekday = @fromBackingInt(@as(u3, @intCast(i)));
+                    const weekday = later(r.week_start, @intCast(i));
                     const is_one = if (r.weekdays.count() == 0) weekday == first.weekday() else r.weekdays.contains(weekday);
-                    if (is_one) d.* = Date.fromNumber(monday + @as(i32, @intCast(i)));
+                    if (is_one) d.* = Date.fromNumber(start + @as(i32, @intCast(i)));
                 }
             },
             .month, .year => {
@@ -118,7 +121,9 @@ pub fn shifted(r: Repeat, days: i32) Repeat {
     var to = r;
     to.weekdays = .empty;
     var it = r.weekdays.iterator();
-    while (it.next()) |d| to.weekdays.insert(@fromBackingInt(@as(u3, @intCast(@mod(@as(i32, @backingInt(d)) + @mod(days, 7), 7)))));
+    while (it.next()) |d| to.weekdays.insert(later(d, days));
+    // So that the same days stay in one week.
+    if (r.every == .week and 1 < r.interval and 0 < r.weekdays.count()) to.week_start = later(r.week_start, days);
     // At the end of time it is as if there was none.
     if (r.until) |d| to.until = d.addDays(days);
     return to;
@@ -134,9 +139,51 @@ pub fn moved(r: Repeat, arena: std.mem.Allocator, first: Date, days: i32) error{
     all = all.shifted(days);
     if (all.last and was_one and !all.includes(to, to)) all.last = false;
     const except = try arena.dupe(Date, r.except);
-    for (except) |*d| d.* = d.addDays(days) orelse d.*;
+    for (except) |*d| d.* = all.insteadOf(r, to, first, d.*) orelse d.addDays(days) orelse d.*;
+    if (r.lastUntil(first, r.until)) |d| if (all.insteadOf(r, to, first, d)) |last| {
+        // Unless it is the last one then anyway.
+        const other = all.lastUntil(to, all.until);
+        if (other == null or !other.?.eql(last)) all.until = last;
+    };
     all.except = except;
     return .{ .first = to, .repeat = all };
+}
+
+/// The day of this one that is in the same month as one of the old rule, or as many months later as the first day is. In another
+/// month it can be more or less than so many days away. Null for other rules, and for days that are not in the old one.
+fn insteadOf(r: Repeat, old: Repeat, first: Date, old_first: Date, d: Date) ?Date {
+    if (r.every != .month and r.every != .year) return null;
+    if (!old.endless().includes(old_first, d)) return null;
+    const month = monthOf(first) + monthOf(d) - monthOf(old_first);
+    return r.inMonth(first, @divFloor(month, 12), @mod(month, 12) + 1);
+}
+
+/// Without what ends it or is left out.
+fn endless(r: Repeat) Repeat {
+    var all = r;
+    all.until = null;
+    all.times = null;
+    all.except = &.{};
+    return all;
+}
+
+/// The last time that is not after this day, for months and years.
+fn lastUntil(r: Repeat, first: Date, until: ?Date) ?Date {
+    if (r.every != .month and r.every != .year) return null;
+    const end = until orelse return null;
+    const all = r.endless();
+    var last: ?Date = null;
+    var from = first;
+    while (all.next(first, from)) |d| {
+        if (end.before(d)) break;
+        last = d;
+        from = d.addDays(1) orelse break;
+    }
+    return last;
+}
+
+fn later(d: Date.Weekday, days: i32) Date.Weekday {
+    return @fromBackingInt(@as(u3, @intCast(@mod(@as(i32, @backingInt(d)) + @mod(days, 7), 7))));
 }
 
 fn monthOf(d: Date) i32 {

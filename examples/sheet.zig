@@ -35,6 +35,8 @@ const Sheet = struct {
     old: std.ArrayList(struct { place: Place, text: ?[]const u8 }) = .empty,
     changes: std.ArrayList(usize) = .empty,
     buffer: [64]u8 = undefined,
+    /// What the formulas have given since the last change, or error.Loop while one is computed.
+    known: std.AutoHashMapUnmanaged(Place, Failure!f64) = .empty,
 
     fn from(context: *anyopaque) *Sheet {
         return @ptrCast(@alignCast(context));
@@ -54,6 +56,7 @@ const Sheet = struct {
             .text = switch (err) {
                 error.Loop => "#loop",
                 error.Wrong => "#wrong",
+                error.Deep => "#deep",
             },
             .text_color = .rgb(190, 0, 0),
             .alignment = .center,
@@ -70,6 +73,7 @@ const Sheet = struct {
         const copy = try s.gpa.dupe(u8, text);
         try s.old.append(s.gpa, .{ .place = p, .text = s.cells.get(p) });
         try s.cells.put(s.gpa, p, copy);
+        s.known.clearRetainingCapacity();
         return true;
     }
     fn end(_: *anyopaque, _: Range) void {
@@ -87,20 +91,32 @@ const Sheet = struct {
 
     fn undo(s: *Sheet) void {
         const start = s.changes.pop() orelse return;
+        s.known.clearRetainingCapacity();
         while (start < s.old.items.len) {
             const o = s.old.pop().?;
             if (o.text) |text| s.cells.getPtr(o.place).?.* = text else _ = s.cells.remove(o.place);
         }
     }
 
-    const Failure = error{ Loop, Wrong };
+    const Failure = error{ Loop, Wrong, Deep };
 
     fn valueOf(s: *Sheet, p: Place, depth: usize) Failure!f64 {
-        if (depth == 30) return error.Loop;
         const text = s.cells.get(p) orelse return 0;
         if (text.len == 0) return 0;
         if (text[0] != '=') return std.fmt.parseFloat(f64, text) catch error.Wrong;
-        var f: Formula = .{ .s = s, .text = text[1..], .depth = depth };
+        if (s.known.get(p)) |value| return value;
+        // So many cells that depend on each other would need too much of the stack.
+        if (depth == 1000) return error.Deep;
+        // Whoever asks for it before it is known is a part of it.
+        s.known.put(s.gpa, p, error.Loop) catch return error.Deep;
+        const value = s.compute(text[1..], depth);
+        // From another cell it may not be too deep.
+        if (value == error.Deep) _ = s.known.remove(p) else s.known.getPtr(p).?.* = value;
+        return value;
+    }
+
+    fn compute(s: *Sheet, text: []const u8, depth: usize) Failure!f64 {
+        var f: Formula = .{ .s = s, .text = text, .depth = depth };
         const value = try f.sum();
         return if (f.at == f.text.len) value else error.Wrong;
     }
@@ -241,4 +257,29 @@ pub fn main(process: std.process.Init) !void {
     showChosen();
     _ = view.group.widget.takeFocus();
     try common.run(window);
+}
+
+test "cells that depend on many others" {
+    const testing = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for (0..2) |i| {
+        var s: Sheet = .{ .gpa = a };
+        try s.cells.put(a, .{ .column = 0, .row = 0 }, "1");
+        // With two in each cell this would take forever if nothing was kept.
+        for (1..900) |y| try s.cells.put(a, .{ .column = 0, .row = y }, if (i == 0) try std.fmt.allocPrint(a, "=A{d}+1", .{y}) else try std.fmt.allocPrint(a, "=A{d}+A{d}", .{ y, y }));
+        try testing.expectEqual(if (i == 0) 900 else std.math.pow(f64, 2, 899), try s.valueOf(.{ .column = 0, .row = 899 }, 0));
+        // A change is seen by all of them.
+        _ = try Sheet.edit(&s, .{ .column = 0, .row = 0 }, "2");
+        try testing.expectEqual(if (i == 0) 901 else std.math.pow(f64, 2, 900), try s.valueOf(.{ .column = 0, .row = 899 }, 0));
+        // So is a loop, and that it is gone.
+        _ = try Sheet.edit(&s, .{ .column = 0, .row = 0 }, "=A900");
+        for ([_]usize{ 0, 450, 899 }) |y| try testing.expectError(error.Loop, s.valueOf(.{ .column = 0, .row = y }, 0));
+        _ = try Sheet.edit(&s, .{ .column = 0, .row = 0 }, "1");
+        // Too many at once, but not if they are computed from the top.
+        for (900..3000) |y| try s.cells.put(a, .{ .column = 0, .row = y }, try std.fmt.allocPrint(a, "=A{d}", .{y}));
+        try testing.expectError(error.Deep, s.valueOf(.{ .column = 0, .row = 2999 }, 0));
+        for (0..3000) |y| _ = try s.valueOf(.{ .column = 0, .row = y }, 0);
+    }
 }

@@ -4897,3 +4897,242 @@ test "asking for a task" {
     f.all_day.widget.doCallback();
     try expectEqual(1, x.window.group.children.items.len);
 }
+
+/// Reads events and writes them again, with a few zones that do not depend on the system.
+const Again = struct {
+    zones: calendar.ZoneList,
+    file: calendar.ics.File,
+    text: []u8,
+
+    fn init(a: *Again, comptime lines: []const u8) !void {
+        a.zones = .init(testing.allocator, testing.io);
+        errdefer a.zones.deinit();
+        try a.zones.add("Europe/Berlin", "Germany", "CET-1CEST,M3.5.0,M10.5.0/3");
+        try a.zones.add("America/New_York", "United States", "EST5EDT,M3.2.0,M11.1.0");
+        a.file = try calendar.ics.parse(testing.allocator, "BEGIN:VCALENDAR\nVERSION:2.0\n" ++ lines ++ "\nEND:VCALENDAR\n", &a.zones);
+        errdefer a.file.deinit();
+        a.text = try written(a.file.events);
+    }
+    fn deinit(a: *Again) void {
+        testing.allocator.free(a.text);
+        a.file.deinit();
+        a.zones.deinit();
+    }
+    fn written(events: []const calendar.ics.Event) ![]u8 {
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        errdefer out.deinit();
+        try calendar.ics.write(testing.allocator, testing.io, &out.writer, events, .{ .stamp = .{ .date = .{ .year = 2026, .month = 1, .day = 1 } } });
+        return out.toOwnedSlice();
+    }
+    fn has(a: *const Again, line: []const u8) !void {
+        try expectLine(a.text, line, true);
+    }
+    fn hasNot(a: *const Again, line: []const u8) !void {
+        try expectLine(a.text, line, false);
+    }
+    /// A whole line, or the beginning of one that ends with "*".
+    fn expectLine(text: []const u8, wanted: []const u8, there: bool) !void {
+        errdefer std.debug.print("{s}\nshould {s}have {s}\n", .{ text, if (there) "" else "not ", wanted });
+        var lines = std.mem.splitSequence(u8, text, "\r\n");
+        const found = while (lines.next()) |line| {
+            if (std.mem.endsWith(u8, wanted, "*")) {
+                if (std.mem.startsWith(u8, line, wanted[0 .. wanted.len - 1])) break true;
+            } else if (std.mem.eql(u8, line, wanted)) break true;
+        } else false;
+        try expectEqual(there, found);
+    }
+};
+
+fn dayOf(month: i32, n: i32) flitz.Date {
+    return flitz.Date.init(2026, month, n).?;
+}
+
+test "moving what is on a day of the week in each month" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // The second Tuesday in July is the 14th, but the second Wednesday is the 8th.
+    var r: calendar.Repeat = .{ .every = .month, .by_weekday = true, .except = &.{dayOf(7, 14)} };
+    const later = (try r.moved(arena.allocator(), dayOf(6, 9), 1)).?;
+    try expectEqual(dayOf(7, 8), later.repeat.except[0]);
+    try expectEqual(dayOf(8, 12), later.repeat.next(later.first, dayOf(6, 11)).?);
+    // And back again.
+    const back = (try later.repeat.moved(arena.allocator(), later.first, -1)).?;
+    try testing.expectEqualDeep(calendar.Repeat.Rest{ .first = dayOf(6, 9), .repeat = r }, back);
+
+    // The last one stays.
+    r = .{ .every = .month, .by_weekday = true, .until = dayOf(7, 8) };
+    const earlier = (try r.moved(arena.allocator(), dayOf(6, 10), -1)).?;
+    try expectEqual(dayOf(7, 14), earlier.repeat.next(earlier.first, dayOf(6, 10)).?);
+    try expectEqual(null, earlier.repeat.next(earlier.first, dayOf(7, 15)));
+    // And no more come.
+    r.until = dayOf(7, 14);
+    const longer = (try r.moved(arena.allocator(), dayOf(5, 12), 1)).?;
+    try expectEqual(dayOf(7, 8), longer.repeat.next(longer.first, dayOf(6, 11)).?);
+    try expectEqual(null, longer.repeat.next(longer.first, dayOf(7, 9)));
+    // A day on which there is none anyway only moves along.
+    r.until = dayOf(7, 31);
+    try expectEqual(dayOf(8, 1), (try r.moved(arena.allocator(), dayOf(6, 9), 1)).?.repeat.until.?);
+}
+
+test "moving every other week over the start of a week" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const r: calendar.Repeat = .{ .every = .week, .interval = 2, .weekdays = .initMany(&.{ .monday, .thursday }) };
+    const first = dayOf(6, 8);
+    var days: i32 = -9;
+    while (days < 10) : (days += 1) {
+        const m = (try r.moved(arena.allocator(), first, days)).?;
+        var a = first;
+        for (0..8) |_| {
+            a = r.next(first, a).?;
+            try expectEqual(a.addDays(days).?, m.repeat.next(m.first, a.addDays(days).?).?);
+            const next = r.next(first, a.addDays(1).?).?;
+            try expectEqual(next.addDays(days).?, m.repeat.next(m.first, a.addDays(days + 1).?).?);
+            a = next;
+        }
+    }
+    // The first week of all begins before there are dates.
+    const start = flitz.Date.init(1, 1, 1).?;
+    const sundays: calendar.Repeat = .{ .every = .week, .interval = 2, .weekdays = .initMany(&.{ .monday, .sunday }), .week_start = .sunday };
+    try expectEqual(start, sundays.next(start, start).?);
+}
+
+test "weeks of a calendar file that begin on Sunday" {
+    var a: Again = undefined;
+    // The 4th is a Sunday.
+    try a.init("BEGIN:VEVENT\nUID:a\nDTSTART;VALUE=DATE:20260104\nRRULE:FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=SU,TH\nEND:VEVENT");
+    defer a.deinit();
+    const e = a.file.events[0];
+    try expect(!e.repeats_more);
+    try expectEqual(dayOf(1, 8), e.repeat.?.next(e.start.date, dayOf(1, 5)).?);
+    try expectEqual(dayOf(1, 18), e.repeat.?.next(e.start.date, dayOf(1, 9)).?);
+    try a.has("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TH,SU;WKST=SU");
+}
+
+test "one is canceled of a rule that is not understood" {
+    const rule = "BEGIN:VEVENT\nUID:a\nDTSTART;TZID=Europe/Berlin:20260101T090000\nRRULE:FREQ=MONTHLY;BYMONTHDAY=1,15\nEND:VEVENT\n";
+    for ([_][]const u8{ "20260115T080000Z", "20260715T070000Z" }, 0..) |wanted, i| {
+        var a: Again = undefined;
+        const end = "\nDTSTART;TZID=Europe/Berlin:20260115T090000\nSTATUS:CANCELLED\nEND:VEVENT";
+        if (i == 0)
+            try a.init(rule ++ "BEGIN:VEVENT\nUID:a\nRECURRENCE-ID;TZID=Europe/Berlin:20260115T090000" ++ end)
+        else
+            try a.init(rule ++ "BEGIN:VEVENT\nUID:a\nRECURRENCE-ID;VALUE=DATE:20260715" ++ end);
+        defer a.deinit();
+        try expectEqual(1, a.file.events.len);
+        try a.has("RRULE:FREQ=MONTHLY;BYMONTHDAY=1,15");
+        var line: [40]u8 = undefined;
+        try a.has(try std.fmt.bufPrint(&line, "EXDATE:{s}", .{wanted}));
+    }
+    // In a zone that nobody knows, and whose name has two lines.
+    inline for (.{ "Nowhere", "No\\nwhere" }, .{ "EXDATE;TZID=\"Nowhere\":20260115T090000", "EXDATE;TZID=\"No where\":20260115T090000" }) |zone, wanted| {
+        var a: Again = undefined;
+        try a.init("BEGIN:VEVENT\nUID:a\nDTSTART;TZID=" ++ zone ++ ":20260101T090000\nRRULE:FREQ=MONTHLY;BYMONTHDAY=1,15\nEND:VEVENT\n" ++
+            "BEGIN:VEVENT\nUID:a\nRECURRENCE-ID;TZID=" ++ zone ++ ":20260115T090000\nDTSTART;TZID=" ++ zone ++ ":20260115T090000\nSTATUS:CANCELLED\nEND:VEVENT");
+        defer a.deinit();
+        try a.has(wanted);
+    }
+}
+
+test "a whole day instead of an evening in another zone" {
+    var a: Again = undefined;
+    try a.init("BEGIN:VEVENT\nUID:a\nDTSTART;TZID=America/New_York:20260105T200000\nDTEND;TZID=America/New_York:20260105T210000\nRRULE:FREQ=DAILY;COUNT=5\nEND:VEVENT\n" ++
+        "BEGIN:VEVENT\nUID:a\nRECURRENCE-ID:20260108T010000Z\nDTSTART;VALUE=DATE:20260107\nEND:VEVENT");
+    defer a.deinit();
+    try testing.expectEqualSlices(flitz.Date, &.{dayOf(1, 7)}, a.file.events[0].repeat.?.except);
+    try a.has("RECURRENCE-ID;TZID=America/New_York:20260107T200000");
+    try a.hasNot("EXDATE*");
+}
+
+test "one that is also instead of the later ones" {
+    var a: Again = undefined;
+    try a.init("BEGIN:VEVENT\nUID:a\nDTSTART:20260105T090000Z\nRRULE:FREQ=DAILY;COUNT=5\nEND:VEVENT\n" ++
+        "BEGIN:VEVENT\nUID:a\nRECURRENCE-ID;RANGE=THISANDFUTURE:20260107T090000Z\nDTSTART:20260107T110000Z\nEND:VEVENT");
+    defer a.deinit();
+    try expect(a.file.events[1].and_later);
+    try a.has("RECURRENCE-ID;RANGE=THISANDFUTURE:20260107T090000Z");
+}
+
+test "a single day besides a rule is moved or canceled" {
+    const rule = "BEGIN:VEVENT\nUID:a\nDTSTART:20260105T090000Z\nRRULE:FREQ=WEEKLY;COUNT=5\nRDATE:20260107T150000Z\nEND:VEVENT\n" ++
+        "BEGIN:VEVENT\nUID:a\nRECURRENCE-ID:20260107T150000Z\nDTSTART:20260108T110000Z\n";
+    {
+        var a: Again = undefined;
+        try a.init(rule ++ "END:VEVENT");
+        defer a.deinit();
+        try expectEqual(0, a.file.events[0].repeat.?.except.len);
+        try a.has("RDATE:20260107T150000Z");
+        try a.has("RECURRENCE-ID:20260107T150000Z");
+        try a.hasNot("EXDATE*");
+        try a.hasNot("UID:a-*");
+    }
+    var a: Again = undefined;
+    try a.init(rule ++ "STATUS:CANCELLED\nEND:VEVENT");
+    defer a.deinit();
+    try a.has("EXDATE:20260107T150000Z");
+    // Also if it is read once more.
+    var file = try calendar.ics.parse(testing.allocator, a.text, &a.zones);
+    defer file.deinit();
+    const text = try Again.written(file.events);
+    defer testing.allocator.free(text);
+    try expectText(a.text, text);
+}
+
+test "a time that the clocks skip is left out" {
+    var a: Again = undefined;
+    // At half past two there is none on the 29th, and the other program means half past three.
+    try a.init("BEGIN:VEVENT\nUID:a\nDTSTART;TZID=Europe/Berlin:20260327T023000\nRRULE:FREQ=DAILY;COUNT=5\nEXDATE:20260329T013000Z,20260330T013000Z\nEND:VEVENT");
+    defer a.deinit();
+    // The second one is at another time.
+    try testing.expectEqualSlices(flitz.Date, &.{dayOf(3, 29)}, a.file.events[0].repeat.?.except);
+    try a.has("EXDATE;TZID=Europe/Berlin:20260329T023000");
+}
+
+test "zones of a calendar file whose rules end" {
+    const zone = "BEGIN:VTIMEZONE\nTZID:X1\nBEGIN:STANDARD\nDTSTART:19991031T030000\nTZOFFSETFROM:+0200\nTZOFFSETTO:+0100\nRRULE:FREQ=YEARLY;COUNT=2\nEND:STANDARD\n" ++
+        "BEGIN:DAYLIGHT\nDTSTART:20000326T020000\nTZOFFSETFROM:+0100\nTZOFFSETTO:+0200\nRRULE:FREQ=YEARLY;COUNT=3\nEND:DAYLIGHT\nEND:VTIMEZONE\n";
+    var a: Again = undefined;
+    try a.init(zone ++ "BEGIN:VEVENT\nDTSTART;TZID=X1:20001224T120000\nEND:VEVENT\nBEGIN:VEVENT\nDTSTART;TZID=X1:20011224T120000\nEND:VEVENT");
+    defer a.deinit();
+    for (a.file.events, [_]i32{ 11, 10 }) |e, hour| try expectEqual(hour * 3600, e.zone.?.toUtc(e.start).?.time.number());
+}
+
+test "zones of a calendar file with very many changes" {
+    // These take very long if each step counts from the first one. Nobody changes the clocks each day, so such zones are not known.
+    inline for (.{ "MONTHLY", "DAILY", "WEEKLY" }) |every| {
+        var a: Again = undefined;
+        try a.init("BEGIN:VTIMEZONE\nTZID:X1\nBEGIN:STANDARD\nDTSTART:00010101T000000\nTZOFFSETFROM:+0100\nTZOFFSETTO:+0100\nRRULE:FREQ=" ++ every ++ ";COUNT=99999999\nEND:STANDARD\nEND:VTIMEZONE\n" ++
+            "BEGIN:VEVENT\nDTSTART;TZID=X1:20260105T090000\nEND:VEVENT");
+        defer a.deinit();
+        try expectEqual(std.mem.eql(u8, every, "MONTHLY"), a.file.events[0].zone != null);
+    }
+}
+
+test "another zone for one of a series" {
+    var x: FormTest = undefined;
+    try x.start();
+    defer x.end();
+    const berlin = x.zones.get(x.zones.indexOf("Europe/Berlin").?).?;
+    var all = x.meeting();
+    all.uid = "a";
+    all.zone = berlin;
+    all.repeat = .{ .every = .week, .except = &.{all.start.date} };
+    var one = all;
+    one.repeat = null;
+    one.occurrence = one.start;
+    try x.f.setEvent(one);
+    // Nothing in between counts, such as no zone at all.
+    for ([_][]const u8{ "", "Asia/Tokyo" }) |zone| {
+        try x.typeIn(x.f.zone.input, zone);
+        try app.check();
+    }
+    const new = x.f.event();
+    try expect(new.zone != null and new.zone != berlin);
+    const both = try Again.written(&.{ all, new });
+    defer testing.allocator.free(both);
+    try Again.expectLine(both, "RECURRENCE-ID;TZID=Europe/Berlin:20261223T090000", true);
+    try Again.expectLine(both, "UID:a-*", false);
+    const alone = try Again.written(&.{new});
+    defer testing.allocator.free(alone);
+    try Again.expectLine(alone, "RECURRENCE-ID;TZID=Asia/Tokyo:20261223T170000", true);
+}

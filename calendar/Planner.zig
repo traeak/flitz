@@ -60,7 +60,7 @@ pub const When = struct {
     /// For whole days, such as a holiday. What the user makes then goes from midnight to midnight.
     all_day: bool = false,
     /// For an entry that repeats: the user has moved the one that began on this day before. The program can move all of them,
-    /// see Repeat.shifted(), or add this day to "except" and make a new entry for it, or ask.
+    /// see Repeat.moved(), or add this day to "except" and make a new entry for it, or ask.
     occurrence: ?Date = null,
     /// For an entry with a zone: it is the same one, and the start, end and occurrence are in it.
     zone: ?*const Zone = null,

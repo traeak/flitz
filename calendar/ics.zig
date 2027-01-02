@@ -45,6 +45,8 @@ pub const Event = struct {
     /// It is instead of the one that began then, by the clocks of its own zone, among those of the event with the same uid. That
     /// one has the day in "except".
     occurrence: ?Moment = null,
+    /// It is also instead of all those after "occurrence". Nothing else here does that, but write() says it again.
+    and_later: bool = false,
     /// If it has a zone that nobody knows. Its times are by the clocks there, but "zone" is null.
     zone_name: []const u8 = "",
     /// It happens on more days than those that are known here, as a Repeat cannot say all that a file can. The rule is in
@@ -455,6 +457,8 @@ const Parser = struct {
         canceled: bool,
         /// The one that it is instead of is only written as a day.
         only_day: bool = false,
+        /// Its "occurrence" is by the clocks there, also if the event has no zone.
+        occurrence_zone: ?*const Zone = null,
     };
 
     fn readEvent(p: *Parser, lines: []const Line) error{OutOfMemory}!?Found {
@@ -492,10 +496,15 @@ const Parser = struct {
                 found.canceled = eqlName(line.value, "CANCELLED");
             } else if (line.is("RECURRENCE-ID")) {
                 const stamp = Stamp.parse(line.value) orelse continue;
-                e.occurrence = if (stamp.kind == .date) stamp.moment else moved(stamp.moment, (try p.placeOf(line, stamp)).zone, e.zone);
+                const zone = (try p.placeOf(line, stamp)).zone;
+                e.occurrence = if (stamp.kind == .date) stamp.moment else moved(stamp.moment, zone, e.zone);
                 found.only_day = stamp.kind == .date;
+                found.occurrence_zone = e.zone orelse zone;
                 // It is for all of the later ones, too.
-                if (line.parameter("RANGE") != null) e.repeats_more = true;
+                if (line.parameter("RANGE")) |range| {
+                    e.repeats_more = true;
+                    e.and_later = eqlName(range, "THISANDFUTURE");
+                }
             } else if (line.is("RRULE")) {
                 // There should be only one.
                 if (rule != null) is_plain = false;
@@ -520,6 +529,7 @@ const Parser = struct {
             }
         }
         e.other = try p.readOther(lines, &event_fields, !is_plain or rule == null);
+        if (e.repeat != null and e.repeats_more) try p.keepOtherExcept(lines, e);
         e.reminders = try p.remindersOf(e.other, .start);
         return found;
     }
@@ -653,12 +663,35 @@ const Parser = struct {
                     try days.append(p.arena, stamp.moment.date);
                     continue;
                 }
-                const m = moved(stamp.moment, (try p.placeOf(line, stamp)).zone, e.zone);
                 // There is none at another time.
-                if (m.time.eql(e.start.time)) try days.append(p.arena, m.date);
+                if (dayAt(e, moved(stamp.moment, (try p.placeOf(line, stamp)).zone, e.zone))) |day| try days.append(p.arena, day);
             }
         };
         return days.items;
+    }
+
+    /// Of the single days besides a rule. The line for the rule does not have them when it is written again.
+    fn keepOtherExcept(p: *Parser, lines: []const Line, e: *Event) error{OutOfMemory}!void {
+        var it: Outermost = .{ .lines = lines };
+        while (it.next()) |line| if (line.is("EXDATE")) {
+            var values = std.mem.splitScalar(u8, line.value, ',');
+            while (values.next()) |value| {
+                const stamp = Stamp.parse(value) orelse continue;
+                if (stamp.kind == .date or e.all_day) continue;
+                const m = moved(stamp.moment, (try p.placeOf(line, stamp)).zone, e.zone);
+                if (dayAt(e.*, m) == null) try p.leaveOut(e, m);
+            }
+        };
+    }
+
+    /// For one that is not in "repeat", by the clocks of the event.
+    fn leaveOut(p: *Parser, e: *Event, m: Moment) error{OutOfMemory}!void {
+        var buffer: [16]u8 = undefined;
+        const stamp = if (e.all_day) writeStamp(&buffer, m, .date) else if (e.zone) |z| writeStamp(&buffer, z.toUtc(m) orelse m, .utc) else writeStamp(&buffer, m, .local);
+        // There cannot be any in a quoted one.
+        const has_name = e.zone == null and 0 < e.zone_name.len and std.mem.indexOfScalar(u8, e.zone_name, '"') == null;
+        const where = if (e.all_day) ";VALUE=DATE" else if (has_name) try std.fmt.allocPrint(p.arena, ";TZID=\"{s}\"", .{e.zone_name}) else "";
+        e.other = try std.fmt.allocPrint(p.arena, "{s}{s}EXDATE{s}:{s}", .{ e.other, if (e.other.len == 0) "" else "\n", where, stamp });
     }
 
     const both_fields = [_][]const u8{ "DTSTART", "DURATION", "SUMMARY", "DESCRIPTION", "LOCATION", "UID", "DTSTAMP" };
@@ -720,9 +753,17 @@ const Parser = struct {
             const e = &f.event;
             const i = whole.get(e.uid) orelse continue;
             const of = &found[i].event;
-            const r = of.repeat orelse continue;
             var m = e.occurrence orelse continue;
-            if (!f.only_day and !of.all_day) m = moved(m, e.zone, of.zone);
+            if (f.only_day) m.time = of.start.time else if (!of.all_day) m = moved(m, f.occurrence_zone, of.zone);
+            const in_rule = if (of.repeat) |r| isIn(r, of.*, m) else false;
+            if (if (of.repeat == null) of.repeats_more else !in_rule and hasDate(of.*, m)) {
+                if (f.canceled) try p.leaveOut(of, m);
+                // Without a zone it is by the clocks of the other one.
+                if (e.zone == null and !f.only_day) e.occurrence = m;
+                continue;
+            }
+            const r = of.repeat orelse continue;
+            if (dayAt(of.*, m)) |day| m.date = day;
             if (except[i].items.len == 0) try except[i].appendSlice(p.arena, r.except);
             try except[i].append(p.arena, m.date);
             e.occurrence = if (of.all_day) .{ .date = m.date } else moved(.{ .date = m.date, .time = of.start.time }, of.zone, e.zone);
@@ -769,6 +810,44 @@ const Parser = struct {
         return p.zones.get(try p.zones.request(own) orelse return null);
     }
 };
+
+/// The day of a rule on which it is at this time, by the clocks of the event. Null if it is at another time then. One that the
+/// clocks skip is later on that day, or even on the next one.
+fn dayAt(e: Event, m: Moment) ?Date {
+    if (e.all_day or m.time.eql(e.start.time)) return m.date;
+    const zone = e.zone orelse return null;
+    const at = zone.toUtc(m) orelse return null;
+    for ([_]?Date{ m.date, m.date.addDays(-1) }) |day| {
+        const other = zone.toUtc(.{ .date = day orelse continue, .time = e.start.time }) orelse continue;
+        if (other.eql(at)) return day;
+    }
+    return null;
+}
+
+/// If the rule of the event has one at this time, also if it is left out.
+fn isIn(r: Repeat, e: Event, m: Moment) bool {
+    var all = r;
+    all.except = &.{};
+    return all.includes(e.start.date, dayAt(e, m) orelse return false);
+}
+
+/// If this is one of the single days besides the rule, by the clocks of the event.
+fn hasDate(e: Event, m: Moment) bool {
+    if (!e.repeats_more) return false;
+    var lines = std.mem.splitScalar(u8, e.other, '\n');
+    while (lines.next()) |one| {
+        const line = Line.init(one) orelse continue;
+        if (!line.is("RDATE")) continue;
+        var values = std.mem.splitScalar(u8, line.value, ',');
+        while (values.next()) |value| {
+            // Some also have an end.
+            const stamp = Stamp.parse(value[0 .. std.mem.indexOfScalar(u8, value, '/') orelse value.len]) orelse continue;
+            const there = if (stamp.kind == .utc) moved(stamp.moment, &Zone.utc, e.zone) else stamp.moment;
+            if (if (stamp.kind == .date or e.all_day) there.date.eql(m.date) else there.eql(m)) return true;
+        }
+    }
+    return false;
+}
 
 /// The lines without those of what is inside of it, such as alarms.
 const Outermost = struct {
@@ -1029,10 +1108,11 @@ const Rule = struct {
         switch (r.every) {
             .day => {},
             .week => {
-                if (r.interval != 1 and !sameWeeks(week_start, r.weekdays, start.weekday())) return null;
+                if (r.interval != 1 and !sameWeeks(week_start, r.weekdays, start.weekday())) r.week_start = week_start;
                 first = r.next(start, start);
                 if (first) |d| if (r.weekdays.eql(.initMany(&.{d.weekday()}))) {
                     r.weekdays = .empty;
+                    r.week_start = .monday;
                 };
             },
             .month, .year => {
@@ -1067,7 +1147,7 @@ const Rule = struct {
         return null;
     }
 
-    /// If the days are in the same weeks as when these begin on Monday, which they do for a Repeat.
+    /// If the days are in the same weeks as when these begin on Monday.
     fn sameWeeks(week_start: Date.Weekday, weekdays: Repeat.Weekdays, first: Date.Weekday) bool {
         var all = weekdays;
         all.insert(first);
@@ -1150,6 +1230,8 @@ fn readZone(scratch: Allocator, gpa: Allocator, lines: []const Line) error{OutOf
         last = @max(last, o.start.?.date.year);
         for (o.dates.items) |m| last = @max(last, m.date.year);
         const r = Rule.parse(o.rule orelse continue, o.start.?.date) orelse return null;
+        // No clocks are changed that often, and it would take very long.
+        if (r.repeat.every == .day or r.repeat.every == .week) return null;
         if (r.until) |until| last = @max(last, @min(last_year, until.moment.date.year));
         if (r.until != null or r.repeat.times != null) continue;
         const one = &forever[@intFromBool(o.is_summer)];
@@ -1179,6 +1261,10 @@ fn readZone(scratch: Allocator, gpa: Allocator, lines: []const Line) error{OutOf
         // The rule goes on after the last change, so both have to be there until then.
         const until_year = if (is_endless and rule != null) last else last_year;
         var day = r.first;
+        // Counted here, as next() would begin with the first one each time.
+        var all_times = r.repeat;
+        all_times.times = null;
+        var n: u32 = 1;
         while (day.year <= until_year or day.eql(r.first)) {
             const m: Moment = .{ .date = day, .time = begin.time };
             if (r.until) |until| {
@@ -1186,7 +1272,9 @@ fn readZone(scratch: Allocator, gpa: Allocator, lines: []const Line) error{OutOf
                 if ((if (until.kind == .date) until.moment.date.number() * @as(i64, Time.day) + Time.day - 1 else there) < m.number()) break;
             }
             try addChange(scratch, &changes, m, o);
-            day = r.repeat.next(r.first, day.addDays(1) orelse break) orelse break;
+            if (n == r.repeat.times) break;
+            n += 1;
+            day = all_times.next(r.first, day.addDays(1) orelse break) orelse break;
         }
     }
     const from = first orelse return null;
@@ -1323,7 +1411,7 @@ const Writer = struct {
             const one = try w.whole.getOrPut(w.arena, e.uid);
             if (!one.found_existing) one.value_ptr.* = i;
         }
-        for (w.events) |e| if (w.replacedBy(e)) |r| if (r.index) |i| try w.replaced.put(w.arena, .{ i, r.start.date.number() }, {});
+        for (w.events) |e| if (w.replacedBy(e)) |r| if (r.in_rule) try w.replaced.put(w.arena, .{ r.index.?, r.start.date.number() }, {});
     }
 
     fn use(w: *Writer, e: Event) WriteError!void {
@@ -1359,6 +1447,8 @@ const Writer = struct {
         index: ?usize,
         /// By the clocks of that one.
         start: Moment,
+        /// If it is on a day of its rule.
+        in_rule: bool = false,
     };
 
     /// Null if it is one of its own.
@@ -1368,10 +1458,9 @@ const Writer = struct {
         const of = w.events[i];
         const there = if (of.all_day) m else moved(m, e.zone, of.zone);
         if (of.repeat) |r| {
-            var all = r;
-            all.except = &.{};
+            if (isIn(r, of, there)) return .{ .index = i, .start = .{ .date = dayAt(of, there).?, .time = of.start.time }, .in_rule = true };
             // The others may have been moved since then.
-            if (!all.includes(of.start.date, there.date) or !of.all_day and !there.time.eql(of.start.time)) return null;
+            if (!hasDate(of, there)) return null;
         } else if (!of.repeats_more) return null;
         return .{ .index = i, .start = there };
     }
@@ -1465,7 +1554,7 @@ const Writer = struct {
         try w.finish();
         var buffer: [16]u8 = undefined;
         try w.line("DTSTAMP:{s}", .{writeStamp(&buffer, w.stamp, .utc)});
-        if (instead) |r| try w.time("RECURRENCE-ID", r.start, if (r.index) |i| w.events[i] else e);
+        if (instead) |r| try w.time(if (e.and_later) "RECURRENCE-ID;RANGE=THISANDFUTURE" else "RECURRENCE-ID", r.start, if (r.index) |i| w.events[i] else e);
         try w.time("DTSTART", e.start, e);
         if (e.all_day) {
             var end = e.end;
@@ -1572,6 +1661,7 @@ const Writer = struct {
             var it = r.weekdays.iterator();
             var separator: []const u8 = ";BYDAY=";
             while (it.next()) |d| : (separator = ",") try w.buffer.print(w.arena, "{s}{s}", .{ separator, Rule.day_names[@backingInt(d)] });
+            if (1 < r.interval and r.week_start != .monday) try w.buffer.print(w.arena, ";WKST={s}", .{Rule.day_names[@backingInt(r.week_start)]});
         }
         if ((r.every == .month or r.every == .year) and (r.by_weekday or r.last)) {
             if (r.every == .year) try w.buffer.print(w.arena, ";BYMONTH={d}", .{first.month});
@@ -1936,14 +2026,18 @@ test "the rules of a calendar file" {
     // Weeks that begin on Sunday only matter if it is not every week and there are days on both sides of it.
     try expectRule("FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=TU,TH", start, start, .{ .every = .week, .interval = 2, .weekdays = .initMany(&.{ .tuesday, .thursday }) });
     try expectRule("FREQ=WEEKLY;WKST=SU;BYDAY=SU,TH", start, start, .{ .every = .week, .weekdays = .initMany(&.{ .sunday, .thursday }) });
+    // The Sunday before the start is in the same week, so the next one is two weeks later.
+    try expectRule("FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=SU,TH", start, start, .{ .every = .week, .interval = 2, .weekdays = .initMany(&.{ .sunday, .thursday }), .week_start = .sunday });
     // What a Repeat cannot say is not made into something similar.
     for ([_][]const u8{
-        "",                                    "FREQ=HOURLY",                         "FREQ=DAILY;BYHOUR=9,12",     "FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=SU,TH", "FREQ=DAILY;INTERVAL=2;BYDAY=MO,TU",
-        "FREQ=MONTHLY;BYDAY=5TH",              "FREQ=MONTHLY;BYDAY=-2TH",             "FREQ=MONTHLY;BYDAY=1MO,3MO", "FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1",        "FREQ=MONTHLY;BYMONTHDAY=1,15",
-        "FREQ=MONTHLY;BYMONTHDAY=-2",          "FREQ=MONTHLY;BYMONTHDAY=13;BYDAY=FR", "FREQ=MONTHLY;BYMONTH=6",     "FREQ=YEARLY;BYDAY=1MO",                      "FREQ=YEARLY;BYMONTHDAY=15",
-        "FREQ=YEARLY;BYMONTH=1,7",             "FREQ=YEARLY;BYWEEKNO=20",             "FREQ=YEARLY;BYYEARDAY=100",  "FREQ=YEARLY;BYMONTH=6;BYDAY=TU",             "FREQ=DAILY;COUNT=0",
-        "FREQ=DAILY;INTERVAL=0",               "FREQ=DAILY;INTERVAL=70000",           "FREQ=DAILY;UNTIL=soon",      "FREQ=DAILY;X-MORE=1",                        "FREQ=DAILY;BYDAY",
-        "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30", "FREQ=WEEKLY;BYDAY=1MO",               "FREQ=WEEKLY;BYDAY=M",        "FREQ=MONTHLY;INTERVAL=2;BYDAY=TU",           "RSCALE=HEBREW;FREQ=YEARLY",
+        "",                                    "FREQ=HOURLY",                    "FREQ=DAILY;BYHOUR=9,12",              "FREQ=DAILY;INTERVAL=2;BYDAY=MO,TU",
+        "FREQ=MONTHLY;BYDAY=5TH",              "FREQ=MONTHLY;BYDAY=-2TH",        "FREQ=MONTHLY;BYDAY=1MO,3MO",          "FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1",
+        "FREQ=MONTHLY;BYMONTHDAY=1,15",        "FREQ=MONTHLY;BYMONTHDAY=-2",     "FREQ=MONTHLY;BYMONTHDAY=13;BYDAY=FR", "FREQ=MONTHLY;BYMONTH=6",
+        "FREQ=YEARLY;BYDAY=1MO",               "FREQ=YEARLY;BYMONTHDAY=15",      "FREQ=YEARLY;BYMONTH=1,7",             "FREQ=YEARLY;BYWEEKNO=20",
+        "FREQ=YEARLY;BYYEARDAY=100",           "FREQ=YEARLY;BYMONTH=6;BYDAY=TU", "FREQ=DAILY;COUNT=0",                  "FREQ=DAILY;INTERVAL=0",
+        "FREQ=DAILY;INTERVAL=70000",           "FREQ=DAILY;UNTIL=soon",          "FREQ=DAILY;X-MORE=1",                 "FREQ=DAILY;BYDAY",
+        "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30", "FREQ=WEEKLY;BYDAY=1MO",          "FREQ=WEEKLY;BYDAY=M",                 "FREQ=MONTHLY;INTERVAL=2;BYDAY=TU",
+        "RSCALE=HEBREW;FREQ=YEARLY",
     }) |text| try expectEqual(null, Rule.parse(text, testDate(start)));
 }
 
