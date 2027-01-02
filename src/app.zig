@@ -10,6 +10,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("platform.zig");
+const utf8 = @import("utf8.zig");
 const event = @import("event.zig");
 const Event = event.Event;
 const Widget = @import("Widget.zig");
@@ -1132,12 +1133,15 @@ pub fn paste(target: *Widget, source: event.Clipboard) void {
     backend.vtable.requestClipboard(backend.context, source);
 }
 
-/// Backends call this with the text that was requested.
+/// Backends call this with the text that was requested. All of it at once, as a character may be in two pieces. It need not be UTF-8.
 pub fn pasted(text: []const u8) void {
     const target = paste_target orelse return;
     paste_target = null;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const valid = utf8.validText(arena.allocator(), text) catch |err| return fail(err);
     const saved = current.text;
-    current.text = text;
+    current.text = valid;
     defer current.text = saved;
     _ = target.handle(.paste);
 }

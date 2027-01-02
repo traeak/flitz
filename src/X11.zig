@@ -10,6 +10,7 @@ const std = @import("std");
 const app = @import("app.zig");
 const event = @import("event.zig");
 const platform = @import("platform.zig");
+const utf8 = @import("utf8.zig");
 const GpuView = @import("GpuView.zig");
 const files = @import("files.zig");
 const Rectangle = @import("geometry.zig").Rectangle;
@@ -1240,34 +1241,7 @@ fn dispatchClipboard(b: *X11, e: *x.Event) void {
 
 fn receivePaste(b: *X11, piece: bool) void {
     const done = b.receive(&b.pasting, b.atoms._FLTK_PASTE, piece) catch |err| return app.fail(err);
-    if (!done or b.pasting.bytes.items.len == 0) return;
-    var arena: std.heap.ArenaAllocator = .init(b.gpa);
-    defer arena.deinit();
-    // Only now, as a character may be in two pieces.
-    app.pasted(validText(arena.allocator(), b.pasting.bytes.items) catch |err| return app.fail(err));
-}
-
-/// Some programs send Latin 1 whatever they say. A copy, if it is not UTF-8.
-fn validText(arena: std.mem.Allocator, bytes: []const u8) error{OutOfMemory}![]const u8 {
-    if (std.unicode.utf8ValidateSlice(bytes)) return bytes;
-    var utf8: std.ArrayList(u8) = .empty;
-    try appendLatin1(arena, &utf8, bytes);
-    return utf8.items;
-}
-
-fn appendLatin1(gpa: std.mem.Allocator, to: *std.ArrayList(u8), bytes: []const u8) error{OutOfMemory}!void {
-    for (bytes) |byte| {
-        var buffer: [4]u8 = undefined;
-        const n = std.unicode.utf8Encode(byte, &buffer) catch unreachable;
-        try to.appendSlice(gpa, buffer[0..n]);
-    }
-}
-
-test validText {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    for ([_][2][]const u8{ .{ "", "" }, .{ "a\u{e4}\u{20ac}", "a\u{e4}\u{20ac}" }, .{ "a\xe4b", "a\u{e4}b" }, .{ "\xe2\x82", "\u{e2}\u{82}" } }) |v|
-        try std.testing.expectEqualStrings(v[1], try validText(arena.allocator(), v[0]));
+    if (done and 0 < b.pasting.bytes.items.len) app.pasted(b.pasting.bytes.items);
 }
 
 fn receiveDrop(b: *X11, piece: bool) void {
@@ -1305,7 +1279,7 @@ fn receive(b: *X11, t: *Transfer, property: x.Atom, piece: bool) error{OutOfMemo
         t.bytes.clearRetainingCapacity();
         t.in_pieces = false;
     }
-    if (kind == x.XA_STRING) try appendLatin1(b.gpa, &t.bytes, bytes) else try t.bytes.appendSlice(b.gpa, bytes);
+    if (kind == x.XA_STRING) try utf8.appendLatin1(b.gpa, &t.bytes, bytes) else try t.bytes.appendSlice(b.gpa, bytes);
     if (piece and 0 < bytes.len) return false;
     t.in_pieces = false;
     return true;
@@ -1604,7 +1578,7 @@ fn deliver(b: *X11, d: DragIn, bytes: []const u8) error{OutOfMemory}!bool {
     // Those of web pages.
     if (d.type == b.atoms.@"text/uri-list") text = std.mem.trimEnd(u8, text, "\r\n");
     if (text.len == 0) return false;
-    return app.dropped(window, d.x, d.y, .{ .text = try a.dupe(u8, try validText(a, text)) });
+    return app.dropped(window, d.x, d.y, .{ .text = try a.dupe(u8, try utf8.validText(a, text)) });
 }
 
 // Menus
@@ -1871,7 +1845,7 @@ fn dispatchKey(b: *X11, shown: Shown, e: *x.KeyEvent) void {
 
     var bytes: [64]u8 = undefined;
     var typed: x.KeySym = 0;
-    var utf8: [4]u8 = undefined;
+    var encoded: [4]u8 = undefined;
     var text: []const u8 = "";
     var large: []u8 = &.{};
     defer b.gpa.free(large);
@@ -1883,8 +1857,8 @@ fn dispatchKey(b: *X11, shown: Shown, e: *x.KeyEvent) void {
             // Control characters, which have no keysym of their own.
             text = bytes[0..1];
         } else if (character(typed)) |c| {
-            const n = std.unicode.utf8Encode(c, &utf8) catch 0;
-            text = utf8[0..n];
+            const n = std.unicode.utf8Encode(c, &encoded) catch 0;
+            text = encoded[0..n];
         }
     }
     // What comes from an input method, dead keys or the compose key belongs to no key.

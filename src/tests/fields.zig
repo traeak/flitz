@@ -1676,3 +1676,20 @@ test "changing a name in place" {
     flitz.in_place.place(i, .sized(40, 24));
     try expect(i.widget.layout_damage.any());
 }
+
+test "pasting what is not UTF-8" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 100, "test");
+    defer window.destroy();
+    const i: *flitz.Input = try .create(&window.group, .init(10, 10, 150, 25), "");
+    try window.show();
+    for ([_][2][]const u8{ .{ "caf\xe9", "caf\u{e9}" }, .{ "caf\u{e9} \u{20ac}", "caf\u{e9} \u{20ac}" } }) |v| {
+        try app.copy(v[0], .clipboard);
+        try i.setText("");
+        i.paste(.clipboard);
+        try app.check();
+        try expectText(v[1], i.text());
+    }
+}
