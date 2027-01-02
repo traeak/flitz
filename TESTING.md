@@ -31,7 +31,8 @@ Copy `../flitz-windows/bin` to the other computer. Start the programs from a ter
     zig build
     zig-out/bin/hello
 
-The names below are those of the programs in `bin`.
+The names below are those of the programs in `bin`. `cube` is not built with the others, as it needs the headers of SDL 3. Add `cube` to the
+same command for it, such as `zig build cube -Dbackend=sdl3`.
 
 ## A. Everywhere
 
@@ -47,6 +48,7 @@ The names below are those of the programs in `bin`.
 | 8 | `browser`, `viewer` | Scroll with the wheel and with a touchpad. In `viewer` hold ctrl meanwhile. | It scrolls the usual way round and evenly. The picture zooms, and what is at the mouse stays there. |
 | 9 | `keys` | Click the panel. Press letters, F keys, arrows, the keypad and combinations. | The right name for each. |
 | 10 | `gpu` | Move the sliders, check "Pulse", and change the size of the window. | A colored area that follows, and not "Nothing to draw with here". |
+| 11 | `cube` | Drag the cube with the left button, and press and release the right one meanwhile. Change the size of the window. | It spins evenly, follows the mouse until the left button is released, and is not stretched. Not "No graphics card", except on Windows without Vulkan. |
 
 ## B. Wayland
 
@@ -84,13 +86,15 @@ Say which desktop it is, and its version.
 
 ## Tried so far
 
-**Windows 11 Enterprise 26H2** in a virtual machine (QEMU, without a real graphics card), with SDL 3.4.22, on 2026-12-31. All steps of parts A and C
-were done, with two monitors at 100 % and 150 %, a Japanese input method and the US international keyboard. What was wrong is corrected: characters of
+**Windows 11 Enterprise 26H2** in a virtual machine (QEMU, without a real graphics card), with SDL 3.4.22, on 2026-12-31. Steps 1 to 10 of
+part A and all of part C were done, with two monitors at 100 % and 150 %, a Japanese input method and the US international keyboard. What was wrong is corrected: characters of
 AltGr were not typed, windows did not get the right size on a monitor with another scale, and Japanese text was bold. Still to do there:
 
 - Touchpads in step 8, and pens.
 - How evenly the picture in step 6 moves. In the virtual machine it had the right speed, but was not quite even.
-- Everything with a real graphics card.
+- Everything with a real graphics card, and step 11.
+
+**Linux** with a real display, on 2027-01-01: only `cube`, which worked with the SDL3 backend and with the one for X11 (`zig build run-cube`).
 
 ## Already known
 
@@ -108,7 +112,7 @@ These do not have to be reported:
 ## What to send back
 
     System and version:
-    Desktop (Linux), and graphics card if step 10 fails:
+    Desktop (Linux), and graphics card if step 10 or 11 fails:
     Version of SDL:
     flitz (git rev-parse --short HEAD):
     Scale of the screen:

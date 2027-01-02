@@ -6,6 +6,7 @@ from nine patch images, right-to-left text and more. It is not a part of the FLT
 
     zig build                 # examples, in zig-out/bin
     zig build run-hello       # also run-button, run-nine_patch, run-theme, run-widgets, run-controls, run-table, run-two_lists, run-dates, run-sections, run-lines, run-monitors, run-keys, run-pointer, run-pen, run-metrics, run-chart, run-tags, run-viewer, run-icons, run-documents, run-filter, run-commands, run-meters, run-flow, run-scale, run-planner, run-hex, run-log, run-compare, run-sizes, run-gradient, run-curve, run-graph, run-timeline, run-heat, run-board, run-sketch, run-dock, run-chat, run-crop, run-sheet, run-flame, run-wave, run-map, run-piano
+    zig build -l              # lists all of them
     zig build test            # needs no display
 
 Windows are shown with Xlib on Linux and BSD, or with SDL 3 on any system:
@@ -2342,7 +2343,8 @@ See examples/scale.zig. All examples have the keys.
 
 src/platform.zig is all that a backend has to implement: fifteen functions, some optional
 ones for the scale, shapes, states such as fullscreen, icons, input methods, dragging to other programs and the graphics card, plus a call to `app.dispatch` for each
-event and to `app.dragOver`, `app.dragLeave` and `app.dropped` for what comes from them. There are X11 (src/X11.zig), SDL 3
+event, to `app.pasted` with the text that `requestClipboard` was called for, and to `app.dragOver`, `app.dragLeave` and `app.dropped`
+for what is dragged here from other programs. Text that is pasted or dropped need not be UTF-8. There are X11 (src/X11.zig), SDL 3
 (src/Sdl3.zig) and one without a screen (src/Headless.zig) for tests and
 pictures. Others can be passed to `flitz.init` without changing the library. One that can wait for
 files too sets `waits_for_files`, takes them from `app.listFiles` and calls `app.filesReady`.
