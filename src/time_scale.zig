@@ -45,14 +45,16 @@ pub const Scale = struct {
     /// Room for the widest one, and a gap.
     fn step(s: Scale, w: *const Widget) Error!f64 {
         var wide: f32 = 0;
-        var out = tickStep(s.unit, s.zoom, @floatFromInt(w.scaled(20)));
+        // Large times have fewer digits after the point. With smaller steps some would be the same number.
+        const least = @max(@abs(s.first), @abs(s.last)) / (1 << 50) * s.zoom;
+        var out = tickStep(s.unit, s.zoom, @max(least, @as(f64, @floatFromInt(w.scaled(20)))));
         // More digits need more room, but then there are less.
         for (0..3) |_| {
             for ([_]f64{ s.first, s.last }) |v| {
                 var buffer: [48]u8 = undefined;
                 wide = @max(wide, @ceil(try app.fonts.width(w.style.get(.text_font), w.style.get(.text_size), write(&buffer, s.unit, v, out))));
             }
-            out = tickStep(s.unit, s.zoom, wide + @as(f32, @floatFromInt(w.scaled(16))));
+            out = tickStep(s.unit, s.zoom, @max(least, wide + @as(f32, @floatFromInt(w.scaled(16)))));
         }
         return out;
     }
@@ -122,12 +124,13 @@ fn tickStep(unit: Unit, zoom: f64, room: f64) f64 {
     return 10 * power;
 }
 
-/// With as many digits as the step needs.
+/// With as many digits as the step needs, but fewer if the number is so large that it does not have them.
 pub fn write(buffer: *[48]u8, unit: Unit, value: f64, step: f64) []const u8 {
-    const digits: usize = @intFromFloat(std.math.clamp(@ceil(-@log10(step) - 1e-9), 0, 12));
+    var digits: usize = @intFromFloat(std.math.clamp(@ceil(-@log10(step) - 1e-9), 0, 12));
     // Not more than fit there.
     const v = std.math.clamp(value, -1e15, 1e15);
     if (unit == .plain) return std.fmt.bufPrint(buffer, "{d:.[1]}", .{ if (@abs(v) < step / 1000) 0 else v, digits }) catch unreachable;
+    while (0 < digits and 1e18 < @abs(v) * std.math.pow(f64, 10, @floatFromInt(digits))) digits -= 1;
     const power = std.math.pow(f64, 10, @floatFromInt(digits));
     const all: u64 = @intFromFloat(@round(@abs(v) * power));
     const whole: u64 = @intFromFloat(power);
@@ -177,5 +180,7 @@ test write {
         .{ .seconds, -61.5, 0.5, "-1:01.5" },
         .{ .seconds, -1e-9, 0.5, "0:00.0" },
         .{ .seconds, 1e300, 1, "277777777777:46:40" },
+        .{ .seconds, 1e300, 1e-12, "277777777777:46:40.000" },
+        .{ .seconds, -1.7e9, 2e-11, "-472222:13:20.00000000" },
     }) |case| try std.testing.expectEqualStrings(case[3], write(&buffer, case[0], case[1], case[2]));
 }

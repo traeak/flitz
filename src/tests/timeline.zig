@@ -673,3 +673,18 @@ test "bars on the screen" {
     try expect(a.view.x < 5);
     try expect(t.xOf(10) < t.xOf(20));
 }
+
+test "short times that are a long way from zero" {
+    var x: TimeTest = undefined;
+    try x.begin();
+    defer x.end();
+    const t = x.t;
+    // Seconds since 1970. Closer than this the numbers are all the same.
+    for ([_][2]f64{ .{ 1.7e9, 0.1 }, .{ 1.7e9, 1e-4 }, .{ -1.7e9, 0.1 }, .{ 1.7e12, 1 } }) |v| {
+        t.setRange(v[0], v[0] + v[1]);
+        t.showAll();
+        try app.check();
+        t.setZoom(1e30);
+        try app.check();
+    }
+}
