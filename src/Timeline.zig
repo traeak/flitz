@@ -553,7 +553,7 @@ fn released(t: *Timeline) Error!void {
     t.endHold();
     if (!has_moved) {
         if (h != null and h.? == .marker) return;
-        if (t.selected != null and app.current.button == .left and app.current.is_click and app.current.clicks == 1) t.tell(.activated);
+        if (t.selected != null and Widget.eventInside(t.area.view) and app.current.button == .left and app.current.is_click and app.current.clicks == 1) t.tell(.activated);
         return;
     }
     const b = if (h.? == .bar) h.?.bar else return;

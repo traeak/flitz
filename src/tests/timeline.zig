@@ -688,3 +688,19 @@ test "short times that are a long way from zero" {
         try app.check();
     }
 }
+
+test "a double click on the times opens no bar" {
+    var x: TimeTest = undefined;
+    try x.begin();
+    defer x.end();
+    try x.click(try x.at(0, 20));
+    try expectEqual(Id{ .row = 0, .index = 0 }, x.t.selected);
+    const view = x.t.area.view;
+    const p = [2]i32{ 30 + view.x + 200, 40 + view.y - 5 };
+    try x.move(.{ 0, 0 });
+    for ([_]u64{ 5000, 5100 }) |ms| for ([_]bool{ true, false }) |down| {
+        try x.s.headless.post(x.window, .{ .button = .{ .at = .{ .x = p[0], .y = p[1] }, .button = .left, .down = down, .time_ms = @intCast(ms) } });
+        try app.check();
+    };
+    try expectEqual(0, reasons.get(.activated));
+}

@@ -103,7 +103,9 @@ fn isBefore(_: void, a: Point, b: Point) bool {
 /// The current one, such as from fields beside it. It does not go past others. Does not call back.
 pub fn moveTo(k: *CurveInput, to: Point) void {
     const room = k.roomFor(k.current, k.current + 1);
-    k.points.items[k.current] = .{ .x = @max(room[0], @min(room[1], unit(to.x))), .y = unit(to.y) };
+    const here = &k.points.items[k.current];
+    // Two of them can be at the same place, and then there is no room.
+    here.* = .{ .x = if (room[1] < room[0]) here.x else std.math.clamp(unit(to.x), room[0], room[1]), .y = unit(to.y) };
     k.widget.redraw();
 }
 
@@ -325,6 +327,8 @@ fn handleKey(k: *CurveInput) Error!bool {
     const w = &k.widget;
     const m = app.current.modifiers;
     if (m.alt or m.ctrl or m.meta) return false;
+    // The one that is dragged may not be in the list now.
+    if (k.before != null) return true;
     const here = k.points.items[k.current];
     const last = k.points.items.len - 1;
     const step: f32 = if (m.shift) 0.1 else 0.01;

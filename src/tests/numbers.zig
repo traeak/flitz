@@ -1159,3 +1159,40 @@ test "the scale of a meter" {
         for ([_]*flitz.Meter{ lower, upright }) |m| try expectEqual(try m.widget.measure(), flitz.Widget.Size{ .w = @min(m.widget.rect.w, (try m.widget.measure()).w), .h = m.widget.rect.h });
     };
 }
+
+test "the scale of a meter with hardly any range" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(300, 500, "test");
+    defer window.destroy();
+    const m: *flitz.Meter = try .create(.vertical, &window.group, .init(10, 10, 100, 400), "");
+    m.shows_scale = true;
+    m.setRange(0.3, @as(f64, 0.1) + 0.2);
+    try window.show();
+    try app.check();
+}
+
+test "another button while a slider is dragged" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    const window: *flitz.Window = try .create(200, 200, "test");
+    defer window.destroy();
+    const h: *flitz.Slider = try .create(.horizontal, &window.group, .init(10, 10, 112, 20), "");
+    h.widget.setCallback(countCall, null);
+    h.setRange(0, 100, 1);
+    h.widget.when = .{ .release = true };
+    shared.calls = 0;
+    try window.show();
+    try app.check();
+    try mouse(&s, window, 13, 15, true);
+    try moveTo(&s, window, 63, 15);
+    for ([_]bool{ true, false }) |down| {
+        try s.headless.post(window, .{ .button = .{ .at = .{ .x = 63, .y = 15 }, .button = .right, .down = down, .time_ms = 0 } });
+        try app.check();
+    }
+    try mouse(&s, window, 63, 15, false);
+    try expectEqual(50, h.value());
+    try expectEqual(1, shared.calls);
+}

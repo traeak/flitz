@@ -292,6 +292,8 @@ fn handleKey(g: *GradientInput) Error!bool {
     const w = &g.widget;
     const m = app.current.modifiers;
     if (m.alt or m.ctrl or m.meta) return false;
+    // The one that is dragged may not be in the list now.
+    if (g.before != null) return true;
     const here = g.stops.items[g.current];
     const last = g.stops.items.len - 1;
     const step: f32 = if (m.shift) 0.1 else 0.01;

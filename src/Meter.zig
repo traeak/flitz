@@ -301,6 +301,8 @@ fn drawScale(m: *Meter, c: *Canvas, bar: Rectangle, outer: Rectangle, t: Text) E
     const wanted = std.math.clamp(float(m.length(bar)) / each, 1, 20);
     const step = Chart.roundStep((m.maximum - m.minimum) / wanted);
     const first, const last = (Chart.Scale{ .min = m.minimum, .max = m.maximum, .step = step }).ticks();
+    // Almost no range, and 1 more is the same number.
+    if (!(first < first + 1 and last < last + 1)) return;
     const line = @max(1, w.scaled(1));
     // Where there is room for the next one, as those between the ends can be wider.
     var free: f32 = -std.math.inf(f32);

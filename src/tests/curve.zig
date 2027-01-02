@@ -326,3 +326,27 @@ test "a curve on the screen" {
     try expect(x.pixel(x.at(0.1, 0.75)) != 0xffffff);
     try expectEqual(0xffffff, x.pixel(x.at(0.2, 0.9)));
 }
+
+test "a key while a point of a curve is dragged away" {
+    var x: Of(flitz.CurveInput) = undefined;
+    try x.begin();
+    defer x.end();
+    const k = x.t;
+    try k.setPoints(&.{ .{ .x = 0, .y = 0 }, .{ .x = 0.25, .y = 0.5 }, .{ .x = 0.5, .y = 0.5 }, .{ .x = 1, .y = 1 } });
+    try x.push(x.at(1, 1), true);
+    try x.move(.{ 390, 20 });
+    try expectEqual(3, k.points.items.len);
+    try press(&x.s, x.window, .delete, "");
+    try x.move(x.at(0.9, 0.9));
+    try x.push(x.at(0.9, 0.9), false);
+}
+
+test "two points at the end of a curve" {
+    var x: Of(flitz.CurveInput) = undefined;
+    try x.begin();
+    defer x.end();
+    try x.t.setPoints(&.{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 1, .y = 1 } });
+    try press(&x.s, x.window, .end, "");
+    try press(&x.s, x.window, .down, "");
+    try expectEqual(1, x.t.points.items[2].x);
+}

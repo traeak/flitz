@@ -382,7 +382,7 @@ fn handleEvent(v: *WaveView, e: Event) Error!bool {
             const h = v.hold orelse return false;
             v.endHold();
             switch (h) {
-                .selection => |old| if (v.setEnds(old[0], old[1])) v.tell(.selected),
+                .selection => |old| if (v.setEnds(@min(old[0], v.countOf()), @min(old[1], v.countOf()))) v.tell(.selected),
                 .marker => |old| if (old != v.marker) {
                     v.setMarker(old);
                     v.tell(.marked);

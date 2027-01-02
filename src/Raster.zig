@@ -64,7 +64,8 @@ fn edge(r: *Raster, a: Point, b: Point) void {
     const dxdy = (q.x - p.x) / (q.y - p.y);
     const limit: f32 = @floatFromInt(r.width);
     var x = p.x;
-    if (p.y < 0) x -= p.y * dxdy;
+    // Rounding may put it outside.
+    if (p.y < 0) x = std.math.clamp(x - p.y * dxdy, 0, limit);
     const first: usize = @intFromFloat(@max(0, p.y));
     const last: usize = @min(r.height, @as(usize, @intFromFloat(@ceil(q.y))));
     for (first..last) |y| {

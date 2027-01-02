@@ -198,12 +198,15 @@ pub fn handleIn(s: *Slider, e: Event, area: Rectangle) bool {
     switch (e) {
         .push, .drag => {
             if (e == .push) {
+                // Another button while it is dragged.
+                if (w.isPushed()) return true;
                 w.redrawFor(.{ .highlight = true });
                 s.number.begin();
             }
             s.drag(area, e == .push);
             return true;
         },
+        .release => if (w.isPushed()) return true,
         .key => switch (app.current.key) {
             // The others move the focus.
             .up, .down => if (s.direction == .horizontal) return false,

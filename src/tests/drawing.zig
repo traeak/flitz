@@ -450,3 +450,19 @@ test "boxes and lines that are set" {
         try expect(c.line.dashes == .dot);
     }
 }
+
+test "a side through the corner of the surface" {
+    var s: Setup = undefined;
+    try s.start();
+    defer flitz.deinit();
+    var surface: flitz.Surface = .{};
+    defer surface.deinit(testing.allocator);
+    try surface.resize(testing.allocator, 300, 300);
+    var c: flitz.Canvas = .init(testing.allocator, &surface, &app.fonts);
+    defer c.deinit();
+    // The first side goes through 0,0.
+    try c.addVertex(-1, 15);
+    try c.addVertex(60, -900);
+    try c.addVertex(200, 200);
+    try c.fillPath();
+}

@@ -257,3 +257,18 @@ test "a gradient on the screen" {
         try expectEqual(0x00c800, t.window.surface.at(@intCast(t.pin(0.5)[0]), 94) & 0xffffff);
     }
 }
+
+test "keys while a color is dragged away" {
+    var t: GradientTest = undefined;
+    try t.begin();
+    defer t.end();
+    const g = t.g;
+    const p = t.pin(0.5);
+    try t.push(p, true);
+    try moveTo(&t.s, t.window, p[0], 190);
+    try expectEqual(2, g.stops.items.len);
+    var n: usize = 0;
+    while (n < 40 and g.stops.items.len < g.stops.capacity) : (n += 1) try press(&t.s, t.window, .insert, "");
+    try moveTo(&t.s, t.window, p[0], p[1]);
+    try t.push(p, false);
+}

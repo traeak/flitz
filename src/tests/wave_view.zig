@@ -391,3 +391,17 @@ test "a wave that its callback destroys" {
         try mouse(&e.s, e.window, 200, 250, false);
     }
 }
+
+test "escape after a wave has become shorter" {
+    var e: Example = undefined;
+    try e.start();
+    defer e.stop();
+    try holdTo(&e.s, e.window, e.at(1000), e.at(3900));
+    try e.letGo(e.at(3900));
+    try mouse(&e.s, e.window, e.at(200)[0], e.at(200)[1], true);
+    try moveTo(&e.s, e.window, e.at(400)[0], e.at(400)[1]);
+    e.v.setCount(2000);
+    try app.check();
+    try press(&e.s, e.window, .escape, "");
+    try e.expectSelected(1000, 2000);
+}
