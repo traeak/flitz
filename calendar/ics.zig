@@ -250,6 +250,8 @@ pub const File = struct {
     /// How many events and tasks could not be read, as a time in them is none, or as they have no start or no end of their text. A
     /// task needs no start.
     skipped: usize = 0,
+    /// How many of the events and tasks have an end or a length that could not be read. They are here without it.
+    without_end: usize = 0,
     /// How many events were canceled. These are not in "events".
     canceled: usize = 0,
 
@@ -436,12 +438,13 @@ const Parser = struct {
                 continue;
             };
             if (is_event) if (try p.readEvent(p.lines[i + 1 .. end])) |one| {
-                if (one.canceled) file.canceled += 1;
+                if (one.canceled) file.canceled += 1 else if (one.without_end) file.without_end += 1;
                 try found.append(p.scratch, one);
             } else {
                 file.skipped += 1;
             };
             if (is_task) if (try p.readTask(p.lines[i + 1 .. end])) |one| {
+                if (one.due == null and hasBadDuration(p.lines[i + 1 .. end])) file.without_end += 1;
                 try tasks.append(p.arena, one);
             } else {
                 file.skipped += 1;
@@ -452,9 +455,18 @@ const Parser = struct {
         file.events = try p.link(found.items);
     }
 
+    fn hasBadDuration(lines: []const Line) bool {
+        var it: Outermost = .{ .lines = lines };
+        return while (it.next()) |line| {
+            if (line.is("DURATION") and parseDuration(line.value) == null) break true;
+        } else false;
+    }
+
     const Found = struct {
         event: Event,
         canceled: bool,
+        /// Its end is none.
+        without_end: bool = false,
         /// The one that it is instead of is only written as a day.
         only_day: bool = false,
         /// Its "occurrence" is by the clocks there, also if the event has no zone.
@@ -481,7 +493,10 @@ const Parser = struct {
         it = .{ .lines = lines };
         while (it.next()) |line| {
             if (line.is("DTEND")) {
-                const end = Stamp.parse(line.value) orelse continue;
+                const end = Stamp.parse(line.value) orelse {
+                    found.without_end = true;
+                    continue;
+                };
                 var m = end.moment;
                 if (all_day) {
                     // The end is not in it, but some write the same day.
@@ -489,8 +504,12 @@ const Parser = struct {
                 } else if (end.kind != .date) m = moved(m, (try p.placeOf(line, end)).zone, e.zone);
                 if (e.start.before(m)) e.end = m;
             } else if (line.is("DURATION")) {
-                if (parseDuration(line.value)) |d| if (after(e.*, d)) |m| {
-                    if (e.start.before(m)) e.end = m;
+                const d = parseDuration(line.value) orelse {
+                    found.without_end = true;
+                    continue;
+                };
+                if (after(e.*, d)) |m| if (e.start.before(m)) {
+                    e.end = m;
                 };
             } else if (line.is("STATUS")) {
                 found.canceled = eqlName(line.value, "CANCELLED");

@@ -772,6 +772,7 @@ try calendar.ics.write(gpa, io, writer, events, .{ .name = "Work" });
   it, and adds the exact color for flitz.
 - What has no field, such as guests, is in `other` as it was, and is written again. So a program that keeps the whole
   event loses nothing when it saves a file of another one.
+- `file.skipped` is how many could not be read, and `file.without_end` how many are there without their end, as that is no time.
 - `file.tasks` has the things to do. A `Task` may have a `start` and a time when it is `due`, both can be null, and with `all_day` they are
   days. `state`, `percent` and `priority` say how far and how important it is, and `setDone` changes what belongs to that. The `reminders` are
   relative to when it is due. When writing they are in the options:

@@ -5136,3 +5136,26 @@ test "another zone for one of a series" {
     defer testing.allocator.free(alone);
     try Again.expectLine(alone, "RECURRENCE-ID;TZID=Asia/Tokyo:20261223T170000", true);
 }
+
+test "ends in a calendar file that are no times" {
+    const begin = "BEGIN:VEVENT\nDTSTART:20260105T090000Z\n";
+    inline for (.{
+        .{ begin ++ "DTEND:20260105T1000Z\nEND:VEVENT", 1 },
+        .{ begin ++ "DURATION:PT1X\nEND:VEVENT", 1 },
+        .{ begin ++ "DTEND:20260105T100000Z\nEND:VEVENT", 0 },
+        // Without one, or before the start, it only has no length.
+        .{ begin ++ "END:VEVENT", 0 },
+        .{ begin ++ "DTEND:20260105T080000Z\nEND:VEVENT", 0 },
+        // Nobody sees this one.
+        .{ begin ++ "DTEND:soon\nSTATUS:CANCELLED\nEND:VEVENT", 0 },
+        .{ "BEGIN:VTODO\nDTSTART:20260105T090000Z\nDURATION:soon\nEND:VTODO", 1 },
+        .{ "BEGIN:VTODO\nDTSTART:20260105T090000Z\nDURATION:PT1H\nEND:VTODO", 0 },
+    }) |v| {
+        var a: Again = undefined;
+        try a.init(v[0]);
+        defer a.deinit();
+        try expectEqual(v[1], a.file.without_end);
+        try expectEqual(0, a.file.skipped);
+        try expectEqual(1, a.file.events.len + a.file.tasks.len + a.file.canceled);
+    }
+}

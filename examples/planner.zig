@@ -519,9 +519,12 @@ const Plan = struct {
             p.calendar.setDate(p.planner.shownDays().first);
         }
         try p.update();
-        if (0 < unclear + file.skipped) try flitz.dialog.message(
+        const all = file.events.len + file.tasks.len + file.skipped;
+        // One may have both, a strange rule and a strange end.
+        const wrong = @min(all, unclear + file.without_end + file.skipped);
+        if (0 < wrong) try flitz.dialog.message(
             "{d} of {d} appointments and tasks cannot be shown, or not on all of their days or at the right time.",
-            .{ unclear + file.skipped, file.events.len + file.tasks.len + file.skipped },
+            .{ wrong, all },
         );
     }
 
